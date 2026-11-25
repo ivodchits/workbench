@@ -145,9 +145,24 @@ export function mediaStrip(refs: readonly MediaRef[], caption?: string | null): 
   const strip = el("div", "wb-tx-media");
   const row = el("div", "wb-tx-media-row");
   row.append(...refs.map(thumb));
+  keepFocus(row);
   strip.append(row);
   if (caption) strip.append(el("div", "wb-tx-media-caption", caption));
   return strip;
+}
+
+/** A press on the row (a thumbnail, its scrollbar) doesn't move the focus. In the
+ *  desktop transcript a focus move snaps every scroller inside it back to 0, and
+ *  the view only puts its own vertical place back: the row was thrown to its start
+ *  under the pointer, so the scrollbar drag died and the click on a thumbnail landed
+ *  on another one or none. The scrollbar still drags and the click still fires; Tab
+ *  still reaches a thumbnail. A sound's own player keeps its press. */
+function keepFocus(row: HTMLElement): void {
+  row.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    if (e.target instanceof Element && e.target.closest("audio")) return;
+    e.preventDefault();
+  });
 }
 
 /** A strip waiting for what its files are (`count` grey boxes), replaced by
@@ -156,6 +171,7 @@ export function pendingStrip(count: number, caption?: string | null): { node: HT
   const node = el("div", "wb-tx-media");
   const row = el("div", "wb-tx-media-row");
   for (let i = 0; i < count; i++) row.append(el("span", "wb-tx-thumb wb-tx-thumb-pending", "…"));
+  keepFocus(row);
   node.append(row);
   if (caption) node.append(el("div", "wb-tx-media-caption", caption));
   return {

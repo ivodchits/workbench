@@ -209,10 +209,25 @@ function TranscriptView({ instanceId, live, onShowTerminal, fleet }: TranscriptV
     // dispatched yet, so the refs still hold it) and restore it on the next frame if
     // it was thrown to the top. Only from 0: a click that moves the view on purpose
     // ("↓ latest") must win.
+    // The same reset throws a media strip scrolled sideways back to its start; put
+    // those back too, from where their last scroll left them.
+    const rowLeft = new Map<Element, number>();
+    const onRowScroll = (e: Event) => {
+      const t = e.target;
+      if (!(t instanceof HTMLElement) || !t.classList.contains("wb-tx-media-row")) return;
+      if (t.scrollLeft > 0) rowLeft.set(t, t.scrollLeft);
+      else rowLeft.delete(t);
+    };
+    scroll.addEventListener("scroll", onRowScroll, { capture: true, passive: true });
     const onFocusIn = () => {
       const wasStuck = stuck.current;
       const top = lastTop.current;
+      const rows = [...rowLeft];
       requestAnimationFrame(() => {
+        for (const [row, left] of rows) {
+          if (!row.isConnected) rowLeft.delete(row);
+          else if (row.scrollLeft === 0) row.scrollLeft = left;
+        }
         if (scroll.clientHeight === 0 || scroll.scrollTop !== 0) return;
         if (!wasStuck && top === 0) return; // the reader really was at the top
         scroll.scrollTop = wasStuck ? scroll.scrollHeight : top;
@@ -227,6 +242,7 @@ function TranscriptView({ instanceId, live, onShowTerminal, fleet }: TranscriptV
 
     return () => {
       root?.removeEventListener("focusin", onFocusIn);
+      scroll.removeEventListener("scroll", onRowScroll, { capture: true });
       resized.disconnect();
       shown.disconnect();
       scroll.removeEventListener("scroll", onScroll);
