@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Announcer, batchText, DEFAULT_ANNOUNCE, headline, nextMorning, type AnnounceDeps, type AnnounceSettings, type Presence } from "./announce";
+import { AloudAsks, ALOUD_ASK_MS, Announcer, batchText, DEFAULT_ANNOUNCE, headline, nextMorning, newsAloud, type AnnounceDeps, type AnnounceSettings, type Presence } from "./announce";
 
 const T0 = new Date(2026, 9, 21, 15, 0).getTime();
 
@@ -14,6 +14,8 @@ function setup(over: Partial<AnnounceSettings> = {}) {
     presence: { idleMs: 5000, locked: false, fullScreen: false, focus: false } as Presence,
     dnd: null as number | null,
     speakOn: true,
+    /** Threads whose news may be said aloud; null: every one. */
+    aloud: null as Set<string> | null,
     busy: false,
     phones: 0,
     said: [] as string[],
@@ -25,6 +27,7 @@ function setup(over: Partial<AnnounceSettings> = {}) {
     dndUntil: () => w.dnd,
     presence: async () => w.presence,
     speakOn: () => w.speakOn,
+    aloud: (threadId) => w.aloud === null || w.aloud.has(threadId),
     busy: () => w.busy,
     sayHere: async (t) => {
       w.said.push(t);
@@ -149,12 +152,60 @@ describe("Announcer", () => {
     expect(w.said).toHaveLength(2);
   });
 
+  it("keeps news text only when it isn't to be said aloud, and pushes it when you're away", async () => {
+    const { w, a } = setup();
+    w.aloud = new Set(["spoken"]);
+    a.add(report("The autopilot is on step 3."));
+    a.add(needs("The backend session needs you."));
+    a.add({ ...report("Said.", "s"), threadId: "spoken" });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(w.said).toEqual(["Said."]);
+    // Nothing held back for a catch-up either.
+    w.dnd = T0 + 60_000;
+    a.add(report("During quiet."));
+    await vi.advanceTimersByTimeAsync(5000);
+    w.dnd = null;
+    a.poke();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(w.said).toEqual(["Said."]);
+    // Away from the PC with no phone: still a push, as text.
+    w.presence = { ...w.presence, idleMs: 10 * 60_000 };
+    a.add(report("Done while you were out."));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(w.pushed).toEqual(["Duck: Done while you were out."]);
+  });
+
   it("leaves info to the badge", async () => {
     const { w, a } = setup();
     a.add({ level: "info", text: "Housekeeping ran.", threadId: "t", key: "i" });
     await vi.advanceTimersByTimeAsync(5000);
     expect(w.said).toEqual([]);
     expect(w.pushed).toEqual([]);
+  });
+});
+
+describe("news aloud", () => {
+  it("follows Speak replies and your last message", () => {
+    expect(newsAloud({ speakReplies: "voice", lastSource: "voice", asked: false })).toBe(true);
+    expect(newsAloud({ speakReplies: "voice", lastSource: "phone-voice", asked: false })).toBe(true);
+    expect(newsAloud({ speakReplies: "voice", lastSource: "desktop", asked: false })).toBe(false);
+    expect(newsAloud({ speakReplies: "voice", lastSource: null, asked: false })).toBe(false);
+    expect(newsAloud({ speakReplies: "always", lastSource: "desktop", asked: false })).toBe(true);
+    expect(newsAloud({ speakReplies: "off", lastSource: "voice", asked: false })).toBe(false);
+    expect(newsAloud({ speakReplies: "off", lastSource: "desktop", asked: true })).toBe(true);
+  });
+
+  it("keeps an ask for a thread's news aloud for a while, or until taken back", () => {
+    let now = T0;
+    const asks = new AloudAsks(() => now);
+    asks.set("t1", true);
+    asks.set("t2", true);
+    expect(asks.has("t1")).toBe(true);
+    expect(asks.has("t3")).toBe(false);
+    asks.set("t2", false);
+    expect(asks.has("t2")).toBe(false);
+    now += ALOUD_ASK_MS + 1;
+    expect(asks.has("t1")).toBe(false);
   });
 });
 
@@ -184,9 +235,15 @@ describe("set_quiet and the settings", async () => {
   it("sets Do Not Disturb and Speak", async () => {
     const set: (number | null)[] = [];
     let speak: boolean | null = true;
+    const aloud: string[] = [];
     const ctx = {
       ...toolCtx(fakePort()),
-      quiet: { setDnd: (u: number | null) => void set.push(u), speakOn: () => speak, setSpeakOn: (on: boolean) => void (speak = on) },
+      quiet: {
+        setDnd: (u: number | null) => void set.push(u),
+        speakOn: () => speak,
+        setSpeakOn: (on: boolean) => void (speak = on),
+        setNewsAloud: (threadId: string, on: boolean) => void aloud.push(`${threadId}:${on}`),
+      },
     };
     expect(await setQuiet.run({ dnd: "1h" }, ctx)).toMatchObject({ dnd: expect.stringContaining("on until") });
     expect(set[0]).toBe(T0 + 3_600_000);
@@ -195,7 +252,10 @@ describe("set_quiet and the settings", async () => {
     expect(speak).toBe(false);
     await setQuiet.run({ dnd: "off" }, ctx);
     expect(set[2]).toBeNull();
-    await expect(Promise.resolve().then(() => setQuiet.run({}, ctx))).rejects.toThrow("dnd or speak");
+    expect(await setQuiet.run({ news_aloud: true }, ctx)).toMatchObject({ newsAloud: expect.stringContaining("aloud") });
+    await setQuiet.run({ news_aloud: false }, ctx);
+    expect(aloud).toEqual([`${ctx.threadId}:true`, `${ctx.threadId}:false`]);
+    await expect(Promise.resolve().then(() => setQuiet.run({}, ctx))).rejects.toThrow("dnd, speak or news_aloud");
   });
 
   it("keeps only sane announcement settings", () => {

@@ -60,6 +60,7 @@ import { MODE_IDS, MODES } from "../../assistant/modes";
 import { getPref, setPref, type AssistantDrawerPrefs } from "../../ipc/prefs";
 import { getSpeechState, initSpeech, onReplyDelta, onToolStart, onTurnEnded, onUserMessage, stopSpeaking } from "./replySpeech";
 import { listenAction, type ListenRequest } from "../../assistant/listen";
+import { autopilotAsk } from "./autopilotAsk";
 
 export interface DuckState {
   /** Connected to the engine. */
@@ -952,10 +953,11 @@ export function showDuckThread(threadId: string): void {
   openThread(threadId);
 }
 
-/** Ask Duck, in a new thread, to put a session on autopilot (the card's button):
- *  it finds the plan and confirms it with you before starting. */
+/** Ask Duck, in a new thread, to put a session on autopilot (the card's and the
+ *  console header's button): it finds the plan (a plan file, else the steps the
+ *  session is on) and starts, asking only when there's nothing to go on. */
 export function askForAutopilot(instanceId: string, title: string): void {
   set({ open: true });
   openThread(null);
-  sendMessage(`Put my session "${title}" (id ${instanceId}) on autopilot through its plan.`);
+  sendMessage(autopilotAsk(instanceId, title));
 }

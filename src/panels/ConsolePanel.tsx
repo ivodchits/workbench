@@ -29,6 +29,7 @@ import FileDropZone from "./FileDropZone";
 import TranscriptView from "./TranscriptView";
 import PlanButton from "./PlanButton";
 import DecisionsButton from "./DecisionsButton";
+import AutopilotButton from "./AutopilotButton";
 import type { Instance, Project } from "../ipc/registry";
 import type { SpawnResult } from "../ipc/pty";
 import { contextWindowTokens, formatTokens, tokenBreakdown } from "../util/format";
@@ -106,6 +107,7 @@ function ConsolePanel(props: IDockviewPanelProps<ConsolePanelParams>) {
         viewMode={hasTranscript && !headless ? viewMode : null}
         onToggleView={() => toggleViewMode(instanceId)}
         plans={hasTranscript}
+        autopilot={hasTranscript && !headless}
         media={!showTranscript}
         onTakeOver={headless && session.status !== "spawning" ? takeOver : undefined}
       />
@@ -193,6 +195,7 @@ function HeaderStrip({
   viewMode,
   onToggleView,
   plans,
+  autopilot,
   onTakeOver,
   media,
 }: {
@@ -206,6 +209,8 @@ function HeaderStrip({
   onToggleView: () => void;
   /** The session's transcript is readable here, so its plans can be offered (P1). */
   plans: boolean;
+  /** Your own running local session: it can be put on autopilot (P1). */
+  autopilot: boolean;
   /** A headless worker: continue it in a terminal. */
   onTakeOver?: () => void;
   /** The terminal is on screen: the files the session showed get a badge (S2). */
@@ -251,6 +256,7 @@ function HeaderStrip({
       )}
       <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10, paddingLeft: 12 }}>
         <PlanButton instanceId={instance.id} enabled={plans} />
+        <AutopilotButton instanceId={instance.id} title={instance.title} enabled={autopilot} />
         <DecisionsButton instanceId={instance.id} />
         {media && <MediaButton instanceId={instance.id} />}
         {viewMode && <ViewToggle mode={viewMode} onToggle={onToggleView} />}

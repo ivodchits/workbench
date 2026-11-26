@@ -24,7 +24,9 @@
 //   stops a reply (a new message, Esc, the push-to-talk key) cuts it too, and the
 //   reader holds its place.
 // - Speak (V5) is the master switch: off, nothing here uses the voice but
-//   Ctrl+Shift+L. Announcements (`announce`) speak through the same queue.
+//   Ctrl+Shift+L. Announcements (`announce`) speak through the same queue, and
+//   follow "Speak replies" too (`speakReplies`, `newsAloud` in `announce.ts`):
+//   with "for a spoken message", news is said only after a spoken message.
 // - Once an announcement has been said, `onAnnounced` hears its thread: turning
 //   the mic on soon after replies there (V8: the mic stays off by itself).
 // - A conversation Duck moved into another thread (A7): the reply there is said
@@ -327,6 +329,7 @@ export function initSpeech(): Promise<void> {
       announce,
       busy: isSpeaking,
       speakOn: () => state.prefs.on,
+      speakReplies: () => state.prefs.speak,
       setSpeakOn,
     });
     await onTtsLevel((l) => {

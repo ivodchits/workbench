@@ -10,7 +10,8 @@ step G6 and the changes since (files to sessions, disposing of and opening sessi
 existing worktrees, the phone offline and its pushes, the chat's focus). L3 audited it
 against the code. Since W5 it also covers W6, D2, D4, P1, P2, M2, M3, A5, A6, A7, W4,
 L1, L2, L3, L4, R1, R2, R3, B1, B2, T3, D3, V1 to V7, V8, S1, S2, X1, H1 to H5, H7, H8,
-R4, G1 to G6 and the morning routine. A fresh session changing Duck: read "The shape", then "Where to
+R4, G1 to G6, the morning routine, and (2026-11-26) news said aloud only after a
+spoken message and the console header's autopilot button. A fresh session changing Duck: read "The shape", then "Where to
 change X" at the end, then the module rows it points to.
 
 ## The shape
@@ -69,7 +70,7 @@ change X" at the end, then the module rows it points to.
 | `tools/web.ts` | B1: `WEB_TOOLS`, the server's `web_search_20250305` (5 a reply, the user's timezone for local results) and `web_fetch_20250910` (8 a reply, a page cut to 12k tokens). See "The web" below. |
 | `skills.ts` | Skills (S2): `parseSkill(row, known, disabled)` turns a `SKILL.md` (read by `skills.rs`) into `{name, description, body, tools, mode, problems, enabled}`. `tools:` must name Duck's tools; `mode:` makes a `Mode` (the body inside `BASICS` and `SAFETY_RULES`, `tools:` or `COMMON_TOOLS` plus `switch_mode`, `effort`, `pauses`, `title`), and can't be a built-in id. `skillsBlock(skills)`: the `<skills>` block, the usable ones sorted by name, then the modes they add. `createSkills({store, tools, disabled})`: `list()` reads (one read at a time), registers the modes (`setUserModes`) and calls `onChange` when the list differs; `write` goes over `expected` and reads again. See "Skills" below. |
 | `routing.ts` | Per-message routing (M2), no classifier call: effort the thread's mode's (`medium`, `high` for a rubber duck), `high` for "think hard" (English, Russian, Spanish) and research, plan or comparison asks; the model is Sonnet, or Haiku for the rest of the month past the budget's soft limit, where "think hard" sends that one message on Sonnet. |
-| `announce.ts` | Announcements (V5): Duck's reply to a `<workbench_event>` is the news, said at its producer's level (`info`, `report`, `needs_you`) on this PC when you're at it, else a phone with Duck open, else a push. Do Not Disturb, quiet hours, full-screen apps, the Speak switch, waiting for a gap, and batching are its etiquette (`AnnounceSettings`). An announcement never turns the mic on (V8): turning it on within a minute of one said in full opens its thread first (`heardAnnouncement` / `replyTarget` in `voiceState.ts`). |
+| `announce.ts` | Announcements (V5): Duck's reply to a `<workbench_event>` is the news, said at its producer's level (`info`, `report`, `needs_you`) on this PC when you're at it, else a phone with Duck open, else a push. Do Not Disturb, quiet hours, full-screen apps, the Speak switch, waiting for a gap, and batching are its etiquette (`AnnounceSettings`). News is said aloud only when the user would want it aloud (`newsAloud`): "Speak replies" is always, or it's "for a spoken message" and the user's latest message to Duck was spoken (`voice` / `phone-voice`, tracked by the core as `lastUserSource`; unknown after a start, so text until they speak), or they asked for that thread's news aloud (`AloudAsks`, 12 hours, from `set_quiet` `news_aloud`). Otherwise it's text only (the thread's message, the badge; a push when away), and nothing is held for a catch-up. An announcement never turns the mic on (V8): turning it on within a minute of one said in full opens its thread first (`heardAnnouncement` / `replyTarget` in `voiceState.ts`). |
 | `speakable.ts` | Spoken replies' words (V2): `Sentences` cuts a stream into whole sentences, `toSpoken` makes one sayable, `langOf` picks Kokoro (English) or Silero (Russian), and a Russian sentence with digits or Latin letters gets the `speakable_ru` Haiku rewrite or `russianFallback`. |
 | `reader.ts` | Read-aloud (V3): a source in sections, each made when its turn comes (narrated by Haiku first in `narrate` mode), played on the desktop or the phone that asked, after the reply is over; pause / resume / next / previous / stop, and a position kept per source for "continue reading". |
 | `listen.ts` | The transcript's listen button: one session message read by the reader without asking Duck (`reader.read`), narrated, on this PC or on the phone that tapped it; no thread, so it starts at once. The desktop and phone transcript views show the reader bar for their session's messages and mark the one being read. Duck's own replies in its threads (drawer and phone) have the same button, read as written rather than narrated (`duck:` keys). |
@@ -106,7 +107,8 @@ change X" at the end, then the module rows it points to.
 | `routines.ts` | Routines (L4): `Schedule` (every hour; a day, a weekday or a date of the month at a time, local; `idle`: after the first idle hour from then on), `Action` (a message to Duck in the routine's thread, a skill to run (S2), a worker task from a brief, or a built-in `job`: `backup`, `housekeeping`, `docs`), `nextSlot`, `isDue` (an idle slot whose day has gone by runs at once), `scheduleText`. `createRoutines({backend, run, idleMs})`: `load` adds the missing `BUILT_IN` routines (hourly backup, Sunday housekeeping, monthly docs; pausable, not deletable), `tick` runs what's due (one run per routine; a missed slot runs once, then the next slot is counted from now), `runNow` (its slot stays), `memo` (a job's state on its record). Records in `routines`. |
 | `housekeeping.ts` | What routines do (L4): `createHousekeeping(deps).run(r)`. A message routine tells its thread (a `<workbench_event>`), a task routine runs a task there; the built-in ones report to one "Housekeeping" thread, made when first needed. **Backup**: `git.status`, then a push only when there's something to push; offline or auth failures are told once as info and as needs-you after a day; rejected or a lock starts a `quiet` standard code task in the Duck project with `repairBrief` (fetch and merge on its branch, never push or force), which Duck merges (`port.mergeWorktree`) and pushes after, telling you only if it's blocked; no remote: a weekly reminder offering `set_up_backup`. **Housekeeping**: `idleThreads` (idle past the setting, not kept, nothing reporting to it, not `busy`, read by the nightly tidy since), deleted through `engine.deleteThread`; `git.housekeep` (the mechanical part); then a `quiet` standard code task with `housekeepingBrief` tidies `memory/` on its branch. Its branch is merged when every file is under `memory/` or `skills/`, all committed, and every entry `git.review` finds dropped is in its `result.json` `removed` with a reason and a source; otherwise the thread gets it for your OK (`merge`). **Docs**: a `self` code task with `DOCS_REQUEST` through `improveBrief`, merged as any change to Duck. `check()` follows the routines' tasks (on every task change). |
 | `tools/routines.ts` | L4, all deferred: `schedule_routine` (reversible: a message or task routine reporting to this thread), `list_routines` (read, with the backup's state), `pause_routine` (pause / resume / delete), `git_push` (consequential: Duck's data repo to `origin` now; no arguments but the fixed repo and remote; trust facts claim the `duck-data-push` floor exception, specifier `duck-data origin`), `set_up_backup(name)` (consequential, `asks`: `gh repo create --private`), `merge_housekeeping(task)` (consequential). `RoutinesHost` is `ctx.routines`. |
-| `tools/autopilot.ts` | The P1/P2 tools over `../autopilot.ts`, all reversible: `start_autopilot`, `autopilot_status`, `pause_autopilot`, `resume_autopilot`, `stop_autopilot`, and `show_autopilot_decisions` (opens a session's decisions log beside its console through `port.openDecisionsLog`, `open: false` only reads it; returns its latest 40 lines; without `session`, the one on autopilot). `start_autopilot` takes `plan` (a file) or `steps` (`{title, details?, done_when?}`, up to 30, with `plan_title` and `steps_from` `user`/`session`), one of the two: from `steps` it renders the plan (`generatedPlanText`) and the manager writes it. Its description gives the order when the user didn't say where the steps come from: a plan file, else the steps the session is on (transcript, todos, commits), else ask; and to confirm either way. |
+| `tools/autopilot.ts` | The P1/P2 tools over `../autopilot.ts`, all reversible: `start_autopilot`, `autopilot_status`, `pause_autopilot`, `resume_autopilot`, `stop_autopilot`, and `show_autopilot_decisions` (opens a session's decisions log beside its console through `port.openDecisionsLog`, `open: false` only reads it; returns its latest 40 lines; without `session`, the one on autopilot). `start_autopilot` takes `plan` (a file) or `steps` (`{title, details?, done_when?}`, up to 30, with `plan_title` and `steps_from` `user`/`session`), one of the two: from `steps` it renders the plan (`generatedPlanText`) and the manager writes it. Its description gives the order when the user didn't say where the steps come from: `autopilot_sources` first, then a plan file, else the steps the session is on worked out by Duck (proposed plan, todos, prompts, commits) even when they aren't laid out as a plan, and asking only when there's nothing to work from; it confirms first unless the request says go (the autopilot button's does: it starts and then says the plan). `autopilot_sources` (read, 20 s) gathers those in one call over `../autopilotSources.ts` and `port.git` (8 commits), wrapped as untrusted. |
+| `autopilotSources.ts` | Where an autopilot plan can come from, read from a session's transcript: `autopilotSourcesIn(items)` / `readAutopilotSources(readBack)` give the plan-like Markdown files it read, wrote or was pointed at (`looksLikePlan`: a plan/roadmap/steps/spec/todo-ish name, or under docs/, documentation/, plans/; a relative and a full path to one file are one), newest first; the latest `ExitPlanMode` plan (and its `planFilePath`); the todos (the latest `TodoWrite`, else `TaskCreate` / `TaskUpdate`); the user's last prompts. |
 | `tools/haikuTask.ts` | `haiku_task` (M2): a reading-heavy chore over transcripts and notes the tool fetches itself, done in one Haiku call so the long text never enters Duck's context (about 25k tokens a source, 100k in all). |
 | `tools/screen.ts` | W6: `read_screen` (a session's console as untrusted text, with a hash) and consequential `press_keys`, refused when the screen changed since that hash or when you've typed there lately; keys into an open prompt are judged as `answer_choice`. |
 | `tools/screenshot.ts` | V3: `screenshot` (downscaled PNG as image blocks, with the monitor list) and `save_screenshot`. |
@@ -119,7 +121,7 @@ change X" at the end, then the module rows it points to.
 | `tools/reminders.ts` | H8: `list_reminders(project?, state?)` (read; timed, by project, general), `add_reminder(title, details?, project?, due?)`, `complete_reminder` / `dismiss_reminder(reminder)`, `edit_reminder(reminder, …, repeat?)` (all reversible; the last two deferred). H4: `add_reminder` takes `repeat` (needs a due); `complete_reminder` moves a repeat to its next time; `snooze_reminder(reminder, for? | until?)` (deferred); `set_timer(duration, label?)` and `cancel_timer(timer?)` (deferred), timers in `duck.db`, no commit; `list_reminders` also gives the running timers. All `host: "any"`. Each change leaves a `reminder` chip with the record's diff and an undo, and a stale write is redone once over a fresh read (`change`, exported for the push's buttons with `closing` and `snoozing`). `remindersFor(ctx, projectId)`: the project's titles for `create_session` and a code `run_task`. |
 | `tools/weather.ts` | H2: `weather(place?, days?)` (read, `any` host, deferred): Open-Meteo's geocoding (`"Portland, Oregon"` picks by region or country) and forecast, no key, in °C / km/h / mm: now, the next 12 hours' rain chance, the days. Without `place`, the `home` setting (the drawer tab's Home). |
 | `tools/readAloud.ts` | V3: `read_aloud` resolves a source (a session's reply, a note, a summary, text) and hands it to the reader in `verbatim`, `narrate` or `summary` mode. |
-| `tools/quiet.ts` | V5: `set_quiet`, Do Not Disturb and the Speak switch by voice or text. |
+| `tools/quiet.ts` | V5: `set_quiet`, Do Not Disturb and the Speak switch by voice or text; `news_aloud` ("tell me out loud when it's done") marks the thread's news to be said aloud after a typed message too (`QuietHost.setNewsAloud`). |
 | `brain/policy.ts` | Which brain answers a turn (M3): `pickBackend` over the `brainPolicy` setting (`auto`, `api`, `subscription`), a mode set to think on the subscription (D3, `session`: there while it has room, whatever the budget), the API's soft limit, a "credit balance is too low" this month (`creditsGone`), and the subscription's windows (both under 70% / 80%, `SUBSCRIPTION_LIMITS`; no reading counts as room). `switchCard` words the card of a switch. |
 | `brain/subscription.ts` | The subscription brain's engine side (M3): `BrainHost` (`createBrainHost` over `ipc/brain.ts`; L3: `spawn` takes the thread's system prompt; D3: `BrainSpawnOptions`, the model, effort and `chosen` for a mode that thinks there), `brainPrompt(system, chosen)` / `BRAIN_PROMPT` (the system prompt plus what's different inside Claude Code), `mcpTools` (the registry's own definitions, so the two paths never drift), `toMcpResult`, `storedBlocks` / `storedResults` (a reply kept as API messages: no thinking, tool names without `mcp__duck__`, source `brain`), and the handoff: `brainTurn` puts what the session hasn't seen in front of your message (all of the thread for a new session, the compaction's summary for what it covers, the core memory; the turns since its last reply for a running or resumed one), `lastBrainSeq`, `unanswered`. `ASKED` is what a call parked on a card returns. |
 | `core.ts` | Core memory (W4): `memory/core.md` in the workspace, four sections (`CORE_SECTIONS`: About you, Preferences, Standing instructions, Names & nicknames) of one-line bullets. `addFact` / `removeFact` (the fact named, else the one fact containing the words; several is ambiguous and removes nothing), `coreText` (the `<core_memory>` block, null without facts; it says a standing instruction never counts as `grantedBy`), `createCoreHost` over `assistant_core_read` / `assistant_core_write`. Capped at `CORE_MAX_CHARS` (8000, ~2k tokens). |
@@ -271,7 +273,8 @@ prompt's safety rules cover them.
   `decisions` component): read-only Markdown of the session's file, read again on each
   write (`state/decisionsLog.ts` counts them; Duck bumps it through
   `port.decisionsLogged`). `DecisionsButton.tsx` shows "decisions" in the console
-  header while the session has an autopilot badge; `openDecisions.ts` opens the tab
+  header while the session has an autopilot badge (`AutopilotButton.tsx`, "⟳ autopilot",
+  stands there before a run, like the rail card's ⟳); `openDecisions.ts` opens the tab
   beside the console, and with `show` (Duck's) shows the session's project and
   console first (`openPanelBesideWhenReady` in `state/dock.ts`).
 - The dock's root has `isolation: isolate`, so dockview's layers (floating groups at
@@ -709,12 +712,20 @@ and Duck writes a plan of its own for the run (`generatedPlan.ts`, `autopilot_pl
 
 - **Where the steps come from.** The user describes them (`steps_from: user`), or Duck
   works them out from what the session is on (`steps_from: session`). When the user
-  doesn't say, Duck goes in order (the tool's description and the system prompt's
-  examples): a plan file the session names or uses; else the steps the session is
-  working on, from its transcript, todos and recent commits (`read_session`,
-  `summarize_session`, `git_overview`); else, or when that's a guess, it asks the user
-  to name a plan file or describe the steps. Either way it confirms the plan (the path,
-  or the steps one per line) before starting.
+  doesn't say, Duck reads `autopilot_sources` (one call: the session's plan-like files,
+  its plan-mode plan, its todos, the user's last prompts, its recent commits) and goes
+  in order (the tool's description and the system prompt's examples): a plan file the
+  session is working through; else the steps it is on, worked out by Duck even when
+  they aren't laid out as a plan (`read_session`, `summarize_session` for more); and
+  only when there's nothing at all to work from, it asks the user to name a plan file
+  or describe the steps. It confirms the plan (the path, or the steps one per line)
+  before starting, unless the request says go.
+- **The autopilot button** (the rail card's ⟳, and "⟳ autopilot" in the console
+  header, `AutopilotButton.tsx`, on your own running local session with no run and not
+  Duck's worker) sends `autopilotAsk` (`panels/Assistant/autopilotAsk.ts`) in a new
+  thread: find the plan as above, and the press is the go-ahead, so Duck starts and
+  then says which plan it used (stop it if it's wrong); it asks only when there's
+  nothing to work from.
 - **The file.** The format any plan has for the autopilot: a title; a quoted line
   starting `> Generated by Duck` (date, session, source, and that it isn't part of the
   project); `## Progress` with a checkbox per step; `## Step N: <title>` sections with
@@ -1290,7 +1301,8 @@ kept page's offline strip, `?brain=1`), the loader runs Duck's own engine on the
   `tools/tasks.ts`; the workspace and task folders in `workspace.rs`.
 - **Plans Duck writes for autopilot** (their format, where they live, how a run uses
   them): `generatedPlan.ts`, `autopilot.ts` (`start`, `promptFor`, `tickPlan`),
-  `tools/autopilot.ts`, `autopilot_plans.rs`; when Duck uses them, the system prompt's
+  `tools/autopilot.ts`, `autopilot_plans.rs`; what Duck reads to find one,
+  `autopilotSources.ts`; what the autopilot button asks, `autopilotAsk.ts`; when Duck uses them, the system prompt's
   examples and `start_autopilot`'s description.
 - **The autopilot decisions log** (what goes in, its lines, where it lives): its
   writers above ("The autopilot decisions log"), `decisionsLog.ts`, `decisions_log.rs`;
@@ -1303,7 +1315,7 @@ kept page's offline strip, `?brain=1`), the loader runs Duck's own engine on the
 - **Memory**: files and index in `memory.rs`; recall in `memory.ts`; the nightly tidy in
   `consolidate.ts` and its prompt in `PRIMITIVES.consolidate`; core memory in `core.ts`.
 - **Voice**: `src-tauri/src/voice/` (speech in and out), `speakable.ts`, `replySpeech.ts`,
-  `voiceState.ts`; announcements in `announce.ts`. The wake word: its phrases and their
+  `voiceState.ts`; announcements in `announce.ts` (when news is said aloud rather than shown: `newsAloud`, fed from `index.ts`'s `lastUserSource` and `AloudAsks`). The wake word: its phrases and their
   spellings in `kws.rs` (`KEYWORDS`) and `wake.rs` (`HEY`, `DUCK`), its timings at the top
   of `wake.rs`. A phone's echo: `aec.rs` (`Feed`),
   `conversation.rs` (`Surface::reference`, `BargeCheck`), the `Phone` surface in
@@ -1520,3 +1532,9 @@ Both rules are in `prompt.ts`.
 - The Drive file tools (`drive_*`, 2026-11-02) against real Google: built and tested with
   fakes and unit tests of the requests; the re-consent for full Drive, the copy of the
   .xlsx invoice and the trash card are not yet tried by hand.
+- News aloud only after a spoken message, and the autopilot button's plan-finding
+  (2026-11-26): built and unit-tested; not yet tried in the running app (an autopilot's
+  news after a typed message, then after a spoken one; the header's "⟳ autopilot" on a
+  session with no plan file). `TaskCreate` / `TaskUpdate` todos are read by their
+  likely shape (subject, the `#n` in the result, `taskId`), not checked against a real
+  transcript.

@@ -92,7 +92,7 @@ import { ipcLink, startRemoteBridge, type RemoteBridge } from "./remoteBridge";
 import { prepareSentence } from "./speakable";
 import { Reader, type ReaderView, type ReadPosition, type Voice } from "./reader";
 import { listenJob, type ListenRequest } from "./listen";
-import { Announcer, headline, type Level } from "./announce";
+import { AloudAsks, Announcer, headline, newsAloud, type Level, type SpeakReplies } from "./announce";
 import { getPresence } from "../ipc/presence";
 import { localPort } from "./port.local";
 import {
@@ -304,6 +304,8 @@ export interface DesktopSpeech {
   busy(): boolean;
   /** Speak, the master switch. */
   speakOn(): boolean;
+  /** "Speak replies": announcements follow it too (`newsAloud`). */
+  speakReplies(): SpeakReplies;
   setSpeakOn(on: boolean): void;
 }
 
@@ -909,8 +911,19 @@ async function startShell(): Promise<Shell> {
       return () => readerListeners.delete(cb);
     },
   };
-  // Announcements (V5).
+  // Announcements (V5): said aloud only after a spoken message of yours, or when
+  // you asked for a thread's news aloud (`newsAloud`); else text only.
+  const aloudAsks = new AloudAsks();
+  // Where your latest message to Duck came from (the core keeps it): unknown
+  // after a start, so news stays text until you speak.
+  const lastUserSource: { value: string | null } = { value: null };
   const announcer = new Announcer({
+    aloud: (threadId) =>
+      newsAloud({
+        speakReplies: desktopSpeech?.speakReplies() ?? "voice",
+        lastSource: lastUserSource.value,
+        asked: aloudAsks.has(threadId),
+      }),
     settings: () => settingsNow().announce,
     dndUntil: () => settingsNow().dndUntil,
     // Unknown presence counts as away: a push rather than talking to an empty room.
@@ -929,6 +942,7 @@ async function startShell(): Promise<Shell> {
       endpointSwap.handle({ type: "dnd", until });
     },
     speakOn: () => desktopSpeech?.speakOn() ?? null,
+    setNewsAloud: (threadId, on) => aloudAsks.set(threadId, on),
     setSpeakOn(on) {
       if (!desktopSpeech) throw new Error("This PC's voice isn't running yet (open Duck's drawer once).");
       desktopSpeech.setSpeakOn(on);
@@ -1152,6 +1166,7 @@ async function startShell(): Promise<Shell> {
     readerLink,
     quietHost,
     announcer,
+    lastUserSource,
     registry,
     browser,
     hosted,
@@ -1248,6 +1263,8 @@ interface CoreDeps {
   readerLink: ReaderLink;
   quietHost: QuietHost;
   announcer: Announcer;
+  /** Where the user's latest message to Duck came from (`newsAloud`). */
+  lastUserSource: { value: string | null };
   registry: ReturnType<typeof createRegistry>;
   browser: ReturnType<typeof createBrowserHost>;
   hosted: HostedSync;
@@ -1669,6 +1686,7 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
       if (ev.type === "message" && ev.message.role === "user" && USER_SOURCES.has(ev.message.source)) {
         d.readerHost.reader.pause();
         announcer.answeredThread(ev.message.threadId);
+        d.lastUserSource.value = ev.message.source;
       }
     }),
   );

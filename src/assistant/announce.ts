@@ -19,6 +19,11 @@
 // - Speak off (this PC's master switch) is text only while you're at the PC; a
 //   phone with Duck open still hears news when you're away from it, by its own
 //   setting.
+// - Said aloud only when you'd want it aloud (`newsAloud`): your last message to
+//   Duck was spoken (push-to-talk, conversation mode, the phone's voice), or
+//   "Speak replies" is set to always, or you asked for a thread's news aloud
+//   ("tell me out loud when it's done", `AloudAsks`). Otherwise it's text only:
+//   the thread's message and the badge, like Speak off; a push when you're away.
 // - It waits for a gap: a second without your input, and Duck not speaking.
 // - Updates are batched: one announcement says everything pending, and the next
 //   comes no sooner than the batch window after it.
@@ -65,6 +70,43 @@ export const DEFAULT_ANNOUNCE: AnnounceSettings = {
   pushWhenAway: true,
 };
 
+/** "Speak replies" (`replySpeech.ts`): never, for a spoken message, always. */
+export type SpeakReplies = "off" | "voice" | "always";
+
+/** Message sources that were spoken. */
+export const SPOKEN_SOURCES: ReadonlySet<string> = new Set(["voice", "phone-voice"]);
+
+/** Whether news is said aloud now, rather than shown as text only: when replies
+ *  are always spoken, when the user's last message to Duck was spoken and replies
+ *  to spoken messages are, or when they asked for this news aloud. */
+export function newsAloud(o: { speakReplies: SpeakReplies; lastSource: string | null; asked: boolean }): boolean {
+  if (o.asked || o.speakReplies === "always") return true;
+  return o.speakReplies === "voice" && o.lastSource !== null && SPOKEN_SOURCES.has(o.lastSource);
+}
+
+/** How long "say its news aloud" lasts for a thread. */
+export const ALOUD_ASK_MS = 12 * 3_600_000;
+
+/** Threads whose news the user asked to hear aloud (`set_quiet` `news_aloud`),
+ *  each until `ALOUD_ASK_MS` after the ask or until they take it back. */
+export class AloudAsks {
+  private asks = new Map<string, number>();
+  constructor(private now: () => number = Date.now) {}
+
+  set(threadId: string, on: boolean): void {
+    if (on) this.asks.set(threadId, this.now() + ALOUD_ASK_MS);
+    else this.asks.delete(threadId);
+  }
+
+  has(threadId: string): boolean {
+    const until = this.asks.get(threadId);
+    if (until === undefined) return false;
+    if (until > this.now()) return true;
+    this.asks.delete(threadId);
+    return false;
+  }
+}
+
 export interface Presence {
   idleMs: number;
   locked: boolean;
@@ -80,6 +122,8 @@ export interface AnnounceDeps {
   presence(): Promise<Presence>;
   /** Speak is on (the master switch). */
   speakOn(): boolean;
+  /** This thread's news may be said aloud (`newsAloud`); else it's text only. */
+  aloud(threadId: string): boolean;
   /** Duck is speaking or reading on this PC now. */
   busy(): boolean;
   /** Say it on this PC; false when the voice can't. `threadId` is where a
@@ -225,7 +269,8 @@ export class Announcer {
     const voice = this.d.speakOn();
     const spoken = (a: Pending) => s.speak[a.level] === "around";
     const fullScreen = (a: Pending) => here && p.fullScreen && s.fullScreenQuiet && a.level !== "needs_you";
-    const silenced = (a: Pending) => quiet || (here && !voice) || fullScreen(a);
+    const aloud = (a: Pending) => this.d.aloud(a.threadId);
+    const silenced = (a: Pending) => !aloud(a) || quiet || (here && !voice) || fullScreen(a);
 
     // Quiet over: one short catch-up of what was held back.
     if (this.missed.length && !quiet && (here ? voice && !(p.fullScreen && s.fullScreenQuiet) : phones > 0)) {
@@ -253,7 +298,7 @@ export class Announcer {
       const last = pushed[pushed.length - 1];
       this.d.push(last.threadId, pushed.length === 1 ? "Duck" : `Duck: ${pushed.length} updates`, batchText(pushed));
     }
-    for (const a of rest) if (spoken(a) && (quiet || fullScreen(a)) && a.key !== "catch-up" && !a.repeat) this.missed.push(a);
+    for (const a of rest) if (spoken(a) && aloud(a) && (quiet || fullScreen(a)) && a.key !== "catch-up" && !a.repeat) this.missed.push(a);
     for (const a of pushed) this.remember(a, now, s);
     this.pending = this.pending.filter((a) => !rest.includes(a));
     if (!say.length) return;

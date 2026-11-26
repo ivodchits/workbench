@@ -31,7 +31,15 @@ export default function AnnounceSettings({ settings }: { settings: DuckSettings 
           <div style={hint}>Also the speaker by the Duck button. Ctrl+Shift+L speaks a selection either way.</div>
         </span>
       </label>
-      <div style={{ ...hint, marginTop: 4 }}>Say out loud, when you're around:</div>
+      <div style={{ ...hint, marginTop: 4 }}>
+        Say out loud, when you're around
+        {speech.prefs.speak === "always"
+          ? ""
+          : speech.prefs.speak === "voice"
+            ? " and your last message to Duck was spoken"
+            : " and you asked for it aloud (Speak replies is off)"}
+        :
+      </div>
       {LEVELS.map(([level, label]) => (
         <label key={level} style={row}>
           <input
