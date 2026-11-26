@@ -20,6 +20,21 @@ export function setDockApi(a: DockviewApi | null): void {
   api = a;
 }
 
+/**
+ * Make `panelId` the dock's active panel — unless it already is.
+ *
+ * dockview's `setActive()` is not a no-op on the panel that's already active:
+ * `openPanel` → `ContentContainer.renderPanel` takes the panel's content element
+ * out of the DOM and appends it again. That drops DOM focus inside it, so the
+ * terminal you just clicked into goes deaf (and the panel flickers). A tab click
+ * activates the panel first and the store catches up after, so the reconcile
+ * pass that follows used to do exactly that on almost every tab click.
+ */
+export function activateQuietly(a: DockviewApi, panelId: string): void {
+  if (a.activePanel?.id === panelId) return;
+  a.getPanel(panelId)?.api.setActive();
+}
+
 /** The id of the dock's active panel (a console's is its instance id), or null. */
 export function getActivePanelId(): string | null {
   return api?.activePanel?.id ?? null;
@@ -39,7 +54,7 @@ export function openPanelBeside(
   if (!api) return;
   const existing = api.getPanel(panel.id);
   if (existing) {
-    existing.api.setActive();
+    activateQuietly(api, panel.id);
     return;
   }
   const beside = besideId ? api.getPanel(besideId) : undefined;
@@ -72,7 +87,7 @@ export function openPanelInProject(
     if (!api) return;
     if (displayed === projectId) {
       openPanelBeside(null, panel);
-      api.getPanel(panel.id)?.api.setActive();
+      activateQuietly(api, panel.id);
       return;
     }
     if (++tries < 120) requestAnimationFrame(tick);
@@ -124,7 +139,7 @@ export function activatePanel(panelId: string): void {
     if (!api) return;
     const panel = api.getPanel(panelId);
     if (panel) {
-      panel.api.setActive();
+      activateQuietly(api, panelId);
       routePanelFocus(panelId);
       return;
     }
@@ -169,7 +184,7 @@ export function routePanelFocus(panelId: string): void {
 
 /** Activate a panel's group/tab and hand the keyboard to its content. */
 function focusContent(panel: IDockviewPanel): void {
-  panel.api.setActive();
+  if (api) activateQuietly(api, panel.id);
   routePanelFocus(panel.id);
 }
 

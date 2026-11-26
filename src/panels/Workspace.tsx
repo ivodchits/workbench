@@ -134,7 +134,7 @@ import {
   SCHEMA_VERSION,
   type SavedLayout,
 } from "../state/layout";
-import { routePanelFocus, setDisplayedProject, setDockApi } from "../state/dock";
+import { activateQuietly, routePanelFocus, setDisplayedProject, setDockApi } from "../state/dock";
 import { registerLayoutController } from "../state/presets";
 import { tearOff } from "../state/tearoff";
 import { release } from "./terminalPool";
@@ -438,7 +438,7 @@ function Workspace() {
     }
     const aId = getActiveConsoleId();
     if (aId && a.getPanel(aId) && aId !== consoleFocusRef.current) {
-      a.getPanel(aId)?.api.setActive();
+      activateQuietly(a, aId);
       consoleFocusRef.current = aId;
     }
   }, []);
@@ -474,7 +474,7 @@ function Workspace() {
     }
     const aShell = getActiveShellId();
     if (aShell && a.getPanel(aShell) && aShell !== shellFocusRef.current) {
-      a.getPanel(aShell)?.api.setActive();
+      activateQuietly(a, aShell);
       shellFocusRef.current = aShell;
     }
   }, []);
@@ -509,7 +509,7 @@ function Workspace() {
     }
     const aEditor = getActiveEditorId();
     if (aEditor && a.getPanel(aEditor) && aEditor !== editorFocusRef.current) {
-      a.getPanel(aEditor)?.api.setActive();
+      activateQuietly(a, aEditor);
       editorFocusRef.current = aEditor;
     }
   }, []);
@@ -543,7 +543,7 @@ function Workspace() {
     }
     const aDiff = getActiveDiffId();
     if (aDiff && a.getPanel(aDiff) && aDiff !== diffFocusRef.current) {
-      a.getPanel(aDiff)?.api.setActive();
+      activateQuietly(a, aDiff);
       diffFocusRef.current = aDiff;
     }
   }, []);
@@ -577,7 +577,7 @@ function Workspace() {
     }
     const aMcp = getActiveMcpId();
     if (aMcp && a.getPanel(aMcp) && aMcp !== mcpFocusRef.current) {
-      a.getPanel(aMcp)?.api.setActive();
+      activateQuietly(a, aMcp);
       mcpFocusRef.current = aMcp;
     }
   }, []);
@@ -611,7 +611,7 @@ function Workspace() {
     }
     const aSkill = getActiveSkillId();
     if (aSkill && a.getPanel(aSkill) && aSkill !== skillFocusRef.current) {
-      a.getPanel(aSkill)?.api.setActive();
+      activateQuietly(a, aSkill);
       skillFocusRef.current = aSkill;
     }
   }, []);
@@ -645,7 +645,7 @@ function Workspace() {
     }
     const aGit = getActiveGitId();
     if (aGit && a.getPanel(aGit) && aGit !== gitFocusRef.current) {
-      a.getPanel(aGit)?.api.setActive();
+      activateQuietly(a, aGit);
       gitFocusRef.current = aGit;
     }
   }, []);
@@ -675,7 +675,7 @@ function Workspace() {
     }
     const aNotes = getActiveNotesId();
     if (aNotes && a.getPanel(aNotes) && aNotes !== notesFocusRef.current) {
-      a.getPanel(aNotes)?.api.setActive();
+      activateQuietly(a, aNotes);
       notesFocusRef.current = aNotes;
     }
   }, []);
@@ -707,7 +707,7 @@ function Workspace() {
     const aTask = getActiveTaskId();
     const seq = getTaskFocusSeq();
     if (aTask && a.getPanel(aTask) && seq !== taskFocusRef.current) {
-      a.getPanel(aTask)?.api.setActive();
+      activateQuietly(a, aTask);
       taskFocusRef.current = seq;
     }
   }, []);
