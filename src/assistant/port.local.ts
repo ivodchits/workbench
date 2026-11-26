@@ -31,6 +31,7 @@ import {
   pluginsText,
   pluginsWrite,
 } from "../ipc/plugins";
+import { readFile } from "../ipc/fs";
 import { ptyWrite } from "../ipc/pty";
 import type { Instance, Project } from "../ipc/registry";
 import { answerPermission, holdPermissions } from "../ipc/hooks";
@@ -805,6 +806,7 @@ export const localPort: WorkbenchPort = {
   async contextUsed(id) {
     return (await getSessionContext(id))?.usedPercentage ?? null;
   },
+  readSessionFile: (_id, path) => readFile(path),
   setAutopilotBadge,
   openDecisionsLog(id) {
     openDecisions(instance(id).id, { show: true });

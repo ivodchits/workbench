@@ -112,6 +112,7 @@ function setup(
     projects: [project({ id: "p", name: "Workbench" })],
     sessions: [s, s2],
     transcripts: { w: [], v: [] },
+    files: { "C:/src/p/plan.md": PLAN },
     ...opts.data,
   });
   const reviews = [...(opts.reviews ?? [])];
@@ -157,10 +158,10 @@ function setup(
       return next as never;
     },
     readFile: async (path) => {
+      // Only Duck's own plans are read here; the user's go through the port.
       const generated = plans.get(path);
-      if (generated !== undefined) return generated;
-      if (path !== "C:/src/p/plan.md") throw new Error(`no file ${path}`);
-      return PLAN;
+      if (generated === undefined) throw new Error(`no file ${path} here`);
+      return generated;
     },
     tell: (_t, text, level) => {
       told.push(text);

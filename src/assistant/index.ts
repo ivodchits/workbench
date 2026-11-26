@@ -445,11 +445,10 @@ export function endpoint(
   };
   const sendAutopilots = (to = say) => {
     if (!autopilot) return;
-    const title = (id: string) => localPort.listSessions().find((x) => x.id === id)?.title ?? id;
     const autopilots: AutopilotView[] = autopilot
       .list()
       .filter((a) => a.state !== "stopped")
-      .map((a) => ({ instanceId: a.instanceId, session: title(a.instanceId), threadId: a.threadId, state: a.state, text: badgeText(a) }));
+      .map((a) => ({ instanceId: a.instanceId, session: autopilot.titleOf(a.instanceId), threadId: a.threadId, state: a.state, text: badgeText(a) }));
     to({ type: "autopilots", autopilots });
   };
   own(autopilot?.subscribe(() => sendAutopilots()));
@@ -1360,8 +1359,9 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
     changed: (id) => localPort.decisionsLogged(id),
   });
   // Plan autopilots (P1) report the same way; their step log is notices.
+  // On the fleet's port: a session on another machine is run like one here.
   const autopilot = createAutopilot({
-    port: localPort,
+    port: d.fleetPort,
     backend: ipcAutopilotBackend,
     journal: decisionsLog,
     call: (r) => structured(r),
@@ -1647,12 +1647,13 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
       trust.subscribe(({ decision }) => {
         const id = decision ? sessionOfRow(decision) : null;
         if (!decision || !id) return;
-        const session = localPort.listSessions().find((x) => x.id === id);
+        // Any machine's session: the trust layer here decides every machine's prompts.
+        const session = fleetPort.listSessions().find((x) => x.id === id);
         if (!session) return;
         const entry = trustEntry(decision, session.title);
         if (!entry) return;
         const piloted = (autopilot.get(id)?.state ?? "stopped") !== "stopped";
-        void (piloted ? Promise.resolve(true) : localPort.sessionContext(id).then((c) => c.delegated, () => false)).then(
+        void (piloted ? Promise.resolve(true) : fleetPort.sessionContext(id).then((c) => c.delegated, () => false)).then(
           (logged) => (logged ? decisionsLog.record(entry) : undefined),
         );
       }),

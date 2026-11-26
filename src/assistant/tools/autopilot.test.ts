@@ -24,16 +24,13 @@ describe("autopilot tools", () => {
     const port = fakePort({
       projects: [project({ id: "p" })],
       sessions: [session({ id: "w", projectId: "p", title: "workbench", phase: "working", workingDir: "C:\\repos\\wb" })],
+      files: { "C:\\repos\\wb\\documentation\\plan.md": "# Plan" },
     });
-    const read: string[] = [];
     const autopilot = createAutopilot({
       port,
       backend: { put: async () => {}, list: async () => [], remove: async () => {} },
       call: () => Promise.reject(new Error("not called")),
-      readFile: async (p) => {
-        read.push(p);
-        return "# Plan";
-      },
+      readFile: () => Promise.reject(new Error("only Duck's own plans are read here")),
       tell: () => {},
       notice: () => {},
     });
@@ -42,7 +39,9 @@ describe("autopilot tools", () => {
       { session: "workbench", plan: "documentation/plan.md", max_steps: 3, fixed_prompts: true },
       ctx,
     );
-    expect(read).toEqual(["C:\\repos\\wb\\documentation\\plan.md"]);
+    // The user's plan is read on the session's machine.
+    const reads = port.calls.filter((c) => c.name === "readSessionFile").map((c) => c.args);
+    expect(reads).toEqual([["w", "C:\\repos\\wb\\documentation\\plan.md"]]);
     expect(started).toMatchObject({ state: "running", steps: "0 done of at most 3", prompts: "continue the implementation / proceed to the next step" });
     expect(autopilot.get("w")?.threadId).toBe("t9");
 
@@ -115,7 +114,7 @@ describe("show_autopilot_decisions", () => {
   ].join("\n");
 
   function setup(sessions = [session({ id: "w", projectId: "p", title: "workbench", phase: "working" })]) {
-    const port = fakePort({ projects: [project({ id: "p" })], sessions });
+    const port = fakePort({ projects: [project({ id: "p" })], sessions, files: { "plan.md": "# Plan" } });
     const autopilot = createAutopilot({
       port,
       backend: { put: async () => {}, list: async () => [], remove: async () => {} },

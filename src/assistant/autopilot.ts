@@ -436,7 +436,8 @@ export interface AutopilotDeps {
   backend: AutopilotBackend;
   /** The review's and the question's call (`client.structured`). */
   call: <S extends z.ZodType>(r: AutopilotCall<S>) => Promise<z.infer<S>>;
-  /** A text file's contents (the plan). */
+  /** A text file's contents here: Duck's own plans (`plans`). A plan of the
+   *  user's is read on the session's machine (`port.readSessionFile`). */
   readFile: (path: string) => Promise<string>;
   /** Where generated plans are written (and ticked). */
   plans?: Pick<PlanStore, "write">;
@@ -492,6 +493,8 @@ export interface AutopilotManager {
   stop(instanceId: string, why?: string): Autopilot;
   get(instanceId: string): Autopilot | undefined;
   list(): Autopilot[];
+  /** The session's title, on whichever machine it runs; its id when it's gone. */
+  titleOf(instanceId: string): string;
   subscribe(cb: () => void): () => void;
   dispose(): void;
 }
@@ -715,6 +718,10 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
   }
 
   const title = (id: string) => port.listSessions().find((s) => s.id === id)?.title ?? id;
+  /** The run's plan: Duck's own is in its data folder here; the user's is in the
+   *  session's folder, on whichever machine runs it. */
+  const readPlan = (id: string, path: string, generated: boolean) =>
+    generated ? deps.readFile(path) : port.readSessionFile(id, path);
   const phaseOf = (id: string): SessionPhase | null => port.listSessions().find((s) => s.id === id)?.phase ?? null;
   /** Between turns: not compacting, and no prompt of Duck's on its way in. */
   const atRest = (id: string) => {
@@ -798,7 +805,7 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
             maxChars: TURN_CHARS,
             since: a.turnStarted !== null ? a.turnStarted - 2_000 : undefined,
           }),
-          deps.readFile(a.planPath),
+          readPlan(id, a.planPath, !!a.planSource),
           port.contextUsed(id).catch(() => null),
         ]);
         turnText = read.text;
@@ -1177,7 +1184,7 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
     }
     let answer: QuestionAnswer;
     try {
-      const plan = planContext(await deps.readFile(a.planPath), [a.step]);
+      const plan = planContext(await readPlan(id, a.planPath, !!a.planSource), [a.step]);
       const listed = c.options.map((o) => `${o.key}. ${o.label}${o.detail ? ` — ${o.detail}` : ""}`).join("\n");
       answer = await deps.call({
         model: MAIN_MODEL,
@@ -1292,7 +1299,7 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
 
     async start(req) {
       const s = port.listSessions().find((x) => x.id === req.instanceId);
-      if (!s) throw new Error(`There is no session ${req.instanceId}.`);
+      if (!s) throw new Error(`There is no session ${req.instanceId} on any connected machine.`);
       if (s.duckTask) throw new Error(`"${s.title}" is Duck's worker for a task; autopilot is for your own sessions.`);
       if (s.phase === "offline" || s.phase === "ended") throw new Error(`"${s.title}" isn't running: start or resume it first.`);
       const cur = all.get(s.id);
@@ -1311,7 +1318,7 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
         });
       }
       // The plan must be readable now, not at the first review.
-      const plan = await deps.readFile(planPath).catch((e: unknown) => {
+      const plan = await readPlan(s.id, planPath, !!req.generated).catch((e: unknown) => {
         throw new Error(`The plan can't be read: ${errorText(e)}`);
       });
       const source = req.generated?.source ?? null;
@@ -1408,6 +1415,7 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
     },
 
     get: (id) => all.get(id),
+    titleOf: title,
     // Newest first; two started in the same millisecond, the later one first.
     list: () => [...all.values()].reverse().sort((a, b) => b.created - a.created),
     subscribe(cb) {

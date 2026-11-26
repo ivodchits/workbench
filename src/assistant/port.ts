@@ -372,6 +372,9 @@ export interface WorkbenchPort {
   /** How full the session's context is (percent), as its statusline last said;
    *  null when unknown. */
   contextUsed(instanceId: string): Promise<number | null>;
+  /** A text file on the session's machine (an autopilot's plan, from the session's
+   *  folder): read where the session runs, so a session on another machine works. */
+  readSessionFile(instanceId: string, path: string): Promise<string>;
   /** The autopilot line under the session's card (null: none). A session on a
    *  running autopilot gets no done alerts. */
   setAutopilotBadge(instanceId: string, badge: AutopilotBadgeRef | null): void;

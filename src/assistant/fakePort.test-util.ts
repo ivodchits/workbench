@@ -71,6 +71,8 @@ export interface FakePortData {
   compactError?: string;
   /** What `contextUsed` answers, per session id. */
   contextUsed?: Record<string, number>;
+  /** Text files by path (`readSessionFile`); any other path fails. */
+  files?: Record<string, string>;
   /** What `worktreeChanges` answers, per session id (L3); none: no worktree. */
   changes?: Record<string, WorktreeChanges>;
   /** `mergeWorktree` fails with this. */
@@ -571,6 +573,11 @@ export function fakePort(data: FakePortData = {}): FakePort {
       return data.compactError ? Promise.reject(new Error(data.compactError)) : Promise.resolve();
     },
     contextUsed: (id) => Promise.resolve(data.contextUsed?.[id] ?? null),
+    readSessionFile: (id, path) => {
+      record("readSessionFile", id, path);
+      const text = data.files?.[path];
+      return text === undefined ? Promise.reject(new Error(`no file ${path}`)) : Promise.resolve(text);
+    },
     setAutopilotBadge(id, badge) {
       port.badges.set(id, badge);
     },

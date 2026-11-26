@@ -197,6 +197,19 @@ export function createFleetPort(
 
     compactSession: (id, focus) => route(bySession(id), "compactSession", [id, focus], () => local.compactSession(id, focus)) as never,
     contextUsed: (id) => route(bySession(id), "contextUsed", [id], () => local.contextUsed(id)) as never,
+    readSessionFile(id, path) {
+      const r = bySession(id);
+      if (!r) return local.readSessionFile(id, path);
+      // A machine on an older build doesn't serve it: say so plainly.
+      return (r.call("readSessionFile", [id, path]) as Promise<string>).catch((e: unknown) => {
+        const why = e instanceof Error ? e.message : String(e);
+        throw new Error(
+          /only runs on its own machine/.test(why)
+            ? `${r.name}'s Workbench can't send files yet: update it to this build`
+            : `${why} (on ${r.name})`,
+        );
+      });
+    },
     setAutopilotBadge: (id, b) => fire(bySession(id), "setAutopilotBadge", [id, b], () => local.setAutopilotBadge(id, b)),
     openDecisionsLog: (id) => fire(bySession(id), "openDecisionsLog", [id], () => local.openDecisionsLog(id)),
     decisionsLogged: (id) => fire(bySession(id), "decisionsLogged", [id], () => local.decisionsLogged(id)),

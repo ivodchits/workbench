@@ -78,6 +78,7 @@ export const REMOTE_METHODS = new Set<string>([
   "runInShell",
   "compactSession",
   "contextUsed",
+  "readSessionFile",
   "setAutopilotBadge",
   "openDecisionsLog",
   "decisionsLogged",
