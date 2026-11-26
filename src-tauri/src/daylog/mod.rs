@@ -13,7 +13,8 @@
 //!   Each save is one commit, on the git queue, as the memory's are.
 //! - **Git** ([`activity`]): a project's commits on any branch since a time, with
 //!   their messages (`Revert "…"` marked), and the branch resets in its reflog,
-//!   which undo earlier work.
+//!   which undo earlier work. Only the repo's own `user.name`/`user.email`'s
+//!   commits (the user's, and their Claude sessions'): others' work isn't logged.
 //! - **The copy read** ([`copy`]): the main reads its own workspace; another machine
 //!   reads its mirror of the main's, as of the last sync (J2's window).
 
@@ -34,6 +35,9 @@ const BODY_MAX: usize = 600;
 const COMMITS_MAX: &str = "400";
 /// The reflog entries looked through, at most.
 const REFLOG_MAX: &str = "300";
+/// Other emails the user commits under (work), counted as theirs in every repo
+/// alongside its own `user.name`/`user.email`.
+const ALSO_MINE: &[&str] = &["igor.vodchits@tinywizard.com"];
 
 // ── git ──
 
@@ -115,6 +119,28 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
     out.ok.then_some(out.stdout)
 }
 
+/// `git log --author` patterns for the user (matched against `Name <email>`, any
+/// one of them a match): the whole name, or the whole email, never a part of one.
+pub fn author_patterns(name: Option<&str>, email: Option<&str>) -> Vec<String> {
+    let esc = |v: &str| {
+        v.chars().fold(String::new(), |mut o, c| {
+            if "\\.^$|?*+()[]{}".contains(c) {
+                o.push('\\');
+            }
+            o.push(c);
+            o
+        })
+    };
+    let mut v = Vec::new();
+    if let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) {
+        v.push(format!("--author=^{} <", esc(n)));
+    }
+    if let Some(e) = email.map(str::trim).filter(|e| !e.is_empty()) {
+        v.push(format!("--author=<{}>$", esc(e)));
+    }
+    v
+}
+
 /// `dir`'s commits on any branch after `since` (epoch seconds), and its resets.
 /// A folder that isn't a repo has none.
 pub fn activity(dir: &Path, since: i64) -> GitActivity {
@@ -122,11 +148,22 @@ pub fn activity(dir: &Path, since: i64) -> GitActivity {
         return GitActivity::default();
     }
     let after = format!("--since=@{}", since + 1);
-    let log = git(
-        dir,
-        &["log", "--all", "--no-merges", "-n", COMMITS_MAX, &after, "--format=%H%x1f%ct%x1f%s%x1f%b%x1e"],
-    )
-    .unwrap_or_default();
+    // Only this user's commits. With no identity set at all, there's no telling
+    // whose is whose, so nothing is filtered.
+    let mut args = vec!["log", "--all", "--no-merges", "-n", COMMITS_MAX, &after];
+    let mut authors = author_patterns(
+        git(dir, &["config", "--get", "user.name"]).as_deref(),
+        git(dir, &["config", "--get", "user.email"]).as_deref(),
+    );
+    if !authors.is_empty() {
+        for e in ALSO_MINE {
+            authors.extend(author_patterns(None, Some(e)));
+        }
+        args.extend(["--extended-regexp", "--regexp-ignore-case"]);
+        args.extend(authors.iter().map(String::as_str));
+    }
+    args.push("--format=%H%x1f%ct%x1f%s%x1f%b%x1e");
+    let log = git(dir, &args).unwrap_or_default();
     let reflog =
         git(dir, &["reflog", "show", "--date=unix", "-n", REFLOG_MAX, "--format=%gd%x1f%gs", "HEAD"]).unwrap_or_default();
     GitActivity {

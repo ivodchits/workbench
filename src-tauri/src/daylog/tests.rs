@@ -46,17 +46,31 @@ fn only_resets_after_the_time_are_read_from_the_reflog() {
 }
 
 #[test]
+fn the_author_is_matched_whole_and_escaped() {
+    assert_eq!(
+        author_patterns(Some(" a.b \n"), Some("x+y@z.io")),
+        ["--author=^a\\.b <", "--author=<x\\+y@z\\.io>$"]
+    );
+    assert!(author_patterns(None, Some("  ")).is_empty());
+}
+
+#[test]
 fn a_repo_s_commits_and_resets_are_its_activity() {
     let dir = temp("git");
     let g = |args: &[&str]| assert!(exec(&dir, Spec::local(args)).unwrap().ok, "{args:?}");
     g(&["init", "-q", "-b", "main"]);
-    let commit = |f: &str, m: &str| {
+    g(&["config", "user.name", "t"]);
+    g(&["config", "user.email", "t@t"]);
+    let commit = |f: &str, m: &str, who: &str| {
         std::fs::write(dir.join(f), m).unwrap();
         g(&["add", "-A"]);
-        g(&["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", m]);
+        let author = format!("--author={who}");
+        g(&["-c", "commit.gpgsign=false", "commit", "-q", &author, "-m", m]);
     };
-    commit("a", "First");
-    commit("b", "Second");
+    commit("a", "First", "T <T@T>");
+    // Someone else's work isn't the user's activity.
+    commit("o", "Theirs", "Other <other@x>");
+    commit("b", "Second", "t <t@t>");
     g(&["reset", "-q", "--hard", "HEAD~1"]);
     let a = activity(&dir, 0);
     // The reset commit is still on no branch, so only the reachable ones are listed.
