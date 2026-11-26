@@ -199,6 +199,7 @@ import { startDelegateWatcher } from "./trust/delegate";
 import { createPromoter, type Promoter } from "./trust/promote";
 import { claudeLocalSettingsRead, claudeLocalSettingsWrite } from "../ipc/fs";
 import { timingAdd, timingsSince } from "../ipc/assistant";
+import { pageOf } from "./historyPage";
 
 /** Decisions per page of the log. */
 const DECISION_PAGE = 50;
@@ -753,12 +754,17 @@ export function endpoint(
       case "thread.open": {
         if (!s.thread(msg.threadId))
           throw new Error(`no thread ${msg.threadId}`);
-        const messages = await s.messages(msg.threadId);
+        const all = await s.messages(msg.threadId);
+        // A paged ask (`limit`) gets the newest page, or the one before `before`.
+        const paged = msg.limit !== undefined;
+        const page = pageOf(all, msg.before, msg.limit);
         answer({
           type: "history",
           threadId: msg.threadId,
-          messages: [...messages],
+          messages: page.messages,
           state: e.state(msg.threadId),
+          ...(msg.before !== undefined && { before: msg.before }),
+          ...(paged && { more: page.more }),
         });
         return;
       }

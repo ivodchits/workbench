@@ -123,6 +123,7 @@ async fn run(listener: std::net::TcpListener, state: Arc<RemoteState>) -> std::i
         // Files a session showed with `show_media` (improvement plan S3).
         .route("/api/media/{id}", get(super::media::file))
         .route("/api/media/{id}/info", get(super::media::info))
+        .route("/api/media/{id}/thumb", get(super::media::thumb))
         // Duck (step R1).
         .route("/api/assistant", get(super::assistant::api_assistant))
         .route(

@@ -270,7 +270,7 @@ mod tests {
 
     #[test]
     fn only_a_machines_routes_are_relayed() {
-        for ok in ["api/ws", "api/action", "api/term", "api/transcript", "api/notes", "api/notes/list", "api/session/upload", "api/media/0a1b", "api/media/0a1b/info"] {
+        for ok in ["api/ws", "api/action", "api/term", "api/transcript", "api/notes", "api/notes/list", "api/session/upload", "api/media/0a1b", "api/media/0a1b/info", "api/media/0a1b/thumb"] {
             assert!(machine_route(ok), "{ok}");
         }
         for no in ["api/fleet", "api/auth/session", "pair", "api/assistant", "api/wsx", "api/notes/../push", "api/push/test", ""] {

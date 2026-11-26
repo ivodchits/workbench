@@ -116,6 +116,32 @@
   cursor: default;
 }
 
+/* A thumbnail's place while it loads (the same size as one, so nothing moves). */
+.wb-tx-spinner {
+  width: 22px;
+  height: 22px;
+  border: 2px solid var(--wb-border);
+  border-top-color: var(--wb-accent);
+  border-radius: 50%;
+  animation: wb-tx-spin 0.9s linear infinite;
+}
+
+@keyframes wb-tx-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.wb-tx-thumb-failed {
+  cursor: pointer;
+  border-style: dashed;
+}
+
+.wb-tx-retry {
+  color: var(--wb-accent);
+  font-size: 12px;
+}
+
 .wb-tx-file-name {
   overflow: hidden;
   text-overflow: ellipsis;

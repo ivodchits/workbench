@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { fixtures, screenshotLines, sessionLines, showMediaLines } from "./fixtures.test-util";
 import { createTranscript, type Item } from "./model";
 import { createRenderer, markListening, renderItem } from "./render";
+import type { MediaRef } from "./media";
 
 function fold(lines: string[], sidechain = false): Item[] {
   const t = createTranscript({ sidechain });
@@ -293,16 +294,17 @@ describe("pictures under a tool call (S1)", () => {
 describe("files shown with show_media (S2)", () => {
   const item = () => fold(showMediaLines("Shown.\nmedia: aa bb")).find((i) => i.kind === "tool")!;
 
-  it("titles the card plainly and fills the strip from the source", async () => {
-    let asked: string[] = [];
+  it("titles the card plainly and fills the strip from the source, a file at a time", async () => {
+    const asked: string[] = [];
+    const known: Record<string, MediaRef> = {
+      aa: { kind: "image", src: "http://wbmedia.localhost/aa", label: "chart.png", id: "aa" },
+      bb: { kind: "file", src: "", label: "gone.mp4", id: "bb", gone: true, note: "file gone" },
+    };
     const node = renderItem(item(), {
       media: {
         resolve: async (ids) => {
-          asked = ids;
-          return [
-            { kind: "image", src: "http://wbmedia.localhost/aa", label: "chart.png", id: "aa" },
-            { kind: "file", src: "", label: "gone.mp4", id: "bb", gone: true, note: "file gone" },
-          ];
+          asked.push(...ids);
+          return ids.map((id) => known[id]);
         },
       },
     });
@@ -313,6 +315,26 @@ describe("files shown with show_media (S2)", () => {
     expect(node.querySelector(".wb-tx-media-caption")?.textContent).toBe("the chart");
     expect(node.querySelector("img")?.getAttribute("src")).toBe("http://wbmedia.localhost/aa");
     expect(node.querySelector(".wb-tx-thumb-gone")?.textContent).toContain("file gone");
+  });
+
+  it("a file whose source failed offers to try again; the rest show", async () => {
+    let fail = true;
+    const node = renderItem(item(), {
+      media: {
+        resolve: async ([id]) => {
+          if (id === "bb" && fail) throw new Error("offline");
+          return [{ kind: "image", src: `blob:${id}`, label: id, id }];
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(node.querySelectorAll("img")).toHaveLength(1);
+    const again = node.querySelector<HTMLElement>(".wb-tx-thumb-failed");
+    expect(again?.textContent).toContain("try again");
+    fail = false;
+    again!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect([...node.querySelectorAll("img")].map((i) => i.getAttribute("src"))).toEqual(["blob:aa", "blob:bb"]);
   });
 
   it("says the files aren't to be had where there's no source", () => {

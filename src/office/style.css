@@ -308,6 +308,14 @@ body {
 #duck .scroll {
   font-size: 13px;
   padding: 6px 8px;
+  /* Older pages go in above: duckChat.ts keeps the place itself. */
+  overflow-anchor: none;
+}
+
+#duck .older {
+  margin: 4px 0 10px;
+  text-align: center;
+  font-size: 12px;
 }
 
 #duck .empty {

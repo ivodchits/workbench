@@ -49,6 +49,20 @@ describe("duckStore", () => {
     expect(done.threads[0].updated).toBe(12);
   });
 
+  it("folds pages of history in, newest first, with live messages between them", () => {
+    const page = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => msg("a", from + i, "user", `#${from + i}`));
+    const { v } = run([
+      { type: "threads", threads: [thread("a")], v: 1 },
+      { type: "history", threadId: "a", messages: page(60, 99), state: "idle", more: true, v: 1 },
+      { type: "message", message: msg("a", 100, "assistant", "live"), v: 1 },
+      { type: "history", threadId: "a", messages: page(20, 59), state: "idle", before: 60, more: true, v: 1 },
+    ]);
+    expect(v.messages.a.map((m) => m.seq)).toEqual(page(20, 100).map((m) => m.seq));
+    // An older Duck sends the whole thread, which replaces what's had.
+    const whole = run([{ type: "history", threadId: "a", messages: page(0, 3), state: "idle", v: 1 }], v).v;
+    expect(whole.messages.a.map((m) => m.seq)).toEqual([0, 1, 2, 3]);
+  });
+
   it("opens the thread a first send made", () => {
     const { v, adopted } = run(
       [

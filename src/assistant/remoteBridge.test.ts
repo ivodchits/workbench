@@ -105,6 +105,17 @@ const userMessage = (threadId: string, text: string, source: string): StoredMess
 });
 
 describe("startRemoteBridge", () => {
+  it("passes a paged history ask through, and refuses a page too big", () => {
+    const h = harness();
+    h.open(1);
+    h.phone(1, { type: "thread.open", threadId: "t", before: 60, limit: 40 });
+    const open = h.handled.find((x) => x.msg.type === "thread.open");
+    expect(open?.msg).toEqual({ type: "thread.open", threadId: "t", before: 60, limit: 40 });
+    h.phone(1, { type: "thread.open", threadId: "t", limit: 100_000 });
+    expect(h.handled.filter((x) => x.msg.type === "thread.open")).toHaveLength(1);
+    expect(h.sent.some((x) => x.frame.type === "error")).toBe(true);
+  });
+
   it("answers the phone that asked, and sends Duck's events to every phone while one is open", () => {
     const h = harness();
     h.event({ type: "delta", threadId: "t", text: "nobody" });

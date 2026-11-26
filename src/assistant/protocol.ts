@@ -332,8 +332,9 @@ export type ClientMessage =
   /** Ask for the thread list, the open confirmations and the spend (a surface
    *  connecting). */
   | { type: "sync" }
-  /** Ask for a thread's stored messages. */
-  | { type: "thread.open"; threadId: string }
+  /** Ask for a thread's stored messages: all of them, or with `limit` a page,
+   *  newest first: the newest `limit`, or the `limit` before `before` (a seq). */
+  | { type: "thread.open"; threadId: string; before?: number; limit?: number }
   /** Change Duck's settings (step W2). */
   | { type: "settings.set"; settings: Partial<DuckSettings> }
   // Trust (step T1). Each change is answered with a `trust` event.
@@ -403,12 +404,16 @@ export type DuckEvent =
   /** A daily log run's step (J2), and its end. */
   | { type: "daylog.step"; requestId: string; step: DayLogStep }
   | { type: "daylog.done"; requestId: string; error: string | null; report: DayLogReport | null }
-  /** Answer to `thread.open`. */
+  /** Answer to `thread.open`: the messages asked for, oldest first. */
   | {
       type: "history";
       threadId: string;
       messages: StoredMessage[];
       state: TurnState;
+      /** The `before` asked for: a page of older messages (absent: the newest). */
+      before?: number;
+      /** Older messages than these exist (only for a paged ask). */
+      more?: boolean;
     }
   /** A thread was created or renamed. */
   | { type: "thread"; thread: ThreadRow }

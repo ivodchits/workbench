@@ -215,3 +215,31 @@ fn the_page_s_encoding_is_undone() {
     assert_eq!(decode("%zz"), "%zz");
     assert_eq!(decode("ab%4"), "ab%4");
 }
+
+#[test]
+fn a_thumbnail_is_small_and_never_bigger_than_the_picture() {
+    use super::serve::{thumb_jpeg, thumb_of, THUMB_SIDE};
+    let png = |w: u32, h: u32| {
+        let img = image::RgbaImage::from_pixel(w, h, image::Rgba([10, 200, 30, 128]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img).write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    };
+    let big = thumb_jpeg(&png(2400, 1200), THUMB_SIDE).unwrap();
+    let back = image::load_from_memory(&big).unwrap();
+    assert_eq!((back.width(), back.height()), (THUMB_SIDE, THUMB_SIDE / 2));
+    let small = image::load_from_memory(&thumb_jpeg(&png(40, 30), THUMB_SIDE).unwrap()).unwrap();
+    assert_eq!((small.width(), small.height()), (40, 30));
+    assert!(thumb_jpeg(b"not a picture", THUMB_SIDE).is_none());
+
+    let dir = temp_dir("thumb");
+    let path = dir.join("shot.png");
+    std::fs::write(&path, png(1000, 1000)).unwrap();
+    let a = thumb_of(&path.to_string_lossy());
+    assert_eq!(a.status, tauri::http::StatusCode::OK);
+    assert!(a.headers.iter().any(|(k, v)| k == tauri::http::header::CONTENT_TYPE && v == "image/jpeg"));
+    assert_eq!(thumb_of(&dir.join("gone.png").to_string_lossy()).status, tauri::http::StatusCode::GONE);
+    std::fs::write(dir.join("bad.png"), b"nope").unwrap();
+    assert_eq!(thumb_of(&dir.join("bad.png").to_string_lossy()).status, tauri::http::StatusCode::UNPROCESSABLE_ENTITY);
+    let _ = std::fs::remove_dir_all(dir);
+}

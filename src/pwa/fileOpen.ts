@@ -41,14 +41,14 @@ export async function saveFile(f: AttachmentRef): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-/** Open a chip's file; `failed` hears why it couldn't. */
-export function openFile(f: AttachmentRef, failed: (why: string) => void): void {
+/** Open a chip's file; `failed` hears why it couldn't. Settles once a file has
+ *  downloaded (or failed), or at once for a picture, whose viewer shows its own
+ *  loading. */
+export function openFile(f: AttachmentRef, failed: (why: string) => void): Promise<void> {
   const why = (e: unknown) => failed(e instanceof Error ? e.message : String(e));
-  if (!opensAsPicture(f.mime)) {
-    saveFile(f).catch(why);
-    return;
-  }
+  if (!opensAsPicture(f.mime)) return saveFile(f).catch(why);
   const url = blobOf("image", f).then((b) => URL.createObjectURL(b));
   // A failed load is said in the viewer itself.
   showPicture(f.name, url, () => void saveFile(f).catch(why));
+  return Promise.resolve();
 }

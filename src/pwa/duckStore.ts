@@ -2,6 +2,7 @@
 // folded into one state, as the drawer's `duckState.ts` does on the desktop.
 // Pure: no DOM, no socket, so it's tested on its own (`duckStore.test.ts`).
 
+import { mergeHistory } from "../assistant/historyPage";
 import { withoutManifest } from "../assistant/voiceFiles";
 import type { AutopilotView, ConfirmRequest, DecisionRow, TaskView, TrustView, TurnState } from "../assistant/protocol";
 import type { ReaderView } from "../assistant/reader";
@@ -91,9 +92,14 @@ export function apply(v: DuckView, f: RemoteDuckFrame, adopting: boolean): { vie
       break;
     }
     case "history":
+      // A page (newest first, `historyPage.ts`) folds into what's had; a whole
+      // history (an older Duck, no `more`) replaces it as before.
       v = {
         ...v,
-        messages: { ...v.messages, [f.threadId]: f.messages },
+        messages: {
+          ...v.messages,
+          [f.threadId]: f.more === undefined ? f.messages : mergeHistory(v.messages[f.threadId], f.messages, f.before),
+        },
         states: { ...v.states, [f.threadId]: f.state },
         streaming: f.state === "idle" ? { ...v.streaming, [f.threadId]: "" } : v.streaming,
       };

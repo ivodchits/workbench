@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { attachMediaViewer, mediaStrip, type MediaRef } from "./media";
+import { attachMediaViewer, loadingStrip, mediaStrip, type MediaRef } from "./media";
 
 const refs: MediaRef[] = [
   { kind: "image", src: "data:image/png;base64,AAAA", label: "first" },
@@ -128,5 +128,54 @@ describe("video, sound and files in the viewer (S2)", () => {
     pop.click();
     expect(popOut).toHaveBeenCalledWith(files[2]);
     expect(viewer(host)).toBeNull();
+  });
+
+  it("shows a spinner in each file's place and swaps each in as it comes, not waiting for the others", async () => {
+    const waits: ((r: MediaRef) => void)[] = [];
+    const strip = loadingStrip(2, () => new Promise<MediaRef>((done) => waits.push(done)), "two");
+    document.body.append(strip);
+    expect(strip.querySelectorAll(".wb-tx-thumb-pending .wb-tx-spinner")).toHaveLength(2);
+    waits[1](refs[1]);
+    await Promise.resolve();
+    await Promise.resolve();
+    const slots = () => [...strip.querySelectorAll(".wb-tx-media-row > *")];
+    expect(slots()[0].classList.contains("wb-tx-thumb-pending")).toBe(true);
+    expect(slots()[1].querySelector("img")?.getAttribute("src")).toBe(refs[1].src);
+    waits[0](refs[0]);
+    await vi.waitFor(() => expect(strip.querySelectorAll(".wb-tx-thumb-pending")).toHaveLength(0));
+    expect(strip.querySelectorAll("img")).toHaveLength(2);
+  });
+
+  it("offers to try again when a file didn't load, and shows it once it does", async () => {
+    let tries = 0;
+    const strip = loadingStrip(1, async () =>
+      ++tries === 1 ? { kind: "file", src: "", label: "shot.png", note: "didn't load", failed: true } : refs[0],
+    );
+    document.body.append(strip);
+    await vi.waitFor(() => expect(strip.querySelector(".wb-tx-thumb-failed")).not.toBeNull());
+    expect(strip.querySelector(".wb-tx-retry")?.textContent).toContain("try again");
+    strip.querySelector<HTMLElement>(".wb-tx-thumb-failed")!.click();
+    await vi.waitFor(() => expect(strip.querySelector("img")?.getAttribute("src")).toBe(refs[0].src));
+    expect(tries).toBe(2);
+    // A rejected load fails the same way.
+    const broken = loadingStrip(1, () => Promise.reject(new Error("offline")));
+    await vi.waitFor(() => expect(broken.querySelector(".wb-tx-thumb-failed")?.textContent).toContain("offline"));
+  });
+
+  it("the viewer shows a thumbnail at once and the whole picture once it's fetched", async () => {
+    let give: (url: string) => void = () => {};
+    const ref: MediaRef = { kind: "image", src: "blob:thumb", label: "big", full: () => new Promise((done) => (give = done)) };
+    const host = document.createElement("div");
+    const scope = document.createElement("div");
+    scope.append(mediaStrip([ref]));
+    host.append(scope);
+    document.body.append(host);
+    attachMediaViewer(scope, host);
+    scope.querySelector<HTMLElement>(".wb-tx-thumb")!.click();
+    expect(shown(host)).toBe("blob:thumb");
+    expect(host.querySelector(".wb-media-label")?.textContent).toContain("loading full size");
+    give("blob:full");
+    await vi.waitFor(() => expect(shown(host)).toBe("blob:full"));
+    expect(host.querySelector(".wb-media-label")?.textContent).toBe("big");
   });
 });

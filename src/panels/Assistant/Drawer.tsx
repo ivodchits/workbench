@@ -106,7 +106,8 @@ import {
   toggleDrawer,
   toggleTrust,
   useDuckState,
-  type DuckState, dropWaiting } from "./duckState";
+  type DuckState, dropWaiting, loadOlder } from "./duckState";
+import { anchoredTop, hasOlder } from "../../assistant/historyPage";
 import {
   lineDiff,
   oneLine,
@@ -858,6 +859,9 @@ function ThreadListRow({
 
 // ── the thread ──────────────────────────────────────────────────────────────
 
+/** This near the top of a thread, its older page is asked for. */
+const OLDER_PX = 400;
+
 /** Scroll positions per thread, so switching back lands where you were. */
 const scrolls = new Map<string, number>();
 
@@ -885,6 +889,28 @@ function ThreadBody({ duck }: { duck: DuckState }) {
     held.current = null;
   });
 
+  // Older messages put in above (a page, as you scrolled up): what you were
+  // reading stays where it was. Measured as the render starts, put back once
+  // it's committed.
+  const firstSeq = messages?.[0]?.seq;
+  const measured = useRef<{ top: number; height: number } | null>(null);
+  measured.current = ref.current ? { top: ref.current.scrollTop, height: ref.current.scrollHeight } : null;
+  const lastFirst = useRef<{ id: string | null; first: number | undefined }>({ id: null, first: undefined });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const was = lastFirst.current;
+    lastFirst.current = { id, first: firstSeq };
+    const b = measured.current;
+    if (!el || !b || was.id !== id || shown.current !== id || stick.current) return;
+    if (was.first !== undefined && firstSeq !== undefined && firstSeq < was.first)
+      el.scrollTop = anchoredTop(b.top, b.height, el.scrollHeight);
+  }, [id, firstSeq]);
+  // The list doesn't fill the drawer yet, or you're near its top: the next page.
+  useEffect(() => {
+    const el = ref.current;
+    if (el && id && (el.scrollTop < OLDER_PX || el.scrollHeight <= el.clientHeight + OLDER_PX)) loadOlder(id);
+  }, [id, firstSeq]);
+
   // Switching threads: save the old position, restore the new one (or the end).
   useLayoutEffect(() => {
     const el = ref.current;
@@ -910,6 +936,7 @@ function ThreadBody({ duck }: { duck: DuckState }) {
         const el = e.currentTarget;
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
         if (id && shown.current === id) scrolls.set(id, el.scrollTop);
+        if (id && el.scrollTop < OLDER_PX) loadOlder(id);
       }}
       onClick={(e) => {
         const a = (e.target as HTMLElement).closest("a");
@@ -922,9 +949,14 @@ function ThreadBody({ duck }: { duck: DuckState }) {
         } else if (href && /^https?:\/\//i.test(href))
           void openUrl(href).catch(() => {});
       }}
-      style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "10px 0" }}
+      style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "10px 0", overflowAnchor: "none" }}
     >
       {!id && <NewThreadModes mode={duck.newMode} modes={duck.modes} />}
+      {hasOlder(messages) && (
+        <div style={{ padding: "2px 16px 8px", textAlign: "center", fontSize: 12, color: "var(--wb-textFaint)" }}>
+          older messages…
+        </div>
+      )}
       {items.map((it) => (
         <ItemView key={it.key} item={it} active={state !== "idle"} />
       ))}

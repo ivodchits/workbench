@@ -270,7 +270,8 @@ export interface TranscriptBack {
 export type RemoteDuckMessage =
   /** The thread list, open confirmations, settings, trust, tasks and the spend. */
   | { type: "sync" }
-  | { type: "thread.open"; threadId: string }
+  /** With `limit`: a page of the history, newest first (`historyPage.ts`). */
+  | { type: "thread.open"; threadId: string; before?: number; limit?: number }
   /** Read up to `at` (the thread's newest news shown): read on every surface. */
   | { type: "thread.seen"; threadId: string; at: number }
   | { type: "thread.new" }

@@ -65,6 +65,7 @@ import { formatAgo } from "../util/format";
 import { keepingSelection } from "../util/keepSelection";
 import { $, el } from "./dom";
 import { apply, emptyView, userText, type DuckView } from "./duckStore";
+import { anchoredTop, hasOlder, HISTORY_PAGE, prependedCount } from "../assistant/historyPage";
 import { audioContext, browserOut, fetchPart, playbackLevel, setEchoPath, unlock } from "./duckSpeech";
 import { duckListenRequest, listenAction, listenStateOf, type ListenRequest } from "../assistant/listen";
 import type { ReaderView } from "../assistant/reader";
@@ -106,6 +107,8 @@ const keepCache = saver(CACHE_KEY, 2000);
 /** The composer's unsent text, kept across reloads. */
 const DRAFT_KEY = "wb-duck-draft";
 const STICK_PX = 48;
+/** This near the top, the older page is asked for. */
+const OLDER_PX = 400;
 /** Held this long, the mic sends on release; a shorter press toggles. */
 const HOLD_MS = 350;
 const PREFS_KEY = "wb-duck-prefs";
@@ -431,11 +434,17 @@ function fileChip(f: AttachmentRef, remove?: () => void): HTMLElement {
   if (chip instanceof HTMLButtonElement) {
     chip.type = "button";
     chip.title = `${f.name} · ${opensAsPicture(f.mime) ? "tap to view" : "tap to save"}`;
-    chip.onclick = () =>
-      openFile(f, (why) => {
+    chip.onclick = () => {
+      // A file downloads only when tapped: the chip says so while it does.
+      if (chip.classList.contains("busy")) return;
+      chip.classList.remove("failed");
+      chip.classList.add("busy");
+      void openFile(f, (why) => {
+        chip.classList.add("failed");
         filesError = why;
         paintFiles();
-      });
+      }).finally(() => chip.classList.remove("busy"));
+    };
   }
   if (f.thumb?.startsWith("data:image/jpeg;base64,")) {
     const img = document.createElement("img");
@@ -519,7 +528,7 @@ function connectNow(): void {
     retries = 0;
     paintConn("● live", "live");
     post({ type: "sync" });
-    if (view.current) post({ type: "thread.open", threadId: view.current });
+    if (view.current) openPage(view.current);
     void duckApp.connected();
     void pumpUploads();
     void outbox.flush(); // what was written offline
@@ -530,6 +539,7 @@ function connectNow(): void {
   socket.onclose = () => {
     if (ws !== socket) return;
     ws = null;
+    olderAsked = null;
     readerChanged();
     uploader.drop();
     outbox.unconfirmed("duck", "the link dropped before Duck had it");
@@ -664,7 +674,8 @@ function onFrame(f: RemoteDuckFrame): void {
     if (echo) outbox.confirm(echo.id);
   } else if (f.type === "history") {
     for (const it of arrivedIn(outbox.find("duck"), f.threadId, f.messages)) outbox.confirm(it.id);
-  }
+    if (olderAsked?.threadId === f.threadId) olderAsked = null;
+  } else if (f.type === "error") olderAsked = null;
   if (view.threads !== before.threads || view.messages !== before.messages || view.current !== before.current) keepCache(cacheOf(view));
   if (seen && f.type === "message") {
     const m = f.message;
@@ -679,7 +690,7 @@ function onFrame(f: RemoteDuckFrame): void {
     seeCurrent();
   }
   if (r.fx.open) openThread(r.fx.open);
-  if (r.fx.refetch && view.current) post({ type: "thread.open", threadId: view.current });
+  if (r.fx.refetch && view.current) openPage(view.current);
   if (f.type === "goThread" && f.surface === "phone" && view.threads.some((t) => t.id === f.threadId)) {
     // Duck moved the conversation (A7): the next turn goes there.
     if (nativeLast === f.from) nativeFollow = f.threadId;
@@ -734,12 +745,58 @@ function speakNative(f: RemoteDuckFrame): void {
 
 // ── actions ─────────────────────────────────────────────────────────────────
 
+/** Ask for a thread's newest page (`historyPage.ts`): it shows at once, and the
+ *  older pages come as you scroll up. */
+function openPage(id: string): void {
+  post({ type: "thread.open", threadId: id, limit: HISTORY_PAGE });
+}
+
+/** The older page asked for and not yet come, so it's asked for once. */
+let olderAsked: { threadId: string; before: number } | null = null;
+
+/** Ask for the page before the open thread's oldest message, if there is one. */
+function loadOlder(): void {
+  const id = view.current;
+  const have = id ? view.messages[id] : undefined;
+  if (!id || !hasOlder(have) || ws?.readyState !== WebSocket.OPEN) return;
+  const before = have![0].seq;
+  if (olderAsked?.threadId === id && olderAsked.before === before) return;
+  olderAsked = { threadId: id, before };
+  post({ type: "thread.open", threadId: id, before, limit: HISTORY_PAGE });
+  paintOlder();
+}
+
+/** Near the top, or the list doesn't fill the screen yet: the next page. */
+function wantOlder(): void {
+  const s = scroller();
+  if (s.scrollTop < OLDER_PX || s.scrollHeight <= s.clientHeight + OLDER_PX) loadOlder();
+}
+
+/** The line over the oldest message shown, while older ones exist. */
+function olderLine(id: string): HTMLElement {
+  const line = el("div", "duck-older muted");
+  line.id = "duck-older";
+  line.textContent =
+    ws?.readyState !== WebSocket.OPEN
+      ? "older messages load when Workbench is back"
+      : olderAsked?.threadId === id
+        ? "loading older messages…"
+        : "older messages";
+  if (olderAsked?.threadId === id) line.classList.add("loading");
+  return line;
+}
+
+function paintOlder(): void {
+  const line = document.getElementById("duck-older");
+  if (line && view.current) line.replaceWith(olderLine(view.current));
+}
+
 function openThread(id: string | null): void {
   view = { ...view, current: id };
   store(THREAD_KEY, id);
   keepCache(cacheOf(view));
   stuck = true;
-  if (id) post({ type: "thread.open", threadId: id });
+  if (id) openPage(id);
   // The tap-to-talk screen stays until it's tapped.
   if (panel !== "tap") panel = "chat";
   paint("open");
@@ -1453,8 +1510,17 @@ function paint(why: string, before?: DuckView): void {
       before.tasks !== view.tasks ||
       before.autopilots !== view.autopilots ||
       (id && (before.states[id] ?? "idle") !== (view.states[id] ?? "idle"));
-    // The list is rebuilt: a selection in it is put back where it was.
-    if (changed) keepingSelection($("duck-scroll"), paintItems);
+    // The list is rebuilt: a selection in it is put back where it was. Older
+    // messages put in above keep what you're reading where it is.
+    if (changed) {
+      const s = scroller();
+      const prepended = !!id && !stuck && prependedCount(before?.messages[id], view.messages[id]) > 0;
+      const top = s.scrollTop;
+      const height = s.scrollHeight;
+      keepingSelection(s, paintItems);
+      if (prepended) s.scrollTop = anchoredTop(top, height, s.scrollHeight);
+      if (id) requestAnimationFrame(wantOlder);
+    }
     paintStream();
     if (!before || before.asks !== view.asks || why === "open") paintAsks();
     paintSpend();
@@ -1506,6 +1572,7 @@ function paintItems(): void {
     return;
   }
   const active = (view.states[id] ?? "idle") !== "idle";
+  if (hasOlder(messages)) list.append(olderLine(id));
   for (const it of toItems(messages)) list.append(itemView(it, active));
   // The thread's autopilots, last: where each run is, with its buttons.
   for (const a of view.autopilots.filter((x) => x.threadId === id)) list.append(autopilotCard(a));
@@ -2122,7 +2189,14 @@ export function initDuck(d: typeof deps): void {
   };
 
   const s = scroller();
-  s.addEventListener("scroll", () => (stuck = s.scrollHeight - s.scrollTop - s.clientHeight < STICK_PX), { passive: true });
+  s.addEventListener(
+    "scroll",
+    () => {
+      stuck = s.scrollHeight - s.scrollTop - s.clientHeight < STICK_PX;
+      if (s.scrollTop < OLDER_PX) loadOlder();
+    },
+    { passive: true },
+  );
   new ResizeObserver(() => {
     if (stuck) toEnd();
   }).observe(s);

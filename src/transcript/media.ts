@@ -27,6 +27,11 @@ export interface MediaRef {
   /** Another machine's file too big to fetch without asking (S3): a card, and what
    *  it would be once fetched. */
   held?: MediaKind;
+  /** A picture whose `src` is only its thumbnail: the whole file, fetched when the
+   *  viewer shows it. */
+  full?: () => Promise<string>;
+  /** It didn't load (the link, the machine): the strip offers to try again. */
+  failed?: boolean;
 }
 
 /** Pictures up to 20 MB and video or sound up to 50 MB are fetched from another
@@ -165,21 +170,58 @@ function keepFocus(row: HTMLElement): void {
   });
 }
 
-/** A strip waiting for what its files are (`count` grey boxes), replaced by
- *  `fill` once they're known. */
-export function pendingStrip(count: number, caption?: string | null): { node: HTMLElement; fill(refs: MediaRef[]): void } {
+/** A thumbnail's place while what it is loads: the size of one, with a spinner. */
+function pendingThumb(): HTMLElement {
+  const node = el("span", "wb-tx-thumb wb-tx-thumb-pending");
+  node.setAttribute("aria-label", "loading");
+  node.append(el("span", "wb-tx-spinner"));
+  return node;
+}
+
+/** A thumbnail that didn't load: what it is, and a press tries again. */
+function failedThumb(ref: MediaRef, retry: () => void): HTMLElement {
+  const node = el("button", "wb-tx-thumb wb-tx-thumb-file wb-tx-thumb-failed");
+  node.type = "button";
+  node.title = `${ref.label}: didn't load. Press to try again.`;
+  node.append(...cardLines({ ...ref, note: ref.note ?? "didn't load" }), el("span", "wb-tx-retry", "⟳ try again"));
+  node.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    retry();
+  });
+  return node;
+}
+
+/** A strip of `count` files, each loaded by `load(i)` on its own: a spinner in its
+ *  place (sized like a thumbnail, so nothing moves) until it comes, then the
+ *  thumbnail; one that fails offers to try again. The others don't wait for it. */
+export function loadingStrip(count: number, load: (i: number) => Promise<MediaRef>, caption?: string | null): HTMLElement {
   const node = el("div", "wb-tx-media");
   const row = el("div", "wb-tx-media-row");
-  for (let i = 0; i < count; i++) row.append(el("span", "wb-tx-thumb wb-tx-thumb-pending", "…"));
+  const start = (i: number, slot: HTMLElement) => {
+    const settle = (ref: MediaRef) => {
+      if (!row.contains(slot)) return;
+      const next = ref.failed ? failedThumb(ref, () => retry(i, next)) : thumb(ref);
+      slot.replaceWith(next);
+    };
+    load(i).then(settle, (e: unknown) =>
+      settle({ kind: "file", src: "", label: "a shown file", note: e instanceof Error ? e.message : "didn't load", failed: true }),
+    );
+  };
+  const retry = (i: number, failed: HTMLElement) => {
+    const slot = pendingThumb();
+    failed.replaceWith(slot);
+    start(i, slot);
+  };
+  for (let i = 0; i < count; i++) {
+    const slot = pendingThumb();
+    row.append(slot);
+    start(i, slot);
+  }
   keepFocus(row);
   node.append(row);
   if (caption) node.append(el("div", "wb-tx-media-caption", caption));
-  return {
-    node,
-    fill(refs) {
-      node.replaceWith(mediaStrip(refs, caption));
-    },
-  };
+  return node;
 }
 
 /** Every thumbnail in `scope`, in order, as the viewer's list. */
@@ -342,9 +384,27 @@ export function openMediaViewer(
       zoomButtons.hidden = false;
       stage.classList.add("wb-media-stage-pan");
       stage.replaceChildren(pic);
-      pic.onload = fit;
+      // The thumbnail at once, then the whole picture once it's fetched; fitted
+      // again only if you haven't zoomed meanwhile.
+      pic.onload = () => {
+        if (fitted) fit();
+      };
       pic.src = ref.src;
       if (pic.complete && pic.naturalWidth) fit();
+      if (ref.full) {
+        const said = label.textContent;
+        label.textContent = `${said} · loading full size…`;
+        ref.full().then(
+          (url) => {
+            if (img !== pic) return;
+            pic.src = url;
+            label.textContent = said;
+          },
+          () => {
+            if (img === pic) label.textContent = `${said} · full size didn't load (the thumbnail shows)`;
+          },
+        );
+      }
     } else {
       const media = ref.kind === "video" ? el("video", "wb-media-video") : el("audio", "wb-media-audio");
       media.controls = true;

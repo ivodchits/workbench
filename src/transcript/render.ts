@@ -29,7 +29,7 @@ import type {
   UserItem,
 } from "./model";
 import { inputStr, toolTarget, toolTitle } from "./summary";
-import { mediaStrip, pendingStrip, type MediaRef } from "./media";
+import { loadingStrip, mediaStrip, type MediaRef } from "./media";
 
 /** Output longer than this is cut, with a "show all" button. */
 const CLIP_LINES = 40;
@@ -357,18 +357,21 @@ export interface MediaSource {
   resolve(ids: string[]): Promise<MediaRef[]>;
 }
 
-/** `show_media`'s strip: grey boxes until the source says what the files are. */
+/** `show_media`'s strip: a spinner in each file's place until the source says
+ *  what it is, each on its own, so the message never waits for its media. */
 function shownStrip(shown: NonNullable<ToolItem["shown"]>, source: MediaSource | undefined): HTMLElement {
   if (!source) {
     const refs: MediaRef[] = shown.ids.map((id) => ({ kind: "file", src: "", label: "a file shown in the session", id, note: "not available here", gone: true }));
     return mediaStrip(refs, shown.caption);
   }
-  const strip = pendingStrip(shown.ids.length, shown.caption);
-  source.resolve(shown.ids).then(
-    (refs) => strip.fill(refs),
-    () => strip.fill(shown.ids.map((id) => ({ kind: "file", src: "", label: "a shown file", id, note: "couldn't be read", gone: true }))),
-  );
-  return strip.node;
+  const load = (i: number): Promise<MediaRef> => {
+    const id = shown.ids[i];
+    return source.resolve([id]).then(
+      ([ref]) => ref ?? { kind: "file", src: "", label: "a shown file", id, note: "couldn't be read", gone: true },
+      (): MediaRef => ({ kind: "file", src: "", label: "a shown file", id, note: "couldn't be read", failed: true }),
+    );
+  };
+  return loadingStrip(shown.ids.length, load, shown.caption);
 }
 
 /** A tool's card, with the pictures its result returned (step S1) or the files it

@@ -56,6 +56,7 @@
 //   dictation, nothing spoken for it), and it's not a phone: confirmations are still
 //   pushed with only offices open, and announcements aren't said there.
 
+import { HISTORY_MAX } from "./historyPage";
 import { withoutManifest } from "./voiceFiles";
 import { z } from "zod";
 import type { StoredFile, StoredMessage } from "../ipc/assistant";
@@ -89,7 +90,12 @@ const UPLOADS_KEPT = 200;
 const id = z.string().min(1).max(200);
 const Message = z.discriminatedUnion("type", [
   z.object({ type: z.literal("sync") }),
-  z.object({ type: z.literal("thread.open"), threadId: id }),
+  z.object({
+    type: z.literal("thread.open"),
+    threadId: id,
+    before: z.number().int().nonnegative().optional(),
+    limit: z.number().int().min(1).max(HISTORY_MAX).optional(),
+  }),
   z.object({ type: z.literal("thread.seen"), threadId: id, at: z.number().int().nonnegative() }),
   z.object({ type: z.literal("thread.new") }),
   z.object({

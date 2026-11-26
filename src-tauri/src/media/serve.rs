@@ -130,6 +130,74 @@ pub fn registered(app: &AppHandle, id: &str, asked_range: Option<&str>) -> Answe
     }
 }
 
+/// The longest side of a picture's thumbnail (`/api/media/<id>/thumb`): the phone's
+/// strip shows that, not the whole file, and fetches the file only when it's opened.
+pub const THUMB_SIDE: u32 = 480;
+/// A picture bigger than this isn't decoded for a thumbnail.
+const THUMB_SOURCE_MAX: u64 = 64 * 1024 * 1024;
+
+/// A JPEG of the picture in `bytes`, its longest side at most `side` (never made
+/// bigger), transparency over white; `None` for what doesn't decode.
+pub fn thumb_jpeg(bytes: &[u8], side: u32) -> Option<Vec<u8>> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let img = if img.width() > side || img.height() > side { img.thumbnail(side, side) } else { img };
+    let rgba = img.into_rgba8();
+    let mut rgb = image::RgbImage::new(rgba.width(), rgba.height());
+    for (x, y, p) in rgba.enumerate_pixels() {
+        let a = u16::from(p[3]);
+        let over = |c: u8| ((u16::from(c) * a + 255 * (255 - a)) / 255) as u8;
+        rgb.put_pixel(x, y, image::Rgb([over(p[0]), over(p[1]), over(p[2])]));
+    }
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 75).encode_image(&rgb).ok()?;
+    Some(out)
+}
+
+/// A registered picture's thumbnail, by id: 415 for what isn't a picture, 410 when
+/// it's gone, 422 when it doesn't decode.
+pub fn registered_thumb(app: &AppHandle, id: &str) -> Answer {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Answer::bare(StatusCode::NOT_FOUND);
+    }
+    let info = {
+        let db = app.state::<Db>();
+        let Ok(conn) = db.conn.lock() else {
+            return Answer::bare(StatusCode::SERVICE_UNAVAILABLE);
+        };
+        super::lookup(&conn, id)
+    };
+    let Some(info) = info else {
+        return Answer::bare(StatusCode::NOT_FOUND);
+    };
+    if info.kind != super::Kind::Image {
+        return Answer::bare(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    thumb_of(&info.path)
+}
+
+/// The thumbnail of the picture at `path`.
+pub fn thumb_of(path: &str) -> Answer {
+    match std::fs::metadata(path) {
+        Err(_) => return Answer::bare(StatusCode::GONE),
+        Ok(m) if m.len() > THUMB_SOURCE_MAX => return Answer::bare(StatusCode::PAYLOAD_TOO_LARGE),
+        Ok(_) => {}
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return Answer::bare(StatusCode::GONE);
+    };
+    let Some(body) = thumb_jpeg(&bytes, THUMB_SIDE) else {
+        return Answer::bare(StatusCode::UNPROCESSABLE_ENTITY);
+    };
+    let headers = vec![
+        (header::CONTENT_TYPE, "image/jpeg".to_string()),
+        // A changed file shows its new self within minutes.
+        (header::CACHE_CONTROL, "private, max-age=300".to_string()),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        (header::CONTENT_LENGTH, body.len().to_string()),
+    ];
+    Answer { status: StatusCode::OK, headers, body }
+}
+
 /// `%XX` decoded (a machine id in `/m/<machine>/<id>` is encoded by the page).
 pub fn decode(s: &str) -> String {
     let b = s.as_bytes();

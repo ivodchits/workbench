@@ -61,6 +61,7 @@ import { getPref, setPref, type AssistantDrawerPrefs } from "../../ipc/prefs";
 import { getSpeechState, initSpeech, onReplyDelta, onToolStart, onTurnEnded, onUserMessage, stopSpeaking } from "./replySpeech";
 import { listenAction, type ListenRequest } from "../../assistant/listen";
 import { autopilotAsk } from "./autopilotAsk";
+import { hasOlder, HISTORY_PAGE, mergeHistory } from "../../assistant/historyPage";
 
 export interface DuckState {
   /** Connected to the engine. */
@@ -382,8 +383,13 @@ function onEvent(e: DuckEvent): void {
       break;
     }
     case "history":
+      if (e.threadId === olderAsked?.threadId) olderAsked = null;
       set({
-        messages: { ...state.messages, [e.threadId]: e.messages },
+        // A page (newest first) folds into what's had; a whole history replaces it.
+        messages: {
+          ...state.messages,
+          [e.threadId]: e.more === undefined ? e.messages : mergeHistory(state.messages[e.threadId], e.messages, e.before),
+        },
         states: { ...state.states, [e.threadId]: e.state },
       });
       break;
@@ -571,6 +577,7 @@ function onEvent(e: DuckEvent): void {
       set({ hosted: e.servers });
       break;
     case "error":
+      olderAsked = null;
       // A failed replay is over; its error shows like any other.
       set({ error: e.message, replay: state.replay?.running ? { ...state.replay, running: false } : state.replay });
       break;
@@ -647,11 +654,25 @@ export function openThread(threadId: string | null): void {
   adopting = false;
   set({ current: threadId, error: null, ...(threadId === null && { newMode: "assistant" as const }) });
   if (threadId) {
-    if (!state.messages[threadId]) post({ type: "thread.open", threadId });
+    // The newest page shows at once; older ones come as you scroll up (`loadOlder`).
+    if (!state.messages[threadId]) post({ type: "thread.open", threadId, limit: HISTORY_PAGE });
     post({ type: "thread.view", surface: "desktop", threadId });
     savePrefs({ threadId });
     seen(threadId);
   }
+}
+
+/** The older page asked for and not come yet. */
+let olderAsked: { threadId: string; before: number } | null = null;
+
+/** Ask for the page before the oldest message shown of `threadId`, once. */
+export function loadOlder(threadId: string): void {
+  const have = state.messages[threadId];
+  if (!hasOlder(have)) return;
+  const before = have[0].seq;
+  if (olderAsked?.threadId === threadId && olderAsked.before === before) return;
+  olderAsked = { threadId, before };
+  post({ type: "thread.open", threadId, before, limit: HISTORY_PAGE });
 }
 
 /** True while a reply is being made (not parked on a confirmation). */
