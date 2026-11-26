@@ -121,6 +121,7 @@ fn test_config(name: &str) -> Config {
         tick: Duration::from_millis(100),
         // Longer than the 5 s between beats, which renew the lease.
         failover: Duration::from_millis(6500),
+        failover_at_start: Duration::from_millis(6500),
         handover_after: Duration::from_millis(800),
     }
 }
@@ -866,6 +867,27 @@ async fn the_lease_moves_by_handover_and_failover() {
         holder(&desktop) == (5, Some(d.clone())) && holder(&server) == (5, Some(d.clone())) && holder(&laptop) == (5, Some(d.clone()))
     })
     .await;
+}
+
+/// A machine started while another holds Duck: until it has heard of the lease, the
+/// holder gets `failover_at_start`, not `failover` (a slow link after a wake isn't
+/// the holder being gone), and only then does it take over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_just_started_waits_longer_before_failing_over() {
+    let db = Arc::new(Db::open_in_memory().unwrap());
+    let elsewhere = Lease { term: 7, holder: "0123456789abcdef".into() };
+    storage(db.clone()).with(|c| store::set_lease(c, &elsewhere)).unwrap();
+    let mut cfg = test_config("laptop");
+    cfg.failover = Duration::from_millis(200);
+    cfg.failover_at_start = Duration::from_millis(2500);
+    let laptop = Fleet::new(cfg, Box::new(Loop::new(Arc::new(AtomicBool::new(false)))), storage(db), Arc::new(Book::default()), Box::new(|| {}));
+    tokio::spawn(laptop.clone().run());
+    let l = laptop.status().me.id;
+    // Well past `failover`: still the other machine's.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert_eq!(holder(&laptop), (7, Some(elsewhere.holder.clone())));
+    // Past `failover_at_start`, the holder still unheard: this machine takes over.
+    until("the laptop takes over", || holder(&laptop) == (8, Some(l.clone()))).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

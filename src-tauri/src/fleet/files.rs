@@ -65,6 +65,29 @@ pub fn apply_bundle(mirror: &Path, bytes: &[u8], scratch: &Path) -> Result<Strin
     head(mirror).ok_or_else(|| "the mirror has no head after the bundle".into())
 }
 
+/// After a takeover moved `repo` to the mirror's head: merge back what `kept` (the
+/// head it had) has that the new head doesn't. That's what this machine wrote while
+/// it was Duck's main and the other machine didn't have: commits after a split
+/// (F6.2), or ones the mirror missed. Its backup may have pushed them, so leaving
+/// them out makes the next push a rejected one. Ok(true) when a merge was made; a
+/// merge that conflicts is undone (Err), and the backup's repair merges it then.
+pub fn merge_kept(repo: &Path, kept: &str, term: u64) -> Result<bool, String> {
+    let behind = gitqueue::output(repo, &["merge-base", "--is-ancestor", kept, "HEAD"]).map_err(|e| e.to_string())?;
+    if behind.ok {
+        return Ok(false);
+    }
+    let msg = format!("fleet: merge what this machine had before term {term}");
+    let merged = gitqueue::run(
+        repo,
+        &["-c", "user.name=Duck", "-c", "user.email=duck@workbench.local", "-c", "commit.gpgsign=false", "merge", "-q", "--no-edit", "-m", &msg, kept],
+    );
+    if let Err(e) = merged {
+        let _ = gitqueue::run(repo, &["merge", "--abort"]);
+        return Err(e);
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,5 +130,38 @@ mod tests {
         let stranger = "0123456789abcdef0123456789abcdef01234567";
         let again = bundle(&repo, Some(stranger), &scratch).unwrap().unwrap();
         assert!(apply_bundle(&mirror, &again, &scratch).is_ok());
+    }
+
+    #[test]
+    fn a_takeover_keeps_what_this_machine_wrote_before() {
+        let repo = temp("kept");
+        std::fs::create_dir_all(&repo).unwrap();
+        gitqueue::run(&repo, &["init", "-q", "-b", "main"]).unwrap();
+        commit(&repo, "base.md", "base");
+        let base = head(&repo).unwrap();
+        // This machine wrote on (and pushed) while the other one, split off, did too.
+        commit(&repo, "mine.md", "mine");
+        gitqueue::run(&repo, &["branch", "-f", "fleet/before-term-4", "HEAD"]).unwrap();
+        gitqueue::run(&repo, &["reset", "-q", "--hard", &base]).unwrap();
+        commit(&repo, "theirs.md", "theirs");
+        let theirs = head(&repo).unwrap();
+        assert!(merge_kept(&repo, "fleet/before-term-4", 4).unwrap());
+        assert!(repo.join("mine.md").exists() && repo.join("theirs.md").exists());
+        for c in ["fleet/before-term-4", theirs.as_str()] {
+            assert!(gitqueue::output(&repo, &["merge-base", "--is-ancestor", c, "HEAD"]).unwrap().ok, "{c} is in the new head");
+        }
+        // Already in: nothing to do.
+        assert!(!merge_kept(&repo, "fleet/before-term-4", 4).unwrap());
+
+        // Both changed the same file: undone, left for the repair.
+        gitqueue::run(&repo, &["branch", "-f", "fleet/before-term-6", "HEAD"]).unwrap();
+        commit(&repo, "theirs.md", "theirs, then more");
+        let at = head(&repo).unwrap();
+        gitqueue::run(&repo, &["checkout", "-q", "fleet/before-term-6"]).unwrap();
+        commit(&repo, "theirs.md", "mine instead");
+        gitqueue::run(&repo, &["checkout", "-q", "main"]).unwrap();
+        assert!(merge_kept(&repo, "fleet/before-term-6", 6).is_err());
+        assert_eq!(head(&repo), Some(at));
+        assert_eq!(gitqueue::run(&repo, &["status", "--porcelain"]).unwrap(), "");
     }
 }

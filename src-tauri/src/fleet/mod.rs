@@ -40,8 +40,10 @@
 //!   of the main's `duck.db`, pulled over the link: the log after what it has, or a
 //!   snapshot when it can't continue.
 //! - **The election** (F6.1): a lease `{term, holder}` in every beat. The holder's
-//!   beats renew it; silent for [`Config::failover`], the next machine the list
-//!   wants takes the next term from its copy (failover). A machine the list wants
+//!   beats renew it; silent for [`Config::failover`] (for
+//!   [`Config::failover_at_start`] while this machine hasn't heard of it since it
+//!   started), the next machine the list wants takes the next term from its copy
+//!   (failover). A machine the list wants
 //!   more, up for [`Config::handover_after`] with its copy caught up, asks the holder
 //!   for it: the holder's Duck finishes its turns, says its log's head, and the asker
 //!   catches up and takes the next term (handover). Taking over from another machine
@@ -265,6 +267,8 @@ pub struct Config {
     pub tick: Duration,
     /// The holder unheard this long: the next machine takes over (F6.1).
     pub failover: Duration,
+    /// The same, for a holder not heard from since this machine started.
+    pub failover_at_start: Duration,
     /// A machine the list wants more asks for the lease after being up this long.
     pub handover_after: Duration,
 }
@@ -344,6 +348,11 @@ struct Inner {
     /// The lease followed, and when its holder was last heard (F6.1).
     lease: Lease,
     lease_heard: Instant,
+    /// The lease has been heard of (or taken) since this machine started. Until then
+    /// the holder gets [`Config::failover_at_start`], not [`Config::failover`]: a
+    /// machine just started hasn't had the time to link to it, which isn't the
+    /// holder being gone.
+    lease_live: bool,
     /// When each link came up (for the handover's wait).
     up_since: HashMap<String, Instant>,
     /// The holder's Duck is finishing its turns for a handover.
@@ -554,6 +563,7 @@ impl Fleet {
                 remote_port: None,
                 lease: lease0,
                 lease_heard: Instant::now(),
+                lease_live: false,
                 up_since: HashMap::new(),
                 draining: false,
                 offline: false,
@@ -1213,10 +1223,12 @@ impl Fleet {
                 let lost = inner.lease.holder == inner.me && l.holder != inner.me;
                 inner.lease = l.clone();
                 inner.lease_heard = Instant::now();
+                inner.lease_live = true;
                 (true, lost)
             } else {
                 if l.term == inner.lease.term && l.holder == peer && inner.lease.holder == peer {
                     inner.lease_heard = Instant::now();
+                    inner.lease_live = true;
                 }
                 (false, false)
             }
@@ -1269,6 +1281,7 @@ impl Fleet {
             let mut inner = self.inner.lock().unwrap();
             inner.lease = Lease { term, holder: inner.me.clone() };
             inner.lease_heard = Instant::now();
+            inner.lease_live = true;
             inner.draining = false;
             inner.lease.clone()
         };
@@ -1289,8 +1302,12 @@ impl Fleet {
             let inner = self.inner.lock().unwrap();
             // The holder unheard for the failover time (from when this machine took
             // up the lease, too: a lease heard of through another machine gets the
-            // time to link to its holder).
-            let quiet = inner.lease.term == 0 || (inner.lease.holder != inner.me && inner.lease_heard.elapsed() >= self.cfg.failover);
+            // time to link to its holder). Unheard since this machine started, it
+            // gets longer: Tailscale coming up after a wake and the redial backoff
+            // easily take more than the failover time, and taking over then would
+            // split Duck from a stale copy while its main is up.
+            let wait = if inner.lease_live { self.cfg.failover } else { self.cfg.failover_at_start.max(self.cfg.failover) };
+            let quiet = inner.lease.term == 0 || (inner.lease.holder != inner.me && inner.lease_heard.elapsed() >= wait);
             let up = |id: &str| id == inner.me || (inner.links.contains_key(id) && !(quiet && id == inner.lease.holder));
             let desired = proto::desired(&inner.members, &inner.config, up);
             let since = inner.up_since.get(&inner.lease.holder).copied();
@@ -1357,10 +1374,22 @@ impl Fleet {
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
         }
+        self.sync_repo_for_takeover(&lease.holder).await;
         if self.inner.lock().unwrap().lease != *lease {
             return Err("the lease moved meanwhile".into());
         }
         self.take_lease(Some(lease.holder.clone())).inspect_err(|e| self.refetch_if_damaged(e))
+    }
+
+    /// The mirror of `holder`'s repo brought to its head now, just before taking
+    /// over: the workspace moves to the mirror's head, and a mirror synced up to
+    /// [`REPO_EVERY`] ago would leave out the holder's last commits, which its
+    /// backup may already have pushed (the next push is then refused).
+    async fn sync_repo_for_takeover(self: &Arc<Self>, holder: &str) {
+        let Ok(d) = self.duck() else { return };
+        if let Err(e) = self.sync_repo(holder, &d).await {
+            eprintln!("[fleet] the repo mirror didn't sync before taking over: {e}");
+        }
     }
 
     /// A damaged copy, while its main is reachable: drop it, and the next sync fetches
@@ -1403,6 +1432,7 @@ impl Fleet {
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
         }
+        self.sync_repo_for_takeover(&from).await;
         if self.inner.lock().unwrap().lease.term != term {
             return Err("the lease moved meanwhile".into());
         }
@@ -2451,6 +2481,7 @@ pub fn init(app: &AppHandle) {
             version: env!("CARGO_PKG_VERSION").into(),
             tick: Duration::from_secs(3),
             failover: Duration::from_secs(30),
+            failover_at_start: Duration::from_secs(180),
             handover_after: Duration::from_secs(120),
         },
         Box::new(net::Tailscale),
@@ -2603,8 +2634,9 @@ pub fn fleet_socket_close(view: State<'_, Arc<view::FleetView>>, id: u64) {
 
 /// Make the copy of the old main's Duck this machine's (F6.1): its `duck.db` (the
 /// old one kept beside it), its paths rebased to this machine's, and Duck's
-/// workspace moved to the mirror's head (the old head kept on a branch). The
-/// webview then starts Duck again on it (`duck-promoted`).
+/// workspace moved to the mirror's head (the old head kept on a branch, and what
+/// it has that the mirror doesn't merged back in). The webview then starts Duck
+/// again on it (`duck-promoted`).
 fn promote_here(app: &AppHandle, term: u64, dirs: Option<[String; 2]>) -> Result<(), String> {
     let fleet = get(app).ok_or("no fleet")?;
     let d = fleet.duck()?;
@@ -2628,14 +2660,19 @@ fn promote_here(app: &AppHandle, term: u64, dirs: Option<[String; 2]>) -> Result
     // Duck's repo: the mirror's head, the old one kept.
     if let (Some(ws), Some(_)) = (my_ws, files::head(&d.mirror)) {
         let mirror = d.mirror.to_string_lossy().into_owned();
-        if files::head(&ws).is_some() {
-            let _ = crate::gitqueue::run(&ws, &["branch", "-f", &format!("fleet/before-term-{term}"), "HEAD"]);
-        } else if !ws.join(".git").exists() {
+        let kept = format!("fleet/before-term-{term}");
+        let had = files::head(&ws).is_some() && crate::gitqueue::run(&ws, &["branch", "-f", &kept, "HEAD"]).is_ok();
+        if !had && !ws.join(".git").exists() {
             std::fs::create_dir_all(&ws).map_err(|e| e.to_string())?;
             crate::gitqueue::run(&ws, &["init", "-q"])?;
         }
         crate::gitqueue::run(&ws, &["fetch", "-q", &mirror, "HEAD"])?;
         crate::gitqueue::run(&ws, &["reset", "-q", "--hard", "FETCH_HEAD"])?;
+        if had {
+            if let Err(e) = files::merge_kept(&ws, &kept, term) {
+                eprintln!("[fleet] what this machine's repo had before term {term} wasn't merged: {e}");
+            }
+        }
     }
     let _ = app.emit("duck-promoted", term);
     Ok(())
