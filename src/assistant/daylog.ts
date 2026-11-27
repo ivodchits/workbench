@@ -420,7 +420,9 @@ export function notesFrom(
 /** The tidy call's message for one project's day. */
 export function tidyInput(projectName: string, day: string, notes: readonly Note[], current: readonly Entry[]): string {
   const clean = (s: string) => s.replace(/<\/?\s*(?:notes|entries|edited)\b/gi, "‹");
-  const noteLines = notes.map((n) => `[${hhmm(n.at)}] (${n.machine}, ${n.kind}, id ${n.id}) ${clean(n.text)}`).join("\n");
+  // Notes go by their place in the list, not their 16-hex id: a busy day's reply
+  // echoes every one back, and long ids alone ran it past its token cap.
+  const noteLines = notes.map((n, i) => `[${hhmm(n.at)}] (${n.machine}, ${n.kind}, id ${i + 1}) ${clean(n.text)}`).join("\n");
   const edited = current.filter((e) => e.edited);
   const others = current.filter((e) => !e.edited);
   const entryLine = (e: Entry) =>
@@ -440,12 +442,14 @@ export function tidyInput(projectName: string, day: string, notes: readonly Note
 /** The entries a tidy's answer makes, with the hand-edited ones kept. */
 export function entriesFrom(out: TidyOut, day: string, project: string, projectName: string, notes: readonly Note[], current: readonly Entry[]): Entry[] {
   const byId = new Map(notes.map((n) => [n.id, n]));
+  /** A note named in the reply: by its number in [`tidyInput`]'s list, or its own id. */
+  const resolve = (ref: string) => byId.get(ref)?.id ?? (/^\d+$/.test(ref.trim()) ? notes[Number(ref) - 1]?.id : undefined);
   const kept = current.filter((e) => e.edited && e.project === project);
   const keptIds = new Set(kept.map((e) => e.id));
   const used = new Set<string>();
   const made: Entry[] = [];
   for (const e of out.entries) {
-    const own = e.notes.filter((id) => byId.has(id) && !used.has(id));
+    const own = [...new Set(e.notes.map(resolve))].filter((id): id is string => !!id && !used.has(id));
     own.forEach((id) => used.add(id));
     const ns = own.map((id) => byId.get(id)!).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
     const title = plainWords(e.title);
