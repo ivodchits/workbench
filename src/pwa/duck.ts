@@ -65,7 +65,7 @@ import { formatAgo } from "../util/format";
 import { keepingSelection } from "../util/keepSelection";
 import { $, el } from "./dom";
 import { apply, emptyView, userText, type DuckView } from "./duckStore";
-import { anchoredTop, hasOlder, HISTORY_PAGE, prependedCount } from "../assistant/historyPage";
+import { anchoredTop, hasOlder, HISTORY_PAGE } from "../assistant/historyPage";
 import { audioContext, browserOut, fetchPart, playbackLevel, setEchoPath, unlock } from "./duckSpeech";
 import { duckListenRequest, listenAction, listenStateOf, type ListenRequest } from "../assistant/listen";
 import type { ReaderView } from "../assistant/reader";
@@ -539,7 +539,7 @@ function connectNow(): void {
   socket.onclose = () => {
     if (ws !== socket) return;
     ws = null;
-    olderAsked = null;
+    asking = null;
     readerChanged();
     uploader.drop();
     outbox.unconfirmed("duck", "the link dropped before Duck had it");
@@ -674,8 +674,10 @@ function onFrame(f: RemoteDuckFrame): void {
     if (echo) outbox.confirm(echo.id);
   } else if (f.type === "history") {
     for (const it of arrivedIn(outbox.find("duck"), f.threadId, f.messages)) outbox.confirm(it.id);
-    if (olderAsked?.threadId === f.threadId) olderAsked = null;
-  } else if (f.type === "error") olderAsked = null;
+    // A page comes a message per frame; its last says `end` (a whole history, from
+    // an older Duck, is all one frame).
+    if (asking === f.threadId && (f.end || f.more === undefined)) asking = null;
+  } else if (f.type === "error") asking = null;
   if (view.threads !== before.threads || view.messages !== before.messages || view.current !== before.current) keepCache(cacheOf(view));
   if (seen && f.type === "message") {
     const m = f.message;
@@ -717,7 +719,8 @@ function onFrame(f: RemoteDuckFrame): void {
     wantThread = null;
   }
   speakNative(f);
-  paint(f.type, before);
+  if (f.type === "history") paintSoon(before);
+  else paint(f.type, before);
 }
 
 /** The phone's own voice: cut the reply to a message sent for it into sentences. */
@@ -745,24 +748,23 @@ function speakNative(f: RemoteDuckFrame): void {
 
 // ── actions ─────────────────────────────────────────────────────────────────
 
-/** Ask for a thread's newest page (`historyPage.ts`): it shows at once, and the
- *  older pages come as you scroll up. */
+/** Ask for a thread's newest page (`historyPage.ts`): its messages come one at a
+ *  time, newest first, each shown as it lands; older pages come as you scroll up. */
 function openPage(id: string): void {
+  asking = id;
   post({ type: "thread.open", threadId: id, limit: HISTORY_PAGE });
 }
 
-/** The older page asked for and not yet come, so it's asked for once. */
-let olderAsked: { threadId: string; before: number } | null = null;
+/** The thread whose page is still coming in, so the next one waits for it. */
+let asking: string | null = null;
 
 /** Ask for the page before the open thread's oldest message, if there is one. */
 function loadOlder(): void {
   const id = view.current;
   const have = id ? view.messages[id] : undefined;
-  if (!id || !hasOlder(have) || ws?.readyState !== WebSocket.OPEN) return;
-  const before = have![0].seq;
-  if (olderAsked?.threadId === id && olderAsked.before === before) return;
-  olderAsked = { threadId: id, before };
-  post({ type: "thread.open", threadId: id, before, limit: HISTORY_PAGE });
+  if (!id || !hasOlder(have) || ws?.readyState !== WebSocket.OPEN || asking === id) return;
+  asking = id;
+  post({ type: "thread.open", threadId: id, before: have![0].seq, limit: HISTORY_PAGE });
   paintOlder();
 }
 
@@ -779,10 +781,10 @@ function olderLine(id: string): HTMLElement {
   line.textContent =
     ws?.readyState !== WebSocket.OPEN
       ? "older messages load when Workbench is back"
-      : olderAsked?.threadId === id
+      : asking === id
         ? "loading older messages…"
         : "older messages";
-  if (olderAsked?.threadId === id) line.classList.add("loading");
+  if (asking === id) line.classList.add("loading");
   return line;
 }
 
@@ -1514,7 +1516,9 @@ function paint(why: string, before?: DuckView): void {
     // messages put in above keep what you're reading where it is.
     if (changed) {
       const s = scroller();
-      const prepended = !!id && !stuck && prependedCount(before?.messages[id], view.messages[id]) > 0;
+      // Measured against what's on screen: paints of a page's frames are put together.
+      const first = id ? view.messages[id]?.[0]?.seq : undefined;
+      const prepended = !!id && !stuck && painted?.id === id && first !== undefined && painted.first !== undefined && first < painted.first;
       const top = s.scrollTop;
       const height = s.scrollHeight;
       keepingSelection(s, paintItems);
@@ -1552,6 +1556,24 @@ function paintTrust(): void {
   b.title = t?.paused ? "Trust is paused: every consequential call asks. Resume on the desktop." : "Pause trust: every consequential call will ask.";
 }
 
+/** The thread and oldest message the list shows, for keeping the place when
+ *  older ones go in above. */
+let painted: { id: string; first: number | undefined } | null = null;
+
+/** The view before the first of a run of `history` frames not painted yet: a
+ *  page's frames arrive back to back, and are painted once per screen frame. */
+let unpainted: DuckView | null = null;
+
+function paintSoon(before: DuckView): void {
+  if (unpainted) return;
+  unpainted = before;
+  requestAnimationFrame(() => {
+    const b = unpainted;
+    unpainted = null;
+    if (b) paint("history", b);
+  });
+}
+
 /** The open `<details>` of tool chips, by item key, kept across repaints. */
 const openChips = new Set<string>();
 
@@ -1572,6 +1594,7 @@ function paintItems(): void {
     return;
   }
   const active = (view.states[id] ?? "idle") !== "idle";
+  painted = { id, first: messages[0]?.seq };
   if (hasOlder(messages)) list.append(olderLine(id));
   for (const it of toItems(messages)) list.append(itemView(it, active));
   // The thread's autopilots, last: where each run is, with its buttons.

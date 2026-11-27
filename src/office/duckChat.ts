@@ -18,7 +18,7 @@ import type { RemoteDuckFrame, RemoteDuckMessage } from "../remote/protocol";
 import { el } from "../pwa/dom";
 import { keepingSelection } from "../util/keepSelection";
 import { apply, emptyView, type DuckView } from "../pwa/duckStore";
-import { anchoredTop, hasOlder, HISTORY_PAGE, prependedCount } from "../assistant/historyPage";
+import { anchoredTop, hasOlder, HISTORY_PAGE } from "../assistant/historyPage";
 import type { Link } from "./net";
 
 /** Closer than this to the end counts as "at the bottom". */
@@ -122,6 +122,7 @@ export function createDuckChat(root: HTMLElement, link: Link, onClose: () => voi
     socket.onclose = () => {
       if (ws !== socket) return;
       ws = null;
+      asking = null;
       if (!shown) return;
       state.textContent = "Duck can't be reached. Trying again…";
       retry = setTimeout(connect, RECONNECT_MS);
@@ -143,13 +144,19 @@ export function createDuckChat(root: HTMLElement, link: Link, onClose: () => voi
     socket?.close();
   }
 
-  /** The newest page of a thread's history; older pages come as you scroll up. */
+  /** The newest page of a thread's history, a message at a time, newest first;
+   *  older pages come as you scroll up. */
   function openPage(id: string): void {
-    post({ type: "thread.open", threadId: id, limit: HISTORY_PAGE });
+    if (post({ type: "thread.open", threadId: id, limit: HISTORY_PAGE })) asking = id;
   }
 
-  /** The older page asked for and not come yet. */
-  let olderAsked: { threadId: string; before: number } | null = null;
+  /** The thread whose page is still coming in, so the next one waits for it. */
+  let asking: string | null = null;
+  /** The thread and oldest message the list shows. */
+  let painted: { id: string; first: number | undefined } | null = null;
+  /** The view before a run of `history` frames not painted yet: painted once per
+   *  screen frame. */
+  let unpainted: DuckView | null = null;
 
   /** Near the top (or the list doesn't fill the chat): the page before the oldest shown. */
   function wantOlder(): void {
@@ -157,13 +164,13 @@ export function createDuckChat(root: HTMLElement, link: Link, onClose: () => voi
     const have = id ? view.messages[id] : undefined;
     if (!id || !hasOlder(have)) return;
     if (scroll.scrollTop >= OLDER_PX && scroll.scrollHeight > scroll.clientHeight + OLDER_PX) return;
-    const before = have![0].seq;
-    if (olderAsked?.threadId === id && olderAsked.before === before) return;
-    if (post({ type: "thread.open", threadId: id, before, limit: HISTORY_PAGE })) olderAsked = { threadId: id, before };
+    if (asking === id) return;
+    if (post({ type: "thread.open", threadId: id, before: have![0].seq, limit: HISTORY_PAGE })) asking = id;
   }
 
   function onFrame(f: RemoteDuckFrame): void {
-    if ((f.type === "history" && f.threadId === olderAsked?.threadId) || f.type === "error") olderAsked = null;
+    // A page's last frame says `end` (a whole history, from an older Duck, is one frame).
+    if ((f.type === "history" && f.threadId === asking && (f.end || f.more === undefined)) || f.type === "error") asking = null;
     const before = view;
     const r = apply(view, f, adopting);
     view = r.view;
@@ -177,7 +184,14 @@ export function createDuckChat(root: HTMLElement, link: Link, onClose: () => voi
       const want = [current(), saved()].find((id) => id && view.threads.some((t) => t.id === id));
       return openThread(want ?? view.threads[0]?.id ?? null);
     }
-    paint(before);
+    if (f.type !== "history") return paint(before);
+    if (unpainted) return;
+    unpainted = before;
+    requestAnimationFrame(() => {
+      const b = unpainted;
+      unpainted = null;
+      if (b) paint(b);
+    });
   }
 
   function openThread(id: string | null): void {
@@ -218,7 +232,8 @@ export function createDuckChat(root: HTMLElement, link: Link, onClose: () => voi
     const live = id ? (view.streaming[id] ?? "") : "";
     // A selection in the chat survives the list being rebuilt and the reply growing.
     // Older messages put in above keep what you're reading where it is.
-    const prepended = !!id && !stuck && prependedCount(before?.messages[id], view.messages[id]) > 0;
+    const first = id ? view.messages[id]?.[0]?.seq : undefined;
+    const prepended = !!id && !stuck && painted?.id === id && first !== undefined && painted.first !== undefined && first < painted.first;
     const top = scroll.scrollTop;
     const height = scroll.scrollHeight;
     keepingSelection(scroll, () => {
@@ -245,7 +260,8 @@ export function createDuckChat(root: HTMLElement, link: Link, onClose: () => voi
     const messages = view.messages[id];
     if (!messages) return list.replaceChildren(el("p", "muted empty", "loading…"));
     const active = stateOf() !== "idle";
-    const older = hasOlder(messages) ? [el("p", "muted older", olderAsked?.threadId === id ? "loading older messages…" : "older messages")] : [];
+    painted = { id, first: messages[0]?.seq };
+    const older = hasOlder(messages) ? [el("p", "muted older", asking === id ? "loading older messages…" : "older messages")] : [];
     list.replaceChildren(...older, ...toItems(messages).map((it) => itemView(it, active)));
   }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StoredMessage } from "../ipc/assistant";
-import { anchoredTop, hasOlder, HISTORY_MAX, mergeHistory, pageOf, prependedCount } from "./historyPage";
+import { anchoredTop, hasOlder, HISTORY_MAX, mergeHistory, pageOf, prependedCount, streamedPage } from "./historyPage";
 
 const m = (seq: number, threadId = "t"): StoredMessage => ({
   threadId,
@@ -36,6 +36,46 @@ describe("pageOf", () => {
     expect(pageOf(all, undefined, 0).messages).toHaveLength(1);
     expect(pageOf(run(0, 999), undefined, 10_000).messages).toHaveLength(HISTORY_MAX);
     expect(pageOf([], undefined, 40)).toEqual({ messages: [], more: false });
+  });
+});
+
+describe("streamedPage", () => {
+  const all = run(0, 99);
+
+  it("sends a page one message per frame, newest first, the last saying end", () => {
+    const frames = streamedPage(all, undefined, 3);
+    expect(frames.map((f) => seqs(f.messages))).toEqual([[99], [98], [97]]);
+    expect(frames.map((f) => f.before)).toEqual([undefined, 99, 98]);
+    expect(frames.map((f) => f.end)).toEqual([false, false, true]);
+    expect(frames.every((f) => f.more)).toBe(true);
+    // The oldest page: no more after its last frame.
+    const oldest = streamedPage(all, 2, 20);
+    expect(oldest.map((f) => seqs(f.messages))).toEqual([[1], [0]]);
+    expect(oldest[oldest.length - 1]).toMatchObject({ before: 1, more: false, end: true });
+  });
+
+  it("an empty page is one empty frame that ends it", () => {
+    expect(streamedPage([], undefined, 20)).toEqual([{ messages: [], more: false, end: true }]);
+    expect(streamedPage(all, 0, 20)).toEqual([{ messages: [], before: 0, more: false, end: true }]);
+  });
+
+  it("folded in frame by frame, the newest shows first and the page ends whole", () => {
+    let have: ReturnType<typeof mergeHistory> | undefined;
+    const shown: number[][] = [];
+    for (const f of [...streamedPage(all, undefined, 20), ...streamedPage(all, 80, 20)]) {
+      have = mergeHistory(have, f.messages, f.before);
+      shown.push(seqs(have));
+    }
+    expect(shown[0]).toEqual([99]);
+    expect(shown[1]).toEqual([98, 99]);
+    expect(shown[shown.length - 1]).toEqual(seqs(run(60, 99)));
+  });
+
+  it("a refetch keeps what was loaded, from its first frame on", () => {
+    // 40–99 loaded; the thread got a message meanwhile and is refetched.
+    const now = run(0, 100);
+    const first = streamedPage(now, undefined, 20)[0];
+    expect(seqs(mergeHistory(run(40, 99), first.messages, first.before))).toEqual(seqs(run(40, 100)));
   });
 });
 

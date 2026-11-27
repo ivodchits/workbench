@@ -199,7 +199,7 @@ import { startDelegateWatcher } from "./trust/delegate";
 import { createPromoter, type Promoter } from "./trust/promote";
 import { claudeLocalSettingsRead, claudeLocalSettingsWrite } from "../ipc/fs";
 import { timingAdd, timingsSince } from "../ipc/assistant";
-import { pageOf } from "./historyPage";
+import { streamedPage } from "./historyPage";
 
 /** Decisions per page of the log. */
 const DECISION_PAGE = 50;
@@ -755,17 +755,16 @@ export function endpoint(
         if (!s.thread(msg.threadId))
           throw new Error(`no thread ${msg.threadId}`);
         const all = await s.messages(msg.threadId);
-        // A paged ask (`limit`) gets the newest page, or the one before `before`.
-        const paged = msg.limit !== undefined;
-        const page = pageOf(all, msg.before, msg.limit);
-        answer({
-          type: "history",
-          threadId: msg.threadId,
-          messages: page.messages,
-          state: e.state(msg.threadId),
-          ...(msg.before !== undefined && { before: msg.before }),
-          ...(paged && { more: page.more }),
-        });
+        const state = e.state(msg.threadId);
+        if (msg.limit === undefined) {
+          // An older surface: the whole thread in one answer.
+          answer({ type: "history", threadId: msg.threadId, messages: [...all], state });
+          return;
+        }
+        // A paged ask: its messages one per frame, newest first, so the surface
+        // shows each as it comes (`historyPage.ts`).
+        for (const f of streamedPage(all, msg.before, msg.limit))
+          answer({ type: "history", threadId: msg.threadId, state, ...f });
         return;
       }
     }

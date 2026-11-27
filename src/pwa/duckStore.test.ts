@@ -63,6 +63,25 @@ describe("duckStore", () => {
     expect(whole.messages.a.map((m) => m.seq)).toEqual([0, 1, 2, 3]);
   });
 
+  it("shows a page's messages one at a time as their frames come, newest first", () => {
+    const one = (seq: number, before?: number, end = false): RemoteDuckFrame => ({
+      type: "history",
+      threadId: "a",
+      messages: [msg("a", seq, "assistant", `#${seq}`)],
+      state: "idle",
+      ...(before !== undefined && { before }),
+      more: seq > 0,
+      end,
+      v: 1,
+    });
+    let v = run([{ type: "threads", threads: [thread("a")], v: 1 }, one(9)]).v;
+    expect(v.messages.a.map((m) => m.seq)).toEqual([9]);
+    v = run([one(8, 9)], v).v;
+    expect(v.messages.a.map((m) => m.seq)).toEqual([8, 9]);
+    v = run([{ type: "message", message: msg("a", 10, "user", "live"), v: 1 }, one(7, 8, true)], v).v;
+    expect(v.messages.a.map((m) => m.seq)).toEqual([7, 8, 9, 10]);
+  });
+
   it("opens the thread a first send made", () => {
     const { v, adopted } = run(
       [

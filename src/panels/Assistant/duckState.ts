@@ -383,7 +383,8 @@ function onEvent(e: DuckEvent): void {
       break;
     }
     case "history":
-      if (e.threadId === olderAsked?.threadId) olderAsked = null;
+      // A page comes a message per frame; its last says `end`.
+      if (e.threadId === asking && (e.end || e.more === undefined)) asking = null;
       set({
         // A page (newest first) folds into what's had; a whole history replaces it.
         messages: {
@@ -577,7 +578,7 @@ function onEvent(e: DuckEvent): void {
       set({ hosted: e.servers });
       break;
     case "error":
-      olderAsked = null;
+      asking = null;
       // A failed replay is over; its error shows like any other.
       set({ error: e.message, replay: state.replay?.running ? { ...state.replay, running: false } : state.replay });
       break;
@@ -654,24 +655,27 @@ export function openThread(threadId: string | null): void {
   adopting = false;
   set({ current: threadId, error: null, ...(threadId === null && { newMode: "assistant" as const }) });
   if (threadId) {
-    // The newest page shows at once; older ones come as you scroll up (`loadOlder`).
-    if (!state.messages[threadId]) post({ type: "thread.open", threadId, limit: HISTORY_PAGE });
+    // The newest page, a message at a time; older ones come as you scroll up (`loadOlder`).
+    if (!state.messages[threadId]) {
+      asking = threadId;
+      post({ type: "thread.open", threadId, limit: HISTORY_PAGE });
+    }
     post({ type: "thread.view", surface: "desktop", threadId });
     savePrefs({ threadId });
     seen(threadId);
   }
 }
 
-/** The older page asked for and not come yet. */
-let olderAsked: { threadId: string; before: number } | null = null;
+/** The thread whose page is still coming in, so the next one waits for it. */
+let asking: string | null = null;
 
-/** Ask for the page before the oldest message shown of `threadId`, once. */
+/** Ask for the page before the oldest message shown of `threadId`, once the one
+ *  coming in has. */
 export function loadOlder(threadId: string): void {
   const have = state.messages[threadId];
-  if (!hasOlder(have)) return;
+  if (!hasOlder(have) || asking === threadId) return;
   const before = have[0].seq;
-  if (olderAsked?.threadId === threadId && olderAsked.before === before) return;
-  olderAsked = { threadId, before };
+  asking = threadId;
   post({ type: "thread.open", threadId, before, limit: HISTORY_PAGE });
 }
 

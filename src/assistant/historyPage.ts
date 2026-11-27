@@ -8,8 +8,9 @@
 
 import type { StoredMessage } from "../ipc/assistant";
 
-/** How many messages a surface asks for at a time. */
-export const HISTORY_PAGE = 40;
+/** How many messages a surface asks for at a time. They come one per frame,
+ *  newest first (`streamedPage`), so the first shows as soon as it's there. */
+export const HISTORY_PAGE = 20;
 /** The most a surface may ask for at once. */
 export const HISTORY_MAX = 500;
 
@@ -25,6 +26,27 @@ export function pageOf(
   const n = Math.max(1, Math.min(HISTORY_MAX, Math.floor(limit)));
   const start = Math.max(0, upTo.length - n);
   return { messages: upTo.slice(start), more: start > 0 };
+}
+
+/** A page as the engine sends it: one message per `history` frame, newest
+ *  first. The first frame is the newest page (`before` as asked: absent for the
+ *  newest), each next one the message before the last; the last says `end`. An
+ *  empty page is one empty frame. Each frame joins up with what came before it,
+ *  so `mergeHistory` folds them in one by one. */
+export function streamedPage(
+  all: readonly StoredMessage[],
+  before: number | undefined,
+  limit: number,
+): { messages: StoredMessage[]; before?: number; more: boolean; end: boolean }[] {
+  const { messages, more } = pageOf(all, before, limit);
+  if (!messages.length) return [{ messages: [], ...(before !== undefined && { before }), more, end: true }];
+  const frames = [];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    const at = i === messages.length - 1 ? before : messages[i + 1].seq;
+    frames.push({ messages: [m], ...(at !== undefined && { before: at }), more: i > 0 || more, end: i === 0 });
+  }
+  return frames;
 }
 
 /** Is `ms` a run with no gaps? */

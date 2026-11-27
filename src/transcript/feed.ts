@@ -10,7 +10,8 @@
 // `desktopSource.ts`.
 //
 // Only the newest part of a long session is loaded up front; `loadEarlier` pages
-// further back on request, so a 5 MB transcript is never folded in one go.
+// further back on request, so a 5 MB transcript is never folded in one go. Each
+// page is shown as it lands, so the newest messages don't wait for the rest.
 
 import type {
   TranscriptAppended,
@@ -84,7 +85,11 @@ export function createFeed(source: TranscriptSource, onChange: (why: FeedChange)
           break;
         }
         earliest = page.offset;
-        transcript.prepend(page.lines);
+        // Shown as each page lands, not once the load is done: its lines are
+        // whole, and an item is only made of whole lines (a result whose call is
+        // still further back waits for it), so what shows is complete. The newest
+        // messages come first, so they can be read while older ones load.
+        if (transcript.prepend(page.lines) && transcript.items.length < want) onChange("prepend");
       }
     } catch {
       // Unreadable right now: keep what is loaded; the button stays for a retry.

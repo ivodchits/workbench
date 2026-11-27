@@ -122,6 +122,28 @@ describe("feed", () => {
     feed.stop();
   });
 
+  it("shows each page as it lands, newest first, without waiting for the load to end", async () => {
+    const file = fakeFile("s1", sessionLines, 4 * 1024);
+    const all = wholeSession();
+    const seen: { why: FeedChange; loading: boolean; count: number; newest: unknown }[] = [];
+    const feed: ReturnType<typeof createFeed> = createFeed(fakeSource(file, file.end).source, (why) =>
+      seen.push({ why, loading: feed.loading, count: feed.items.length, newest: feed.items[feed.items.length - 1] }),
+    );
+    await settle();
+    await settle();
+    const midway = seen.filter((c) => c.why === "prepend" && c.loading && c.count > 0);
+    // More than one page went into the first load, and the first ones showed while it went on.
+    expect(file.reads).toBeGreaterThan(1);
+    expect(midway.length).toBeGreaterThan(0);
+    // Every paint ends on the session's newest item, and only ever grows.
+    for (const c of midway) expect(c.newest).toEqual(all[all.length - 1]);
+    const counts = seen.filter((c) => c.why === "prepend").map((c) => c.count);
+    expect(counts).toEqual([...counts].sort((a, b) => a - b));
+    // The load still ends with a paint that says it's done.
+    expect(seen[seen.length - 1]).toMatchObject({ why: "prepend", loading: false });
+    feed.stop();
+  });
+
   it("a session followed from its top has no history to load", async () => {
     const file = fakeFile("s1", [], 1024);
     const fake = fakeSource(file, 0);

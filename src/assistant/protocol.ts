@@ -414,6 +414,9 @@ export type DuckEvent =
       before?: number;
       /** Older messages than these exist (only for a paged ask). */
       more?: boolean;
+      /** A paged ask is answered a message per frame, newest first: this is its
+       *  last frame. */
+      end?: boolean;
     }
   /** A thread was created or renamed. */
   | { type: "thread"; thread: ThreadRow }
