@@ -1536,7 +1536,7 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
     capture: (input, signal) =>
       structured({ model: PRIMITIVE_MODEL, system: CAPTURE_SYSTEM, input, maxTokens: 2000, think: false, purpose: DAYLOG_PURPOSE, schema: CaptureOut, signal }),
     tidy: (input, signal) =>
-      structured({ model: MAIN_MODEL, system: TIDY_SYSTEM, input, maxTokens: 4000, think: false, purpose: DAYLOG_PURPOSE, schema: TidyOut, signal }),
+      structured({ model: MAIN_MODEL, system: TIDY_SYSTEM, input, maxTokens: 16000, think: false, purpose: DAYLOG_PURPOSE, schema: TidyOut, signal }),
     idleMs: () => getPresence().then((p) => p.idleMs),
     isCap: (e) => capMessage(e) !== null,
   });

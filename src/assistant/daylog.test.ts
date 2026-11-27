@@ -9,6 +9,7 @@ import {
   looksLikeCode,
   notesForTidy,
   plainWords,
+  tidyInput,
   timeOn,
   unionNotes,
   type CaptureOut,
@@ -188,7 +189,7 @@ function setup(machines: FakeMachine[], tidy?: (input: string) => Promise<TidyOu
 const oneEntry =
   (title: string) =>
   async (input: string): Promise<TidyOut> => {
-    const ids = [...input.matchAll(/id ([0-9a-f]{16})/g)].map((m) => m[1]);
+    const ids = [...input.matchAll(/id (\d+)\)/g)].map((m) => m[1]);
     const times = [...input.matchAll(/^\[(\d\d:\d\d)\]/gm)].map((m) => m[1]);
     const undone = input.includes(", undone, ");
     const started = input.includes(", started, ") && !input.includes(", done, ");
@@ -357,7 +358,7 @@ describe("tidy", () => {
           status: "done",
           from: "09:00",
           to: "09:00",
-          notes: [...input.matchAll(/id ([0-9a-f]{16})/g)].map((m) => m[1]),
+          notes: [...input.matchAll(/id (\d+)\)/g)].map((m) => m[1]),
         },
       ],
     }));
@@ -445,6 +446,21 @@ describe("entriesFrom", () => {
       ["e-a", ["a", "b"], ["desktop", "laptop"]],
       [expect.stringMatching(/^e-/), [], []],
     ]);
+  });
+});
+
+describe("tidy note numbers", () => {
+  it("lists notes by number and maps the reply's numbers back to them", () => {
+    const notes = [
+      { id: "aaaaaaaaaaaaaaaa", day: DAY, at: dayBounds(DAY).start + 9 * 3600_000, text: "One", kind: "done", machine: "desktop", machineId: "d1", project: "p", projectName: "P", sources: ["x"] },
+      { id: "bbbbbbbbbbbbbbbb", day: DAY, at: dayBounds(DAY).start + 10 * 3600_000, text: "Two", kind: "done", machine: "desktop", machineId: "d1", project: "p", projectName: "P", sources: ["y"] },
+    ] as Note[];
+    const input = tidyInput("P", DAY, notes, []);
+    expect(input).toContain("id 1)");
+    expect(input).toContain("id 2)");
+    expect(input).not.toContain("aaaaaaaaaaaaaaaa");
+    const e = entriesFrom({ entries: [{ title: "Both", detail: null, status: "done", from: "09:00", to: "10:00", notes: ["1", "2", "2", "9"] }] }, DAY, "p", "P", notes, []);
+    expect(e.map((x) => x.notes)).toEqual([["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"]]);
   });
 });
 
