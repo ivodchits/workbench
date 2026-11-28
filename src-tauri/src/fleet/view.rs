@@ -37,6 +37,13 @@ const SUBPROTOCOL: &str = "wb";
 const SCAN_EVERY: Duration = Duration::from_secs(2);
 /// After a failed connect, how long before trying that machine again.
 const RETRY_AFTER: Duration = Duration::from_secs(10);
+/// How often the dashboard socket is pinged. Snapshots only come when something
+/// changes there, so a quiet machine sends nothing for a long time.
+const PING_EVERY: Duration = Duration::from_secs(15);
+/// Nothing heard on the dashboard socket for this long (no snapshot, no pong): it's
+/// dead, though TCP may still call it established (the other end closed and its FIN
+/// never came, e.g. across a sleep or a network change). Drop it; the scan reconnects.
+const SILENT_FOR: Duration = Duration::from_secs(45);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 /// A shown file (50 MB at most unless asked) has this long to arrive.
 const MEDIA_TIMEOUT: Duration = Duration::from_secs(300);
@@ -157,20 +164,30 @@ impl FleetView {
             Ok(mut up) => {
                 self.failed.lock().unwrap().remove(&id);
                 let mut check = tokio::time::interval(SCAN_EVERY);
+                let mut heard = Instant::now();
+                let mut pinged = Instant::now();
                 loop {
                     tokio::select! {
                         msg = up.next() => match msg {
                             Some(Ok(Message::Text(t))) => {
+                                heard = Instant::now();
                                 let t = t.as_str().to_string();
                                 self.snaps.lock().unwrap().insert(id.clone(), t.clone());
                                 self.tell(&id, Some(t), None);
                             }
                             Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
-                            _ => {}
+                            // A pong (or anything else) says the socket is alive.
+                            _ => heard = Instant::now(),
                         },
                         _ = check.tick() => {
-                            if self.fleet.relay_target(&id).is_none() {
+                            if self.fleet.relay_target(&id).is_none() || heard.elapsed() > SILENT_FOR {
                                 break;
+                            }
+                            if pinged.elapsed() >= PING_EVERY {
+                                pinged = Instant::now();
+                                if up.send(Message::Ping(Vec::new().into())).await.is_err() {
+                                    break;
+                                }
                             }
                         }
                     }
