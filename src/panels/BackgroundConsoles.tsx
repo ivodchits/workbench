@@ -35,7 +35,7 @@ export default function BackgroundConsoles() {
       style={{ position: "fixed", left: -10_000, top: 0, ...HOLDER, overflow: "hidden", pointerEvents: "none" }}
     >
       {held.map((c) => (
-        <Held key={c.instanceId} session={c} />
+        <Held key={`${c.instanceId}:${c.launch ?? 0}`} session={c} />
       ))}
     </div>
   );

@@ -65,6 +65,11 @@ export interface ConsoleSession {
   headless?: boolean;
   /** Monotonic focus stamp; the active console has the highest. */
   focusSeq: number;
+  /** Which launch this is (`openConsole` / `resumeConsole` stamp a new one). The
+   *  terminal that spawns it is keyed by it, so a relaunch always remounts and
+   *  spawns: `resumeConsole` releases the old pooled terminal, and a terminal still
+   *  mounted with the same props would never acquire a new one. */
+  launch?: number;
 }
 
 /** Whether a console can show its transcript (step T3): it needs a running local
@@ -96,6 +101,7 @@ interface ConsolesState {
 
 let state: ConsolesState = { open: [], activeId: null };
 let focusSeq = 0;
+let launchSeq = 0;
 const listeners = new Set<() => void>();
 
 function emit(next: ConsolesState): void {
@@ -171,6 +177,7 @@ export function openConsole(instance: Instance, opts: { background?: boolean } =
     focusSeq: opts.background ? 0 : ++focusSeq,
     background: opts.background || undefined,
     headless: isHeadless(instance.id) || undefined,
+    launch: ++launchSeq,
   };
   const activeId = opts.background ? state.activeId : instance.id;
 
@@ -227,6 +234,7 @@ export function resumeConsole(
     focusSeq: opts.background ? 0 : ++focusSeq,
     background: opts.background || undefined,
     headless: isHeadless(instance.id) || undefined,
+    launch: ++launchSeq,
   };
   emit({ open: [...state.open, session], activeId: opts.background ? state.activeId : instance.id });
 }

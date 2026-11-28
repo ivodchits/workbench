@@ -141,7 +141,9 @@ function ConsolePanel(props: IDockviewPanelProps<ConsolePanelParams>) {
                 onShowTerminal={headless ? takeOver : () => setViewMode(instanceId, "terminal")}
               />
             ) : (
-              <LiveConsole instanceId={instanceId} session={session} />
+              // Keyed by launch: a resume into this panel remounts the terminal,
+              // which is what spawns the new child (see `ConsoleSession.launch`).
+              <LiveConsole key={session.launch ?? 0} instanceId={instanceId} session={session} />
             )}
           </FileDropZone>
         )}

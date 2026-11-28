@@ -516,9 +516,12 @@ export function acquire(container: HTMLDivElement, opts: AcquireOptions): void {
   });
 
   // Defer the first fit + spawn one frame so xterm has rendered and the addon can
-  // measure char size; then spawn the child at the fitted dimensions.
-  requestAnimationFrame(() => {
-    if (!pool.has(opts.instanceId)) return; // released before we got here
+  // measure char size; then spawn the child at the fitted dimensions. A window
+  // that's minimized, covered or locked draws no frames, and a session another
+  // machine starts or resumes here (fleet F9.4) mounts while nobody looks at this
+  // one: so the spawn doesn't wait for a frame longer than `SPAWN_FRAME_WAIT_MS`.
+  frameOrSoon(() => {
+    if (pool.get(opts.instanceId) !== entry) return; // released (or replaced) before we got here
     if (opts.attach) {
       // Step 4.2: the PTY is already live (a torn-off window, or a panel being
       // docked back into the main dock). Don't spawn — just attach as another
@@ -590,6 +593,24 @@ export function acquire(container: HTMLDivElement, opts: AcquireOptions): void {
       });
   });
   if (mayFocus(container)) term.focus();
+}
+
+/** How long a new terminal's spawn waits for a frame before going without one. */
+const SPAWN_FRAME_WAIT_MS = 200;
+
+/** `fn` on the next frame, or after `SPAWN_FRAME_WAIT_MS` when no frame comes (a
+ *  hidden window), whichever is first; once. */
+function frameOrSoon(fn: () => void): void {
+  let done = false;
+  const once = () => {
+    if (done) return;
+    done = true;
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    fn();
+  };
+  const frame = requestAnimationFrame(once);
+  const timer = setTimeout(once, SPAWN_FRAME_WAIT_MS);
 }
 
 /** A terminal mounting takes the keyboard, but not out of Duck's drawer (a console
