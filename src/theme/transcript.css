@@ -1246,8 +1246,17 @@
 
 /* ── a file popped out into a panel of its own ───────────────────────────── */
 
+/* The panel: its bar, then the file. */
+.wb-media-panel-frame {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
 .wb-media-panel {
   height: 100%;
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   background: var(--wb-bg);
   color: var(--wb-text);

@@ -58,25 +58,38 @@ export default function MediaPanel(props: IDockviewPanelProps<MediaPanelParams>)
     </div>
   );
   return (
-    <div className={`wb-media-panel${info.kind === "image" && actual ? "" : " wb-media-panel-centre"}`}>
-      {failed || info.kind === "file" ? (
-        card(failed ? "can't play here" : undefined)
-      ) : info.kind === "image" ? (
-        <img
-          src={src}
-          alt={info.name}
-          className={actual ? "wb-media-panel-actual" : "wb-media-panel-fit"}
-          title={actual ? "click to fit" : "click for actual size"}
-          onClick={() => setActual((a) => !a)}
-        />
-      ) : info.kind === "video" ? (
-        <video src={src} controls className="wb-media-panel-fit" onError={() => setFailed(true)} />
-      ) : (
-        <div className="wb-media-play wb-media-play-audio">
-          <span className="wb-tx-file-name">♪ {info.name}</span>
-          <audio src={src} controls onError={() => setFailed(true)} />
+    <div className="wb-media-panel-frame">
+      {info.kind !== "file" && !failed && (
+        <div className="wb-media-bar">
+          <span className="wb-media-label">{info.state === "changed" ? `${info.name} · changed since it was shown` : info.name}</span>
+          <button type="button" className="wb-media-btn" title="open it in its default app" onClick={() => void openPath(info.path)}>
+            open externally
+          </button>
+          <button type="button" className="wb-media-btn" title="show it in its folder" onClick={() => void revealPath(info.path)}>
+            show in folder
+          </button>
         </div>
       )}
+      <div className={`wb-media-panel${info.kind === "image" && actual ? "" : " wb-media-panel-centre"}`}>
+        {failed || info.kind === "file" ? (
+          card(failed ? "can't play here" : undefined)
+        ) : info.kind === "image" ? (
+          <img
+            src={src}
+            alt={info.name}
+            className={actual ? "wb-media-panel-actual" : "wb-media-panel-fit"}
+            title={actual ? "click to fit" : "click for actual size"}
+            onClick={() => setActual((a) => !a)}
+          />
+        ) : info.kind === "video" ? (
+          <video src={src} controls className="wb-media-panel-fit" onError={() => setFailed(true)} />
+        ) : (
+          <div className="wb-media-play wb-media-play-audio">
+            <span className="wb-tx-file-name">♪ {info.name}</span>
+            <audio src={src} controls onError={() => setFailed(true)} />
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -283,6 +283,8 @@ export function openMediaViewer(
     viewer.close();
     popOut(ref);
   }) : null;
+  const reveal = actions.reveal;
+  const revealButton = reveal ? button("show in folder", "show it in its folder", () => reveal(list[at])) : null;
 
   let at = Math.max(0, Math.min(index, list.length - 1));
   let img: HTMLImageElement | null = null;
@@ -374,6 +376,8 @@ export function openMediaViewer(
     stage.classList.remove("wb-media-stage-pan");
     zoomButtons.hidden = true;
     if (popButton) popButton.hidden = !ref.id || ref.gone === true;
+    // A file's card has its own.
+    if (revealButton) revealButton.hidden = !ref.id || ref.gone === true || ref.kind === "file";
     if (ref.gone || ref.kind === "file") {
       stage.replaceChildren(fileCard(ref));
     } else if (ref.kind === "image") {
@@ -433,6 +437,7 @@ export function openMediaViewer(
     ...(many ? [button("›", "next (→)", () => show(at + 1))] : []),
     label,
     zoomButtons,
+    ...(revealButton ? [revealButton] : []),
     ...(popButton ? [popButton] : []),
     button("✕", "close (Esc)", () => viewer.close()),
   );
