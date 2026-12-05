@@ -577,6 +577,22 @@ pub fn set_decision_media(conn: &Connection, id: &str, media: &Value, now: i64) 
     decision(conn, id)?.ok_or_else(|| format!("there is no decision {id}"))
 }
 
+/// Move an open decision's due time (its timer froze while the run was stopped);
+/// None: it waits for you. Refused once it's closed.
+pub fn set_decision_due(conn: &Connection, id: &str, due: Option<i64>, now: i64) -> Result<Decision, String> {
+    let n = conn
+        .execute(
+            "UPDATE auto_decisions SET due = ?2, updated = ?3 WHERE id = ?1 AND state = 'open'",
+            params![id, due, now],
+        )
+        .map_err(err)?;
+    let d = decision(conn, id)?.ok_or_else(|| format!("there is no decision {id}"))?;
+    if n == 0 {
+        return Err(format!("that decision was already {}", d.state));
+    }
+    Ok(d)
+}
+
 /// A run's decisions, oldest first; only the open ones when `open_only`.
 pub fn decisions(conn: &Connection, run_id: &str, open_only: bool) -> Result<Vec<Decision>, String> {
     let mut stmt = conn
@@ -928,6 +944,12 @@ mod tests {
         assert_eq!(decisions(&c, "r", false).unwrap().len(), 2);
         let d = set_decision_media(&c, "d2", &json!([{"path": "a.png"}]), 7).unwrap();
         assert_eq!(d.media[0]["path"], "a.png");
+        // A closed decision's timer doesn't move; an open one's does.
+        assert!(set_decision_due(&c, "d2", Some(99), 7).is_err());
+        let mut d4 = question("r", "d4");
+        d4.due = Some(50);
+        add_decision(&c, &d4, 7).unwrap();
+        assert_eq!(set_decision_due(&c, "d4", Some(80), 7).unwrap().due, Some(80));
         let mut bad = question("r", "d3");
         bad.kind = "whim".into();
         assert!(add_decision(&c, &bad, 8).is_err());

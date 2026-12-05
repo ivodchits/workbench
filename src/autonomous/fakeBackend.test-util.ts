@@ -101,6 +101,14 @@ export function fakeRunBackend(): FakeRunBackend {
       data.decisions.set(decisionId, saved);
       return copy(saved);
     },
+    async setDecisionDue(decisionId, due) {
+      const d = data.decisions.get(decisionId);
+      if (!d) throw new Error(`there is no decision ${decisionId}`);
+      if (d.state !== "open") throw new Error(`that decision was already ${d.state}`);
+      const saved = { ...d, due, updated: tick() };
+      data.decisions.set(decisionId, saved);
+      return copy(saved);
+    },
     async closeDecision(decisionId, state, answer, by) {
       const d = data.decisions.get(decisionId);
       if (!d) throw new Error(`there is no decision ${decisionId}`);

@@ -19,7 +19,8 @@ import type { Task } from "../ipc/autonomous";
 import type { UsageRecord } from "../ipc/assistant";
 import type { RateLimits } from "../ipc/usageLimits";
 import { pastPauseLine } from "./limits";
-import { AUTONOMOUS_PURPOSE, createPump, createRunMeter, type ProjectFacts, type Pump } from "./pump";
+import { startDecisionKeeper } from "./decisions";
+import { AUTONOMOUS_PURPOSE, createPump, createRunMeter, defaultLater, type ProjectFacts, type Pump } from "./pump";
 import { startShepherd } from "./shepherd";
 import type { RunStore } from "./store";
 import { startTaskWorker, taskBranch } from "./workers";
@@ -188,10 +189,21 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     now,
   });
 
+  // What your answers and the decisions' timers set going (AM4.1).
+  const offKeeper = startDecisionKeeper({
+    store,
+    port,
+    autopilot,
+    startWorker: (runId, taskId) => startWorker(runId, taskId, null),
+    later: deps.later ?? defaultLater,
+    now,
+  });
+
   return {
     engine,
     pump,
     dispose() {
+      offKeeper();
       pump.dispose();
       offUsage();
       engine.dispose();

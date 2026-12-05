@@ -4,18 +4,17 @@
 // panels under a header with Stop / Continue and Turn Off: Decide on the left,
 // the Feed on the right. A past run opens read-only in the same panels.
 //
-// The decision cards and the feed are basic here; AM4.1 and AM4.2 grow them (tabs
-// per task, media, replies' context, unread marks).
+// The decision panel is its own (`DecisionPanel.tsx`, AM4.1); the feed is basic
+// here, and AM4.2 grows it (replies' context, unread marks).
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import "../../theme/autonomous.css";
 
 import type { StoredFile } from "../../ipc/assistant";
-import type { Decision, Post, Run } from "../../ipc/autonomous";
+import type { Post, Run } from "../../ipc/autonomous";
 import {
   actOnRun,
-  answerDecision,
   liveRunOf,
   loadOlderPosts,
   openRun,
@@ -29,6 +28,7 @@ import { DEFAULT_SETTINGS, runSettings, type RunSettings } from "../../autonomou
 import { leaveAutoMode } from "../../state/autoMode";
 import { flash } from "../../util/flash";
 import BrainChip from "./BrainChip";
+import DecisionPanel from "./DecisionPanel";
 import RunComposer from "./RunComposer";
 
 interface Props {
@@ -298,7 +298,7 @@ function RunRoom({ run, snapshot, onBack }: { run: Run; snapshot: RunSnapshot | 
         )}
       </div>
       <div style={{ flex: 1, minHeight: 0, display: "flex", gap: 14, padding: "12px 0 0" }}>
-        <DecidePanel decisions={snapshot?.decisions ?? []} readOnly={readOnly} />
+        <DecisionPanel run={run} decisions={snapshot?.decisions ?? []} tasks={snapshot?.tasks ?? []} readOnly={readOnly} />
         <FeedPanel run={run} snapshot={snapshot} readOnly={readOnly} />
       </div>
     </div>
@@ -331,56 +331,6 @@ function TurnOffMenu({ finishing, onPick, onClose }: { finishing: boolean; onPic
         stop now
         <span>the run ends; worker sessions stay, unlanded work is listed, never deleted</span>
       </button>
-    </div>
-  );
-}
-
-function DecidePanel({ decisions, readOnly }: { decisions: Decision[]; readOnly: boolean }) {
-  return (
-    <section className="wb-auto-panel" style={{ flex: "1 1 0" }}>
-      <div className="wb-auto-heading">
-        decide{decisions.length > 0 && <span style={{ color: "var(--wb-needs)" }}> · {decisions.length}</span>}
-      </div>
-      <div style={{ flex: 1, minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column", gap: 10, padding: "0 12px 12px" }}>
-        {decisions.length === 0 ? (
-          <div className="wb-auto-empty">{readOnly ? "nothing was left open" : "nothing to decide right now"}</div>
-        ) : (
-          decisions.map((d) => <DecisionCard key={d.id} d={d} readOnly={readOnly} />)
-        )}
-      </div>
-    </section>
-  );
-}
-
-function DecisionCard({ d, readOnly }: { d: Decision; readOnly: boolean }) {
-  const [own, setOwn] = useState("");
-  const answer = (text: string) => {
-    if (!readOnly && text.trim()) answerDecision(d.id, text.trim());
-  };
-  return (
-    <div className="wb-auto-card">
-      <div style={{ color: "var(--wb-text)", whiteSpace: "pre-wrap", lineHeight: 1.45 }}>{d.question}</div>
-      {d.context && <div style={{ color: "var(--wb-textDim2)", whiteSpace: "pre-wrap", marginTop: 4 }}>{d.context}</div>}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
-        {d.options.map((o) => (
-          <button key={o.label} type="button" className="wb-auto-btn" disabled={readOnly} onClick={() => answer(o.label)} title={o.description}>
-            {o.label}
-            {d.defaultOption === o.label && <span style={{ color: "var(--wb-textFaint)" }}> (default)</span>}
-          </button>
-        ))}
-      </div>
-      {!readOnly && (
-        <form
-          style={{ display: "flex", gap: 6, marginTop: 8 }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            answer(own);
-            setOwn("");
-          }}
-        >
-          <input className="wb-auto-input" value={own} onChange={(e) => setOwn(e.target.value)} placeholder="type your own answer" />
-        </form>
-      )}
     </div>
   );
 }

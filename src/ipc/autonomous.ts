@@ -132,6 +132,9 @@ export const autoDecisionClose = (
 ): Promise<Decision> => invoke("assistant_auto_decision_close", { decisionId, state, answer, by });
 export const autoDecisionMedia = (decisionId: string, media: unknown[]): Promise<Decision> =>
   invoke("assistant_auto_decision_media", { decisionId, media });
+/** Move an open decision's due time (epoch ms; null: it waits for you). */
+export const autoDecisionDue = (decisionId: string, due: number | null): Promise<Decision> =>
+  invoke("assistant_auto_decision_due", { decisionId, due });
 export const autoDecisionList = (runId: string, openOnly: boolean): Promise<Decision[]> =>
   invoke("assistant_auto_decision_list", { runId, openOnly });
 export const autoPostAdd = (post: Post): Promise<Post> => invoke("assistant_auto_post_add", { post });

@@ -15,7 +15,10 @@ import type { ClientMessage, DuckEvent } from "../assistant/protocol";
 import type { StoredFile } from "../ipc/assistant";
 import type { Decision, Post, Run, RunAction, Task } from "../ipc/autonomous";
 import { getActiveProject } from "../state/activeProject";
-import { enterAutoMode, inAutoMode, switchAutoView } from "../state/autoMode";
+import { enterAutoMode, inAutoMode, showingControlRoom, switchAutoView } from "../state/autoMode";
+import { getNotificationConfig } from "../state/notifications";
+import { getRegistry } from "../state/registry";
+import { notifyAlert } from "../ipc/attention";
 import { flash } from "../util/flash";
 import type { RunSettings } from "./settings";
 
@@ -47,6 +50,29 @@ const listeners = new Set<() => void>();
 let lastSent = 0;
 /** Runs asked for with `auto.open` and not yet answered or still followed. */
 const opened = new Set<string>();
+/** Decisions seen open already: only a new one is told. */
+const told = new Set<string>();
+
+/** A new decision reaches you (settled decision 6): the OS notification, unless
+ *  you're looking at its run's panel. The rail's badge and the tray count it too. */
+function tellDecision(d: Decision): void {
+  if (told.has(d.id)) return;
+  told.add(d.id);
+  if (!getNotificationConfig().desktop) return;
+  const run = state.runs.find((r) => r.id === d.runId);
+  if (!run) return;
+  if (document.hasFocus() && getActiveProject() === run.projectId && showingControlRoom(run.projectId, run.state !== "off")) return;
+  const project = getRegistry().projects.find((p) => p.id === run.projectId)?.name;
+  const question = d.question.length > 200 ? `${d.question.slice(0, 200)}…` : d.question;
+  void notifyAlert(`● needs you · ${project ? `${project} run` : "autonomous run"}`, question).catch(() => {});
+}
+
+/** Open decisions across the live runs (the tray's count). */
+export function openDecisionCount(s: AutoState): number {
+  let n = 0;
+  for (const r of s.runs) if (r.state !== "off") n += s.snapshots[r.id]?.decisions.length ?? 0;
+  return n;
+}
 
 function set(patch: Partial<AutoState>): void {
   state = { ...state, ...patch };
@@ -98,6 +124,8 @@ function onEvent(e: DuckEvent): void {
       if (e.run.state !== "off") openRun(e.run.id);
       return;
     case "auto.snapshot":
+      // What was open before you looked isn't news.
+      for (const d of e.decisions) told.add(d.id);
       set({
         runs: upsertRuns([e.run]),
         snapshots: {
@@ -121,6 +149,7 @@ function onEvent(e: DuckEvent): void {
       });
       return;
     case "auto.decision":
+      if (e.decision.state === "open" && state.snapshots[e.decision.runId]) tellDecision(e.decision);
       patchSnapshot(e.decision.runId, (s) => {
         const decisions = s.decisions.filter((d) => d.id !== e.decision.id);
         if (e.decision.state === "open") decisions.push(e.decision);
@@ -155,6 +184,7 @@ export function connectAuto(): Promise<void> {
     // Duck moved to another machine, or back: what was shown was the other one's.
     onDuckSwitch(() => {
       opened.clear();
+      told.clear();
       set({ ready: false, runs: [], snapshots: {} });
       duck.send({ type: "auto.runs" });
     });

@@ -116,6 +116,11 @@ pub fn assistant_auto_decision_media(ctx: Db<'_>, decision_id: String, media: Va
 }
 
 #[tauri::command]
+pub fn assistant_auto_decision_due(ctx: Db<'_>, decision_id: String, due: Option<i64>) -> Result<Decision, String> {
+    store::set_decision_due(&lock(&ctx), &decision_id, due, now_ms())
+}
+
+#[tauri::command]
 pub fn assistant_auto_decision_list(ctx: Db<'_>, run_id: String, open_only: bool) -> Result<Vec<Decision>, String> {
     store::decisions(&lock(&ctx), &run_id, open_only)
 }

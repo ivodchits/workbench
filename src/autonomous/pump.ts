@@ -37,6 +37,7 @@ import type { Notice } from "../assistant/protocol";
 import { asksHard } from "../assistant/routing";
 import type { Decision, Run, RunEvent, Task } from "../ipc/autonomous";
 import type { UsageRecord } from "../ipc/assistant";
+import { promptOrigin } from "./decisions";
 import { briefingText, BRIEFING_POSTS } from "./rotation";
 import type { RunStore } from "./store";
 
@@ -61,6 +62,7 @@ export const IMMEDIATE = new Set([
   "landing_failed",
   "task_unlanded",
   "permission",
+  "answer_undelivered",
 ]);
 
 /** A turn that ends on one of these notices didn't go through. */
@@ -113,7 +115,7 @@ interface RunPump {
   waiting: boolean;
 }
 
-const defaultLater = (ms: number, fn: () => void) => {
+export const defaultLater = (ms: number, fn: () => void) => {
   const t = setTimeout(fn, ms);
   return () => clearTimeout(t);
 };
@@ -161,14 +163,28 @@ export function eventText(e: RunEvent, tasks: readonly Task[], decisions: readon
       const dec = decisions.find((x) => x.id === d.decisionId);
       const about = dec?.taskId ? tasks.find((x) => x.id === dec.taskId) : undefined;
       const q = dec ? ` "${cut(dec.question, 400)}"${about ? ` (task "${about.title}", ${about.id})` : ""}` : "";
-      const done = dec && (dec.kind === "permission" || dec.kind === "landing") ? " Workbench carried this out already." : "";
+      const done = !dec
+        ? ""
+        : dec.kind === "permission" || dec.kind === "landing"
+          ? " Workbench carried this out already."
+          : promptOrigin(dec)
+            ? " Workbench gives it to the worker's prompt itself; an answer_undelivered event follows if it couldn't."
+            : dec.kind === "next_task"
+              ? " A pick of another listed task makes Workbench ask the user what becomes of the started one, and carry it out; act only on an answer in their own words."
+              : dec.kind === "overrule_followup"
+                ? " Workbench carries out the listed choices itself; act only on an answer in their own words."
+                : "";
       const how = e.kind === "defaulted" ? "took its default, nobody having answered" : `was answered by ${str(d.by) === "you" ? "the user" : str(d.by)}`;
       return `[${at}] Decision ${str(d.decisionId)}${q} ${how}:\n<user_message>\n${fence(str(d.answer), "user_message")}\n</user_message>${done}`;
     }
     case "worker_paused":
       return `[${at}] ${task}: its shepherd paused on a question it shouldn't settle (${str(d.why)}).\nQuestion: ${cut(str(d.question), 1000)}${report(d.summary)}`;
     case "worker_prompt":
-      return `[${at}] ${task}: the worker waits on a ${str(d.what)} prompt its shepherd won't answer (${str(d.why)}): ${cut(str(d.text), 1000)}`;
+      return `[${at}] ${task}: the worker waits on a ${str(d.what)} prompt its shepherd won't answer (${str(d.why)}): ${cut(str(d.text), 1000)}\nTo put it to the user as it stands, ask_user with its task_id and no question or options.`;
+    case "answer_undelivered":
+      return `[${at}] The user's answer to decision ${str(d.decisionId)}${d.taskId ? ` (${task})` : ""} wasn't carried out (${cut(str(d.why), 400)}). Pass it on yourself (send_to_worker, or the board's tools):\n<user_message>\n${fence(str(d.answer), "user_message")}\n</user_message>`;
+    case "withdrawn":
+      return `[${at}] Decision ${str(d.decisionId)}${d.taskId ? ` (${task})` : ""} left the user's panel: ${cut(str(d.why), 300)}.`;
     case "worker_stopped":
       return `[${at}] ${task}: its shepherd stopped (${str(d.why)}).${report(d.summary)}`;
     case "task_done":

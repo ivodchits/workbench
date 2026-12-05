@@ -7,7 +7,7 @@
 //   stop_worker, land_task.
 // - **Reading:** run_state, worker_digest, read_worker_tail, read_project_file,
 //   search_project, git_log.
-// - **You:** ask_user, post, note.
+// - **You:** ask_user, choose_next_task (AM4.1), post, note.
 // - **The run:** finish_run, set_brain (AM3.2: on your words only).
 //
 // They run on the orchestrators' own engine, whose registry holds nothing else,
@@ -509,14 +509,16 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     },
   });
 
+  const option = z.object({ label: z.string().min(1).max(200), description: z.string().max(500).optional() });
+
   const askUser = defineTool({
     name: "ask_user",
     description:
-      "Put a decision to the user in their decision panel: the question, its context, two to six options (say in the context which you'd pick), and the task it belongs to. A default, with due_minutes, is taken when they haven't answered by then; leave it out to wait for them. Their answer comes back as an event.",
+      "Put a decision to the user in their decision panel: the question, its context, two to six options (say in the context which you'd pick), and the task it belongs to. A default, with due_minutes, is taken when they haven't answered by then; leave it out to wait for them. Their answer comes back as an event. For a worker's own question or plan approval still on its screen (worker_prompt), give its task_id and leave question and options out: the panel shows the worker's question with its own options, and the user's answer goes straight to the worker.",
     schema: z.object({
-      question: z.string().min(1).max(1000),
+      question: z.string().min(1).max(1000).optional().describe("Needed unless you pass on a worker's own question."),
       context: z.string().max(4000).optional(),
-      options: z.array(z.object({ label: z.string().min(1).max(200), description: z.string().max(500).optional() })).min(2).max(6),
+      options: z.array(option).min(2).max(6).optional().describe("Needed unless you pass on a worker's own question."),
       default: z.string().max(200).optional().describe("The label of the option taken when nobody answers."),
       due_minutes: z.number().int().min(1).max(7 * 24 * 60).optional(),
       task_id: z.string().optional().describe("The task it's about (a worker's question names its task)."),
@@ -524,20 +526,77 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     tier: "reversible",
     async run(i, ctx) {
       const run = runOf(host, ctx.threadId);
-      if (i.default && !i.options.some((o) => o.label === i.default)) throw new Error("the default must be one of the options' labels");
-      if (i.task_id) await taskOf(host, run, i.task_id);
+      const task = i.task_id ? await taskOf(host, run, i.task_id) : null;
+      let question = i.question?.trim() ?? "";
+      let context = i.context?.trim() ?? "";
+      let options = i.options ?? [];
+      let origin: Record<string, unknown> = { by: "orchestrator" };
+      if (!i.options) {
+        // The worker's own question, passed on as it stands.
+        const c = task?.session ? host.port.choiceOf(task.session) : null;
+        if (!task || !c || c.kind === "permission" || c.sent)
+          throw new Error("give question and options: only a worker's question or plan approval still on its screen is passed on as it stands (name its task)");
+        if (c.terminalOnly) throw new Error(`the worker's question can only be answered in its terminal (${c.terminalOnly}): put it to the user in your own words, with options`);
+        const q = c.questions[0];
+        question = c.kind === "plan" ? `"${task.title}": approve the worker's plan?` : q?.question || question;
+        if (!question) throw new Error("the worker's question couldn't be read: give question and options");
+        const plan = c.kind === "plan" && typeof c.input.plan === "string" ? cut(c.input.plan.trim(), 3000) : "";
+        context = [context, plan && `The plan:\n${plan}`].filter(Boolean).join("\n\n");
+        options = c.options.filter((o) => !o.typed).map((o) => ({ label: o.label, ...(o.detail && { description: o.detail }) }));
+        if (!options.length) throw new Error("the worker's prompt has no options to pick from: give question and options");
+        origin = { by: "orchestrator", instanceId: task.session, choiceId: c.id };
+      } else if (!question) throw new Error("give the question");
+      if (i.default && !options.some((o) => o.label === i.default)) throw new Error("the default must be one of the options' labels");
       const d = await store.ask({
         runId: run.id,
-        taskId: i.task_id ?? null,
-        kind: i.task_id ? "worker_question" : "ask",
-        question: i.question.trim(),
-        context: i.context?.trim() ?? "",
-        options: i.options,
+        taskId: task?.id ?? null,
+        kind: task ? "worker_question" : "ask",
+        question,
+        context,
+        options,
         defaultOption: i.default ?? null,
-        origin: { by: "orchestrator" },
+        origin,
         due: i.default && i.due_minutes ? now() + i.due_minutes * 60_000 : null,
       });
-      return { decision: d.id, note: "their answer comes back as an event" };
+      return { decision: d.id, note: origin.choiceId ? "their answer goes straight to the worker; you hear it as an event" : "their answer comes back as an event" };
+    },
+  });
+
+  const chooseNextTask = defineTool({
+    name: "choose_next_task",
+    description:
+      "When which queued task comes next is a real choice for the user (no order in the brief or the plans settles it), start your pick at once and put the choice to them: their decision panel lists the candidates with yours started. If they pick another, Workbench asks them whether to discard the started work, keep both, or keep only the started work, and carries it out. Never wait for them to start.",
+    schema: z.object({
+      task_ids: z.array(z.string().min(1)).min(2).max(6).describe("The queued tasks to choose from, yours among them."),
+      default_task_id: z.string().min(1).describe("Your pick: it starts now."),
+      context: z.string().max(2000).optional().describe("Why yours, in a sentence or two."),
+    }),
+    tier: "reversible",
+    timeoutMs: 180_000,
+    async run(i, ctx) {
+      const run = runOf(host, ctx.threadId);
+      if (run.state !== "running") throw new Error(`the run is ${run.state === "paused" ? "stopped" : run.state}: nothing new starts`);
+      const ids = [...new Set(i.task_ids)];
+      if (!ids.includes(i.default_task_id)) throw new Error("default_task_id must be one of task_ids");
+      if (ids.length < 2) throw new Error("give at least two tasks to choose from");
+      const tasks = await Promise.all(ids.map((id) => taskOf(host, run, id)));
+      const notQueued = tasks.filter((t) => t.state !== "queued");
+      if (notQueued.length) throw new Error(`only queued tasks: ${notQueued.map((t) => `"${t.title}" is ${t.state}`).join(", ")}`);
+      // Labels are the titles, made unique.
+      const label = (t: Task) => (tasks.filter((x) => x.title === t.title).length > 1 ? `${t.title} (${t.id})` : t.title);
+      const { task: started } = await host.startWorker(run.id, i.default_task_id, null);
+      const d = await store.ask({
+        runId: run.id,
+        taskId: null,
+        kind: "next_task",
+        question: "Which task next?",
+        context: [`"${started.title}" started already, as the orchestrator's pick. Pick another and you'll choose what becomes of it.`, i.context?.trim()].filter(Boolean).join(" "),
+        options: tasks.map((t) => ({ label: label(t), ...(t.body.trim() && { description: cut(t.body.trim().replace(/\s+/g, " "), 200) }) })),
+        defaultOption: label(started),
+        origin: { by: "orchestrator", started: started.id, tasks: Object.fromEntries(tasks.map((t) => [label(t), t.id])) },
+        due: null,
+      });
+      return { started: started.id, session: started.session, decision: d.id };
     },
   });
 
@@ -648,6 +707,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     searchProject,
     gitLog,
     askUser,
+    chooseNextTask,
     postTool,
     note,
     finishRun,

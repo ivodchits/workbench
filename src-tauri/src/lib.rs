@@ -314,6 +314,7 @@ pub fn run() {
             assistant::autonomous::assistant_auto_decision_add,
             assistant::autonomous::assistant_auto_decision_close,
             assistant::autonomous::assistant_auto_decision_media,
+            assistant::autonomous::assistant_auto_decision_due,
             assistant::autonomous::assistant_auto_decision_list,
             assistant::autonomous::assistant_auto_post_add,
             assistant::autonomous::assistant_auto_post_list,

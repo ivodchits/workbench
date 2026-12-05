@@ -37,7 +37,7 @@ import { ensureClaudeMd } from "../../ipc/fs";
 import { openScratchpad } from "../../ipc/os";
 import { flash } from "../../util/flash";
 import RailBadge, { RunWorkersDivider } from "../Autonomous/RailBadge";
-import { runWorkersOf, useAutoState } from "../../autonomous/client";
+import { openDecisionCount, runWorkersOf, useAutoState } from "../../autonomous/client";
 import { enterAutoMode } from "../../state/autoMode";
 import { closeDiff, diffIdFor, getOpenDiffs, openDiff } from "../../state/diffs";
 import { closeMcp, getOpenMcps, openMcp } from "../../state/mcp";
@@ -551,10 +551,12 @@ function InstanceManager({ onCollapse }: InstanceManagerProps) {
     [instances, consoleStatusById, liveStatuses],
   );
 
-  // Keep the tray badge tooltip in sync with the needs-you count.
+  // Keep the tray badge tooltip in sync with the needs-you count, the runs' open
+  // decisions included (AM4.1).
+  const decisionsOpen = openDecisionCount(useAutoState());
   useEffect(() => {
-    void updateTrayBadge(needsCount).catch(() => {});
-  }, [needsCount]);
+    void updateTrayBadge(needsCount + decisionsOpen).catch(() => {});
+  }, [needsCount, decisionsOpen]);
 
   // Auto-clear the filter when no agents need you anymore.
   useEffect(() => {

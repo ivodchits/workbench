@@ -243,3 +243,47 @@
 .wb-auto-input::placeholder {
   color: var(--wb-textFaint);
 }
+
+/* The decision panel's tabs (AM4.1): all, one per task, the run. */
+.wb-auto-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 12px 8px;
+  overflow-x: auto;
+  flex: 0 0 auto;
+}
+.wb-auto-tab {
+  flex: 0 1 auto;
+  max-width: 220px;
+  display: inline-flex;
+  gap: 4px;
+  padding: 2px 8px;
+  font: 11px var(--wb-mono);
+  color: var(--wb-textDim2);
+  background: transparent;
+  border: 1px solid var(--wb-border);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.wb-auto-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wb-auto-tab:hover,
+.wb-auto-tab-on {
+  color: var(--wb-text);
+  background: var(--wb-sel);
+  border-color: var(--wb-borderActive);
+}
+/* The option taken when nobody answers (or started already). */
+.wb-auto-btn-default {
+  border-style: dashed;
+}
+/* A card's "type your own": a field, not a line. */
+.wb-auto-card .wb-auto-own {
+  border: 1px solid var(--wb-border);
+  padding: 4px 8px;
+}
+.wb-auto-card .wb-auto-own:focus {
+  border-color: var(--wb-borderActive);
+}

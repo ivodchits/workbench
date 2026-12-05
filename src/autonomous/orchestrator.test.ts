@@ -5,7 +5,7 @@ import type { Autopilot, AutopilotManager, StartRequest } from "../assistant/aut
 import type { StreamFn, StreamLike } from "../assistant/engine";
 import { fakePort, session, type FakePortData } from "../assistant/fakePort.test-util";
 import { ORCHESTRATOR_PROMPT } from "../assistant/orchestratorPrompt";
-import type { ProjectRef } from "../assistant/port";
+import type { ChoiceRef, ProjectRef } from "../assistant/port";
 import { DEFAULT_SETTINGS } from "../assistant/settings";
 import { createThreadStore, type ThreadBackend } from "../assistant/threads";
 import { fakeBrain, type Io, type Script } from "../assistant/brain/fakeBrain.test-util";
@@ -13,6 +13,7 @@ import type { BrainHost } from "../assistant/brain/subscription";
 import type { RateLimits } from "../ipc/usageLimits";
 import type { StoredMessage, ThreadRow, UsageRecord } from "../ipc/assistant";
 import { fakeRunBackend } from "./fakeBackend.test-util";
+import { DISCARD, KEEP_BOTH, KEEP_STARTED } from "./decisions";
 import { createOrchestrator, workerPrompt } from "./orchestrator";
 import { BATCH_MAX, BATCH_MS, createRunMeter, eventText, HEARTBEAT_MS, RETRY_MS } from "./pump";
 import { createRunStore } from "./store";
@@ -667,5 +668,214 @@ describe("the brain (AM3.2)", () => {
     expect(b.sent).toHaveLength(1);
     expect(b.sent[0]).toContain("hello");
     expect(b.sent[0]).toContain("anyone?");
+  });
+});
+
+describe("the decision panel's far side (AM4.1)", () => {
+  const question = (id = "c1"): ChoiceRef => ({
+    id,
+    kind: "question",
+    toolName: "AskUserQuestion",
+    input: {},
+    at: 1,
+    questions: [{ header: "Timer", question: "30 s or 60 s?", multiSelect: false, options: [{ label: "30 s", description: "shorter rounds" }, { label: "60 s", description: "" }] }],
+    options: [
+      { key: 1, label: "30 s", detail: "shorter rounds", typed: false },
+      { key: 2, label: "60 s", detail: "", typed: false },
+      { key: 3, label: "Type something", detail: "", typed: true },
+    ],
+    terminalOnly: null,
+    sent: null,
+    optionsFrom: "hook",
+    held: false,
+  });
+  const taskOf = async (store: Awaited<ReturnType<typeof setup>>["store"], runId: string, id: string) => (await store.tasks(runId)).find((t) => t.id === id)!;
+  const postsOf = async (store: Awaited<ReturnType<typeof setup>>["store"], runId: string) => (await store.posts(runId, null, 100)).sort((a, b) => a.id - b.id);
+
+  /** A blocked worker on its question; the orchestrator passes it on as it stands. */
+  async function forwarded() {
+    const s = await setup(
+      [
+        (p) => {
+          const t = /Task "Lobby timer" \((\w+)\)/.exec(eventOf(p))![1];
+          expect(eventOf(p)).toContain("ask_user with its task_id and no question or options");
+          return calls(call("ask_user", { task_id: t, context: "The docs don't say; I'd keep 30 s." }));
+        },
+        say("Asked."),
+      ],
+      { quiet: true, sessions: [session({ id: "w1", projectId: "p1", phase: "needs_you", title: "game-1" })] },
+    );
+    const task = await s.store.putTask({ runId: s.run!.id, title: "Lobby timer", source: "brief", state: "blocked", session: "w1", slot: "game-slot-1", branch: "agent/x" });
+    s.autopilot.pilots.set("w1", { instanceId: "w1", state: "paused" });
+    s.port.setChoice("w1", question());
+    await s.store.tell(s.run!.id, "worker_prompt", { taskId: task.id, session: "w1", what: "question", choiceId: "c1", text: "30 s or 60 s?", why: "a product question" });
+    await flush();
+    const [d] = await s.store.decisions(s.run!.id, true);
+    return { ...s, task, d };
+  }
+
+  it("puts a worker's own question to you as it stands, and your click answers its prompt", async () => {
+    const { store, port, autopilot, run, task, d } = await forwarded();
+    expect(d).toMatchObject({ kind: "worker_question", taskId: task.id, question: "30 s or 60 s?", context: "The docs don't say; I'd keep 30 s." });
+    expect(d.options).toEqual([{ label: "30 s", description: "shorter rounds" }, { label: "60 s" }]);
+    expect(d.origin).toEqual({ by: "orchestrator", instanceId: "w1", choiceId: "c1" });
+
+    await store.answer(d.id, "60 S");
+    await flush();
+    expect(port.calls.filter((c) => c.name === "answerChoice").map((c) => c.args)).toEqual([["w1", "c1", 2]]);
+    expect(autopilot.resumed).toEqual([["w1", undefined]]);
+    expect((await taskOf(store, run!.id, task.id)).state).toBe("running");
+    // The record, and the orchestrator told it's done.
+    expect((await postsOf(store, run!.id)).find((p) => p.kind === "decision")?.body).toBe("30 s or 60 s?\n→ 60 S");
+    const ev = (await store.inbox(run!.id)).find((e) => e.kind === "answer")!;
+    expect(eventText(ev, await store.tasks(run!.id), await store.decisions(run!.id, false))).toContain("Workbench gives it to the worker's prompt itself");
+  });
+
+  it("types your own words into the worker's prompt", async () => {
+    const { store, port, d } = await forwarded();
+    await store.answer(d.id, "45 s, and say so in the lobby");
+    await flush();
+    expect(port.calls.filter((c) => c.name === "answerChoice").map((c) => c.args)).toEqual([["w1", "c1", { text: "45 s, and say so in the lobby" }]]);
+  });
+
+  it("leaves your panel when the worker's question is answered in its terminal", async () => {
+    const { store, port, run, task, d } = await forwarded();
+    port.setChoice("w1", null);
+    await flush();
+    expect(await store.decisions(run!.id, true)).toEqual([]);
+    expect((await store.decisions(run!.id, false)).find((x) => x.id === d.id)?.state).toBe("withdrawn");
+    expect((await postsOf(store, run!.id)).some((p) => p.body.includes("was answered elsewhere, so it left your panel"))).toBe(true);
+    expect((await store.inbox(run!.id)).some((e) => e.kind === "withdrawn")).toBe(true);
+    expect((await taskOf(store, run!.id, task.id)).state).toBe("running");
+  });
+
+  it("tells the orchestrator when your answer can't reach the worker", async () => {
+    const { store, data, run, d } = await forwarded();
+    // The prompt changed without a word (a newer one opened).
+    data.sessions!.find((x) => x.id === "w1")!.choice = question("c2");
+    await store.answer(d.id, "30 s");
+    await flush();
+    const ev = (await store.inbox(run!.id)).find((e) => e.kind === "answer_undelivered")!;
+    expect(ev.data).toMatchObject({ decisionId: d.id, answer: "30 s", why: "the worker's question had closed" });
+    expect(eventText(ev, await store.tasks(run!.id), [])).toContain("Pass it on yourself");
+  });
+
+  it("takes the default when nobody answers, with the timer frozen while the run is stopped", async () => {
+    const s = await setup(
+      [
+        calls(call("ask_user", { question: "Ship the beta tonight?", options: [{ label: "yes" }, { label: "no" }], default: "no", due_minutes: 5 })),
+        say("Asked."),
+      ],
+      { quiet: true },
+    );
+    const { store, run, timers, backend } = s;
+    await store.say(run!.id, "go");
+    await flush();
+    const [d] = await store.decisions(run!.id, true);
+    // The decision's timer (the pump's retries are whole minutes).
+    const timer = () => timers.filter((t) => t.live && t.ms > 4 * 60_000 && t.ms < 5 * 60_000);
+    expect(timer()).toHaveLength(1);
+
+    // Stopped: the timer is off, and comes back moved on by the stop's length.
+    await store.act(run!.id, "stop");
+    await flush();
+    expect(timer()).toHaveLength(0);
+    backend.clock.now += 10 * 60_000;
+    await store.act(run!.id, "continue");
+    await flush();
+    const moved = (await store.decisions(run!.id, true))[0];
+    expect(moved.due! - d.due!).toBeGreaterThanOrEqual(10 * 60_000);
+    expect(timer()).toHaveLength(1);
+
+    backend.clock.now = moved.due!;
+    const t = timer()[0];
+    t.live = false;
+    t.fn();
+    await flush();
+    const closed = (await store.decisions(run!.id, false)).find((x) => x.id === d.id)!;
+    expect(closed).toMatchObject({ state: "defaulted", answer: "no", answeredBy: "timer" });
+    expect((await postsOf(store, run!.id)).some((p) => p.body === "Ship the beta tonight?\n→ no (nobody answered)")).toBe(true);
+  });
+
+  /** Two queued tasks; the orchestrator starts the first and asks. */
+  async function nextTask() {
+    let ids: string[] = [];
+    const s = await setup(
+      [
+        calls(call("run_state", {})),
+        (p) => {
+          ids = (results(p)[0].board as { id: string }[]).map((t) => t.id);
+          return calls(call("choose_next_task", { task_ids: ids, default_task_id: ids[0], context: "The lobby is what players see first." }));
+        },
+        say("Started the lobby."),
+      ],
+      { quiet: true },
+    );
+    await s.store.putTask({ runId: s.run!.id, title: "Lobby timer", source: "plan", body: "Reset on rejoin." });
+    await s.store.putTask({ runId: s.run!.id, title: "Menu fade", source: "plan" });
+    await s.store.say(s.run!.id, "what's next?");
+    await flush();
+    const [d] = await s.store.decisions(s.run!.id, true);
+    return { ...s, ids, d };
+  }
+
+  it("starts the next task's default at once and asks; your pick of it changes nothing", async () => {
+    const { store, run, ids, d } = await nextTask();
+    expect((await taskOf(store, run!.id, ids[0])).state).toBe("running");
+    expect(d).toMatchObject({ kind: "next_task", taskId: null, question: "Which task next?", defaultOption: "Lobby timer" });
+    expect(d.context).toContain('"Lobby timer" started already');
+    expect(d.options).toEqual([{ label: "Lobby timer", description: "Reset on rejoin." }, { label: "Menu fade" }]);
+    await store.answer(d.id, "Lobby timer");
+    await flush();
+    expect(await store.decisions(run!.id, true)).toEqual([]);
+    expect((await taskOf(store, run!.id, ids[1])).state).toBe("queued");
+  });
+
+  it("asks what becomes of the started work when you pick another task, and discards it", async () => {
+    const { store, port, autopilot, run, ids, d } = await nextTask();
+    const started = await taskOf(store, run!.id, ids[0]);
+    await store.answer(d.id, "Menu fade");
+    await flush();
+    const [f] = await store.decisions(run!.id, true);
+    expect(f).toMatchObject({ kind: "overrule_followup", taskId: ids[0], defaultOption: null });
+    expect(f.question).toBe('You picked "Menu fade", but "Lobby timer" had started already as the default. What becomes of the started work?');
+    expect(f.options.map((o) => o.label)).toEqual([DISCARD, KEEP_BOTH, KEEP_STARTED]);
+
+    await store.answer(f.id, DISCARD);
+    await flush();
+    expect(autopilot.pilots.get(started.session!)!.state).toBe("stopped");
+    expect(port.calls.some((c) => c.name === "stopSession" && c.args[0] === started.session)).toBe(true);
+    expect(await taskOf(store, run!.id, ids[0])).toMatchObject({ state: "queued", session: null, slot: null });
+    expect((await taskOf(store, run!.id, ids[1])).state).toBe("running");
+  });
+
+  it("keeps both, or only the started work", async () => {
+    const both = await nextTask();
+    await both.store.answer(both.d.id, "Menu fade");
+    await flush();
+    await both.store.answer((await both.store.decisions(both.run!.id, true))[0].id, KEEP_BOTH);
+    await flush();
+    expect((await both.store.tasks(both.run!.id)).map((t) => t.state)).toEqual(["running", "running"]);
+
+    const only = await nextTask();
+    await only.store.answer(only.d.id, "Menu fade");
+    await flush();
+    await only.store.answer((await only.store.decisions(only.run!.id, true))[0].id, KEEP_STARTED);
+    await flush();
+    expect((await only.store.tasks(only.run!.id)).map((t) => t.state)).toEqual(["running", "queued"]);
+  });
+
+  it("carries out a follow-up answered while the run is stopped at Continue", async () => {
+    const { store, run, ids, d } = await nextTask();
+    await store.answer(d.id, "Menu fade");
+    await flush();
+    await store.act(run!.id, "stop");
+    await store.answer((await store.decisions(run!.id, true))[0].id, KEEP_BOTH);
+    await flush();
+    expect((await taskOf(store, run!.id, ids[1])).state).toBe("queued");
+    expect((await postsOf(store, run!.id)).some((p) => p.body === "It's carried out at Continue.")).toBe(true);
+    await store.act(run!.id, "continue");
+    await flush();
+    expect((await taskOf(store, run!.id, ids[1])).state).toBe("running");
   });
 });

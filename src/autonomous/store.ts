@@ -12,6 +12,7 @@ import {
   autoBoot,
   autoDecisionAdd,
   autoDecisionClose,
+  autoDecisionDue,
   autoDecisionMedia,
   autoDecisionList,
   autoEventAdd,
@@ -51,6 +52,7 @@ export interface RunBackend {
   addDecision(d: Decision): Promise<Decision>;
   closeDecision(id: string, state: Exclude<DecisionState, "open">, answer: string | null, by: string | null): Promise<Decision>;
   setDecisionMedia(id: string, media: unknown[]): Promise<Decision>;
+  setDecisionDue(id: string, due: number | null): Promise<Decision>;
   decisions(runId: string, openOnly: boolean): Promise<Decision[]>;
   addPost(p: Post): Promise<Post>;
   posts(runId: string, before: number | null, limit: number): Promise<Post[]>;
@@ -72,6 +74,7 @@ export const ipcRunBackend: RunBackend = {
   addDecision: autoDecisionAdd,
   closeDecision: autoDecisionClose,
   setDecisionMedia: autoDecisionMedia,
+  setDecisionDue: autoDecisionDue,
   decisions: autoDecisionList,
   addPost: autoPostAdd,
   posts: autoPostList,
@@ -135,6 +138,8 @@ export interface RunStore {
   post(p: NewPost): Promise<Post>;
   /** Replace a decision's media (a worker showed something for it). */
   setDecisionMedia(decisionId: string, media: unknown[]): Promise<Decision>;
+  /** Move an open decision's due time (its timer froze while the run was stopped). */
+  setDecisionDue(decisionId: string, due: number | null): Promise<Decision>;
   putTask(t: NewTask): Promise<Task>;
   tasks(runId: string): Promise<Task[]>;
   decisions(runId: string, openOnly: boolean): Promise<Decision[]>;
@@ -342,6 +347,11 @@ export function createRunStore(backend: RunBackend, now: () => number = Date.now
     },
     async setDecisionMedia(decisionId, media) {
       const d = await backend.setDecisionMedia(decisionId, media);
+      emit({ kind: "decision", decision: d });
+      return d;
+    },
+    async setDecisionDue(decisionId, due) {
+      const d = await backend.setDecisionDue(decisionId, due);
       emit({ kind: "decision", decision: d });
       return d;
     },

@@ -1,6 +1,6 @@
 # Autonomous mode — Design and Development Plan
 
-> **Status: design agreed (2026-12-05); AM1.1–AM3.2 built (2026-12-05).** The three big
+> **Status: design agreed (2026-12-05); AM1.1–AM4.1 built (2026-12-05).** The three big
 > questions are settled (see "Settled decisions"). The proposed defaults stand unless
 > changed.
 
@@ -806,6 +806,71 @@ unless changed.
 - **Done when:** a real worker's question is answered from the panel (click and typed).
   A next-task default starts, and picking another task offers discard, keep both, or
   keep only the started work.
+- **Built (2026-12-05):**
+  - **The panel** (`DecisionPanel.tsx`, its pure parts in `decisionView.ts`):
+    - tabs: all, one per task in the board's order, and "the run", each with its count;
+    - each card shows its kind, its task, who waits and for how long, the question and
+      context, and the worker's media (the transcript's viewer over the panel: pictures
+      fetched whole when opened, other files as cards that open or reveal);
+    - the options, with the default marked ("started" on a next-task decision) and each
+      option's description, when the default applies by itself (or "once the run
+      continues" while it's stopped), and "type your own".
+  - **A worker's own question** goes to you as it stands: `ask_user` with its task and
+    no question or options. The worker's question, its options and its prompt's id are
+    kept on the decision. Your answer goes straight to its prompt through
+    `answerChoice`:
+    - an option by its label, else your words typed in;
+    - its paused shepherd resumes and the task unblocks;
+    - a plan approval becomes "approve the worker's plan?" with the plan as context.
+
+    A prompt that closes some other way withdraws the decision, with a post and an
+    event. An answer that can't reach the prompt is an `answer_undelivered` event for
+    the orchestrator to pass on. The orchestrator's own asks still reach it as events,
+    which now say what Workbench carries out itself.
+  - **Timers** (`src/autonomous/decisions.ts`, the decision keeper started with the
+    orchestrator):
+    - a decision with a default and a due time takes its default when nobody answered
+      (posted "nobody answered", the orchestrator told);
+    - frozen while the run is stopped: on Continue each due time moves on by the stop's
+      length, written with the new `assistant_auto_decision_due`;
+    - after a restart they start again;
+    - nothing reaches a worker while the run is stopped: what you answered then is
+      carried out at Continue.
+  - **The next task:** a new orchestrator tool, `choose_next_task`. It starts its pick
+    at once and puts the queued candidates to you, with its pick marked as started.
+    Pick another, and Workbench asks what becomes of the started work and carries it
+    out:
+    - **discard the started work:** its worker stops and it goes back to the queue, to
+      start afresh; yours starts;
+    - **keep both:** yours starts beside it;
+    - **keep only the started work:** yours stays queued.
+
+    An answer in your own words goes to the orchestrator.
+  - **The record:** answered decisions were already posted (AM1.1). A withdrawal and an
+    undelivered answer are posted too.
+  - **Notifications:**
+    - each new open decision raises an OS notification ("● needs you · <project> run",
+      the question), unless you're looking at that run's panel or desktop alerts are
+      off;
+    - the rail's badge counts the decisions, and the tray's needs-you count includes
+      them.
+  - **Verified:** the orchestrator's tests, with a scripted stream and a fake port:
+    - a worker's question passed on as it stands, answered by a click (option 2, the
+      shepherd resumed, the task unblocked) and by typing (the text sent);
+    - withdrawn when its prompt closes in the terminal;
+    - an undelivered answer told to the orchestrator;
+    - a default taken at its time, its timer off while stopped and moved on by the
+      stop's length at Continue;
+    - `choose_next_task` starts its pick and asks; picking it changes nothing;
+    - picking another offers the three ways, and each is carried out (discard requeues
+      the started task and starts yours);
+    - a follow-up answered while stopped is carried out at Continue.
+
+    Unit tests cover the tabs, the time words and the media refs. The store's Rust test
+    covers the due time. The dev app boots with the keeper running.
+  - **Live test owed:** a real worker's question answered from the panel (click and
+    typed), a real next-task pick with its follow-up, and the OS notification in a real
+    run.
 
 ### Step AM4.2 — The feed and the composer
 - **Goal:** You see the big picture and can say anything, to the whole run or to one
@@ -943,7 +1008,7 @@ unless changed.
 - [x] AM2.3 Landing (live test owed: real workers, with AM3.1)
 - [x] AM3.1 The orchestrator thread (live test owed: a real run on a scratch repo, with AM2.1's and AM2.3's)
 - [x] AM3.2 The daily cap and the brain switch (live test owed: one switch in a real run, its tools over `/duck/mcp`)
-- [ ] AM4.1 The decision panel
+- [x] AM4.1 The decision panel (live test owed: a real worker's question answered from the panel, a real next-task follow-up, the OS notification)
 - [ ] AM4.2 The feed and the composer
 - [ ] AM5.1 The ledger and rotation
 - [ ] AM5.2 Keeping busy
