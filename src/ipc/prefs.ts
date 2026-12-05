@@ -34,6 +34,10 @@ export interface Prefs {
   /** Consoles showing their transcript instead of the terminal (step T3), keyed by
    *  instance id. Absent = terminal. */
   transcriptView: Record<string, boolean>;
+  /** Projects in autonomous mode (autonomous plan AM1.2), keyed by project id:
+   *  whether the control room is on screen (true) or the dock (false). Absent =
+   *  not in autonomous mode. */
+  autoMode: Record<string, boolean>;
   /** The review panel's diff layout (step V1). Absent = unified. */
   diffLayout: DiffLayout;
   /** The prompt a fresh reviewing agent gets (step A1), keyed by project id.

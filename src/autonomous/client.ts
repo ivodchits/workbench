@@ -1,0 +1,225 @@
+// The desktop's view of autonomous runs (plan step AM1.2): one subscription to the
+// Duck Protocol's `auto.*` events, shared by the control room, the Switch button
+// and the rail's badge. An external store in the house pattern (snapshots
+// replaced, never mutated).
+//
+// Like every surface it only speaks the protocol: `auto.runs` on connect, then
+// `auto.open` for each live run (so the badge can count its open decisions) and for
+// any past run you open, then live events. A refusal (the state machine said no)
+// comes back as Duck's `error` event and is flashed when it follows one of ours.
+
+import { useSyncExternalStore } from "react";
+
+import { getDuck, initAssistant, onDuckSwitch } from "../assistant";
+import type { ClientMessage, DuckEvent } from "../assistant/protocol";
+import type { StoredFile } from "../ipc/assistant";
+import type { Decision, Post, Run, RunAction, Task } from "../ipc/autonomous";
+import { getActiveProject } from "../state/activeProject";
+import { enterAutoMode, inAutoMode, switchAutoView } from "../state/autoMode";
+import { flash } from "../util/flash";
+import type { RunSettings } from "./settings";
+
+export interface RunSnapshot {
+  tasks: Task[];
+  /** The open decisions, oldest first. */
+  decisions: Decision[];
+  /** The posts loaded so far, oldest first. */
+  posts: Post[];
+  /** There may be older posts than the first one loaded. */
+  older: boolean;
+}
+
+export interface AutoState {
+  ready: boolean;
+  /** Every run known, newest first. */
+  runs: Run[];
+  snapshots: Readonly<Record<string, RunSnapshot>>;
+}
+
+/** Posts a snapshot holds; older ones are paged in this many at a time. */
+export const POSTS_PAGE = 100;
+
+/** An `error` this soon after one of our messages is taken as its refusal. */
+const ERROR_WINDOW_MS = 4000;
+
+let state: AutoState = { ready: false, runs: [], snapshots: {} };
+const listeners = new Set<() => void>();
+let lastSent = 0;
+/** Runs asked for with `auto.open` and not yet answered or still followed. */
+const opened = new Set<string>();
+
+function set(patch: Partial<AutoState>): void {
+  state = { ...state, ...patch };
+  for (const l of listeners) l();
+}
+
+const byNewest = (a: Run, b: Run) => b.started - a.started || a.id.localeCompare(b.id);
+
+function upsertRuns(runs: Run[]): Run[] {
+  const map = new Map(state.runs.map((r) => [r.id, r]));
+  for (const r of runs) map.set(r.id, r);
+  return [...map.values()].sort(byNewest);
+}
+
+function patchSnapshot(runId: string, f: (s: RunSnapshot) => RunSnapshot): void {
+  const s = state.snapshots[runId];
+  if (s) set({ snapshots: { ...state.snapshots, [runId]: f(s) } });
+}
+
+function send(msg: ClientMessage): void {
+  const duck = getDuck();
+  if (!duck) {
+    flash("Duck isn't running, so autonomous mode can't be reached");
+    return;
+  }
+  lastSent = Date.now();
+  duck.send(msg);
+}
+
+/** Follow a run: its board, open decisions and newest posts, then its events. */
+export function openRun(runId: string): void {
+  if (opened.has(runId) && state.snapshots[runId]) return;
+  opened.add(runId);
+  send({ type: "auto.open", runId });
+}
+
+function followLive(): void {
+  for (const r of state.runs) if (r.state !== "off") openRun(r.id);
+}
+
+function onEvent(e: DuckEvent): void {
+  switch (e.type) {
+    case "auto.runs":
+      set({ ready: true, runs: upsertRuns(e.runs) });
+      followLive();
+      return;
+    case "auto.run":
+      set({ runs: upsertRuns([e.run]) });
+      if (e.run.state !== "off") openRun(e.run.id);
+      return;
+    case "auto.snapshot":
+      set({
+        runs: upsertRuns([e.run]),
+        snapshots: {
+          ...state.snapshots,
+          [e.run.id]: { tasks: e.tasks, decisions: e.decisions, posts: e.posts, older: e.posts.length >= POSTS_PAGE },
+        },
+      });
+      return;
+    case "auto.posts":
+      patchSnapshot(e.runId, (s) => {
+        const have = new Set(s.posts.map((p) => p.id));
+        return { ...s, posts: [...e.posts.filter((p) => !have.has(p.id)), ...s.posts], older: e.posts.length >= POSTS_PAGE };
+      });
+      return;
+    case "auto.task":
+      patchSnapshot(e.task.runId, (s) => {
+        const tasks = s.tasks.filter((t) => t.id !== e.task.id);
+        tasks.push(e.task);
+        tasks.sort((a, b) => a.ord - b.ord || a.created - b.created);
+        return { ...s, tasks };
+      });
+      return;
+    case "auto.decision":
+      patchSnapshot(e.decision.runId, (s) => {
+        const decisions = s.decisions.filter((d) => d.id !== e.decision.id);
+        if (e.decision.state === "open") decisions.push(e.decision);
+        decisions.sort((a, b) => a.created - b.created);
+        return { ...s, decisions };
+      });
+      return;
+    case "auto.post":
+      patchSnapshot(e.post.runId, (s) => (s.posts.some((p) => p.id === e.post.id) ? s : { ...s, posts: [...s.posts, e.post] }));
+      return;
+    case "error":
+      if (Date.now() - lastSent < ERROR_WINDOW_MS) {
+        lastSent = 0;
+        flash(e.message);
+      }
+      return;
+  }
+}
+
+let connecting: Promise<void> | null = null;
+
+/** Connect once (Duck starts with the app; this waits for it). */
+export function connectAuto(): Promise<void> {
+  connecting ??= (async () => {
+    await initAssistant();
+    const duck = getDuck();
+    if (!duck) {
+      connecting = null;
+      return;
+    }
+    duck.subscribe(onEvent);
+    // Duck moved to another machine, or back: what was shown was the other one's.
+    onDuckSwitch(() => {
+      opened.clear();
+      set({ ready: false, runs: [], snapshots: {} });
+      duck.send({ type: "auto.runs" });
+    });
+    duck.send({ type: "auto.runs" });
+  })();
+  return connecting;
+}
+
+function subscribe(cb: () => void): () => void {
+  listeners.add(cb);
+  void connectAuto();
+  return () => {
+    listeners.delete(cb);
+  };
+}
+
+export const getAutoState = (): AutoState => state;
+
+export function useAutoState(): AutoState {
+  return useSyncExternalStore(subscribe, getAutoState);
+}
+
+/** The project's run that isn't off. */
+export function liveRunOf(s: AutoState, projectId: string): Run | undefined {
+  return s.runs.find((r) => r.projectId === projectId && r.state !== "off");
+}
+
+export function runsOf(s: AutoState, projectId: string): Run[] {
+  return s.runs.filter((r) => r.projectId === projectId);
+}
+
+// ── actions ──
+
+export function startRun(projectId: string, brief: string, stopWhenDone: boolean, settings?: Partial<RunSettings>, media: StoredFile[] = []): void {
+  send({ type: "auto.start", projectId, brief, stopWhenDone, ...(settings && { settings }), ...(media.length && { media }) });
+}
+
+export function actOnRun(runId: string, action: RunAction): void {
+  send({ type: "auto.act", runId, action });
+}
+
+export function setRunSettings(runId: string, settings: Partial<RunSettings>): void {
+  send({ type: "auto.settings", runId, settings });
+}
+
+export function sayToRun(runId: string, text: string, replyTo: number | null = null, media: StoredFile[] = []): void {
+  send({ type: "auto.say", runId, text, replyTo, ...(media.length && { media }) });
+}
+
+export function answerDecision(decisionId: string, answer: string): void {
+  send({ type: "auto.answer", decisionId, answer });
+}
+
+/** The palette's "Autonomous mode": enter it on the active project, or switch views
+ *  when it's in the mode already. */
+export function toggleAutonomous(): void {
+  const projectId = getActiveProject();
+  if (!projectId) return;
+  const live = Boolean(liveRunOf(state, projectId));
+  if (inAutoMode(projectId, live)) switchAutoView(projectId, live);
+  else enterAutoMode(projectId);
+}
+
+/** Page in the posts before the oldest loaded. */
+export function loadOlderPosts(runId: string): void {
+  const first = state.snapshots[runId]?.posts[0];
+  if (first) send({ type: "auto.posts", runId, before: first.id, limit: POSTS_PAGE });
+}

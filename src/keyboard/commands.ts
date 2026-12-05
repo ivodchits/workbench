@@ -15,6 +15,7 @@ import {
 import { applyPresetByIndex } from "../state/presets";
 import { officeOpen } from "../ipc/office";
 import { openDayLogWindow } from "../ipc/daylog";
+import { toggleAutonomous } from "../autonomous/client";
 
 /** Run a global command (with its optional `arg`). No-op for rail-scope commands,
  *  which are dispatched in the rail's own scope, and for any command whose owning
@@ -47,6 +48,10 @@ export function runAction(command: CommandId, arg?: number): void {
     // The daily log is a window of its own (J2).
     case "openDayLog":
       openDayLogWindow().catch((e) => console.error("[daylog]", e));
+      break;
+    // Autonomous mode (AM1.2): the active project's, no component owns it.
+    case "toggleAutonomous":
+      toggleAutonomous();
       break;
     // Component/host-owned — dispatched to the registered handler (no-op if absent,
     // which is how `jumpNeedsYou` stayed a registered stub until Phase 2). The

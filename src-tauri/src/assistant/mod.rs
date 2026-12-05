@@ -1018,6 +1018,9 @@ pub fn assistant_attach_prune(app: AppHandle, ctx: Db<'_>) -> Result<usize, Stri
         q("SELECT 1 FROM assistant_messages WHERE instr(content, ?1) > 0 LIMIT 1")
             || q("SELECT 1 FROM assistant_tasks WHERE instr(data, ?1) > 0 LIMIT 1")
             || q("SELECT 1 FROM assistant_drawings WHERE instr(data, ?1) > 0 LIMIT 1")
+            // Autonomous runs' media (AM1.1): kept as long as the run is.
+            || q("SELECT 1 FROM auto_posts WHERE instr(media, ?1) > 0 LIMIT 1")
+            || q("SELECT 1 FROM auto_decisions WHERE instr(media, ?1) > 0 LIMIT 1")
     };
     Ok(attachments::prune(&root, 7 * 24 * 3_600_000, referred))
 }

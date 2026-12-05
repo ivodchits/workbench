@@ -22,7 +22,7 @@ describe("the run store", () => {
     const posts = await store.posts(r.id, null, 10);
     expect(posts.map((p) => [p.author, p.kind, p.body])).toEqual([["you", "brief", "Fix the flaky tests"]]);
     const inbox = await store.inbox(r.id);
-    expect(inbox.map((e) => [e.kind, e.data])).toEqual([["brief", { text: "Fix the flaky tests", stopWhenDone: true }]]);
+    expect(inbox.map((e) => [e.kind, e.data])).toEqual([["brief", { text: "Fix the flaky tests", stopWhenDone: true, media: [] }]]);
     expect(changes.map((c) => c.kind)).toEqual(["run", "post", "inbox"]);
     await expect(store.start("p1", "another", false)).rejects.toThrow(/already has a run/);
     await expect(store.start("p2", "   ", false)).rejects.toThrow(/what the run should do/);

@@ -13,6 +13,10 @@ import { initAssistant } from "./assistant";
 import RemoteMirror from "./panels/RemoteMirror";
 import Workspace from "./panels/Workspace";
 import BackgroundConsoles from "./panels/BackgroundConsoles";
+import AutonomousView from "./panels/Autonomous/AutonomousView";
+import AutoSwitch from "./panels/Autonomous/AutoSwitch";
+import { liveRunOf, useAutoState } from "./autonomous/client";
+import { initAutoMode, showingControlRoom, useAutoModes } from "./state/autoMode";
 import PresetsBar from "./panels/PresetsBar";
 import ProjectToolbar from "./panels/ProjectToolbar";
 import { initPlugins } from "./state/plugins";
@@ -219,6 +223,15 @@ function App() {
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
 
+  // Autonomous mode (AM1.2): the control room covers the dock for a project in the
+  // mode. The dock stays mounted and keeps its size underneath, so its sessions run
+  // on and its terminals aren't resized.
+  useEffect(() => void initAutoMode(), []);
+  useAutoModes();
+  const auto = useAutoState();
+  const controlRoom =
+    activeProject !== null && showingControlRoom(activeProject.id, Boolean(liveRunOf(auto, activeProject.id)));
+
   // Suppress the webview's native context menu. Its "Reload" reloads the whole
   // page, which drops every live console (the frontend state resets and the
   // saved layout restores as dormant placeholders) — a surprising, destructive
@@ -255,7 +268,16 @@ function App() {
         ) : (
           <InstanceManager onCollapse={() => setRailCollapsed(true)} />
         )}
-        <Workspace />
+        <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", position: "relative" }}>
+          <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", visibility: controlRoom ? "hidden" : "visible" }}>
+            <Workspace />
+          </div>
+          {controlRoom && activeProject && (
+            <div style={{ position: "absolute", inset: 0, paddingBottom: 14 }}>
+              <AutonomousView projectId={activeProject.id} projectName={activeProject.name} />
+            </div>
+          )}
+        </div>
       </div>
       {/* Duck's workers start here, off screen, while their project isn't shown. */}
       <BackgroundConsoles />
@@ -406,6 +428,7 @@ function TitleBar({ context }: { context: string }) {
       }}
     >
       <DuckButton />
+      <AutoSwitch />
       {/* The one item that gives up room: the project toolbar measures the bar
           without it (`data-wb-titlebar-flex`) to know how many groups fit. */}
       <div

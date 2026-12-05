@@ -749,7 +749,7 @@ export function endpoint(
         return;
       }
       case "auto.start":
-        await needRuns().start(msg.projectId, msg.brief, msg.stopWhenDone, msg.settings);
+        await needRuns().start(msg.projectId, msg.brief, msg.stopWhenDone, msg.settings, msg.media);
         return;
       case "auto.act":
         await needRuns().act(msg.runId, msg.action);
@@ -776,7 +776,7 @@ export function endpoint(
         answer({ type: "auto.posts", runId: msg.runId, posts: await needRuns().posts(msg.runId, msg.before, Math.min(Math.max(msg.limit, 1), 200)) });
         return;
       case "auto.say":
-        await needRuns().say(msg.runId, msg.text, { replyTo: msg.replyTo ?? null });
+        await needRuns().say(msg.runId, msg.text, { replyTo: msg.replyTo ?? null, media: msg.media ?? [] });
         return;
       case "auto.answer":
         await needRuns().answer(msg.decisionId, msg.answer);

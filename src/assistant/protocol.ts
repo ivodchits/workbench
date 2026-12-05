@@ -7,7 +7,7 @@
 // engine or the thread store directly.
 
 import type { RunReport as DayLogReport, Step as DayLogStep } from "./daylog";
-import type { DecisionRow, Spend, StoredMessage, ThreadRow } from "../ipc/assistant";
+import type { DecisionRow, Spend, StoredFile, StoredMessage, ThreadRow } from "../ipc/assistant";
 import type { AttachmentRef } from "./attachments";
 import type { ReaderView } from "./reader";
 import type { ReminderRecord, ReminderView } from "./reminders";
@@ -397,7 +397,7 @@ export type ClientMessage =
   | { type: "waiting.drop"; id: string }
   // ── autonomous mode (autonomous plan, AM1.1) ──
   /** Start a run on a project with your brief. */
-  | { type: "auto.start"; projectId: string; brief: string; stopWhenDone: boolean; settings?: Partial<RunSettings> }
+  | { type: "auto.start"; projectId: string; brief: string; stopWhenDone: boolean; settings?: Partial<RunSettings>; media?: StoredFile[] }
   /** Stop, Continue, Turn Off letting the steps finish (`finish`), or Turn Off now. */
   | { type: "auto.act"; runId: string; action: RunAction }
   /** Change a run's settings (the brain chip, ignore the limits, the workers). */
@@ -410,7 +410,7 @@ export type ClientMessage =
   /** Older posts, before post `before`; answered with `auto.posts`. */
   | { type: "auto.posts"; runId: string; before: number; limit: number }
   /** Your message to a run, or your reply to one of its posts. */
-  | { type: "auto.say"; runId: string; text: string; replyTo?: number | null }
+  | { type: "auto.say"; runId: string; text: string; replyTo?: number | null; media?: StoredFile[] }
   /** Your answer to a decision: an option's label or your own words. */
   | { type: "auto.answer"; decisionId: string; answer: string };
 

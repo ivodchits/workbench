@@ -1,6 +1,6 @@
 # Autonomous mode — Design and Development Plan
 
-> **Status: design agreed (2026-12-05); AM1.1 built (2026-12-05).** The three big
+> **Status: design agreed (2026-12-05); AM1.1 and AM1.2 built (2026-12-05).** The three big
 > questions are settled (see "Settled decisions"). The proposed defaults stand unless
 > changed.
 
@@ -454,6 +454,27 @@ unless changed.
   - Starting a run with a brief moves to the running layout. Stop, Continue and Turn
     Off change the state.
   - The past runs list shows finished runs.
+- **Built (2026-12-05):**
+  - The control room covers the dock rather than replacing it: the dock stays mounted
+    at its size (`visibility: hidden`), so its terminals are never resized and its
+    sessions run on.
+  - `state/autoMode.ts`: a project is in the mode once entered, and always while it
+    has a live run; leaving is refused while one is live.
+  - `autonomous/client.ts` follows the `auto.*` events, and opens every live run so the
+    Switch and the rail badge can count its open decisions.
+  - The composer (`RunComposer`) is the session composer's look with its own send
+    path: pasted images and dropped files are stored as Duck attachments, which the
+    weekly prune now keeps while a post or decision refers to them.
+  - A past run opens read-only in the running layout (AM6.1 adds the board, the logs
+    and the transcripts).
+  - The decision cards and the feed are basic (options, type your own, reply). AM4.1
+    and AM4.2 grow them.
+  - Checked in the dev app, from seeded data and window captures only: the start
+    screen, the Switch, the rail badge, and a run live at quit coming back stopped
+    with its decision and feed.
+  - **Live test owed:** clicking through Start, Stop, Continue and Turn Off, and
+    answering a decision, in the real app. Not scripted, to keep out of a desktop in
+    use.
 
 ## Phase AM2 — Workers
 
@@ -724,7 +745,7 @@ unless changed.
 
 - [x] AM0 Design sign-off
 - [x] AM1.1 Runs: records and lifecycle
-- [ ] AM1.2 The view and the switch
+- [x] AM1.2 The view and the switch (live test owed: the click-through)
 - [ ] AM2.1 Slots and workers
 - [ ] AM2.2 Shepherds
 - [ ] AM2.3 Landing

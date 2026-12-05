@@ -113,7 +113,8 @@ export interface RunStore {
    *  threads leaves them. */
   liveThreads(): Set<string>;
   settings(runId: string): RunSettings;
-  start(projectId: string, brief: string, stopWhenDone: boolean, settings?: Partial<RunSettings>): Promise<Run>;
+  /** Start a run with your brief (and what you attached to it). */
+  start(projectId: string, brief: string, stopWhenDone: boolean, settings?: Partial<RunSettings>, media?: unknown[]): Promise<Run>;
   act(runId: string, action: RunAction, reason?: string): Promise<Run>;
   setSettings(runId: string, patch: Partial<RunSettings>): Promise<Run>;
   setThread(runId: string, threadId: string): Promise<Run>;
@@ -210,12 +211,12 @@ export function createRunStore(backend: RunBackend, now: () => number = Date.now
     liveThreads: () => new Set(sorted().flatMap((r) => (r.state !== "off" && r.threadId ? [r.threadId] : []))),
     settings: (id) => runSettings(runs.get(id)?.settings),
 
-    async start(projectId, brief, stopWhenDone, settings) {
+    async start(projectId, brief, stopWhenDone, settings, media = []) {
       const text = brief.trim();
       if (!text) throw new Error("Say what the run should do.");
       const r = keep(await backend.create(projectId, text, stopWhenDone, runSettings(settings ?? {})));
-      await post({ runId: r.id, kind: "brief", author: "you", body: text });
-      await tell(r.id, "brief", { text, stopWhenDone });
+      await post({ runId: r.id, kind: "brief", author: "you", body: text, media });
+      await tell(r.id, "brief", { text, stopWhenDone, media });
       return r;
     },
 

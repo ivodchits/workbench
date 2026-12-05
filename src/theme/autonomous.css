@@ -1,0 +1,213 @@
+/* The control room (autonomous plan AM1.2): `src/panels/Autonomous/`. The composer
+   is the session composer's (`.wb-cmp`, transcript.css). */
+
+.wb-auto-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--wb-panel);
+  border: 1px solid var(--wb-border);
+  font: 11.5px var(--wb-mono);
+}
+
+.wb-auto-panel {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--wb-panel);
+  border: 1px solid var(--wb-border);
+}
+
+.wb-auto-heading {
+  padding: 10px 12px 8px;
+  color: var(--wb-textDim2);
+  font: 10.5px var(--wb-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.wb-auto-empty {
+  color: var(--wb-textFaint);
+  padding: 12px 0;
+}
+
+.wb-auto-btn,
+.wb-auto-chip {
+  font: 11px var(--wb-mono);
+  color: var(--wb-textDim2);
+  background: var(--wb-bg);
+  border: 1px solid var(--wb-border);
+  cursor: pointer;
+  padding: 3px 10px;
+}
+
+.wb-auto-chip {
+  padding: 0 6px;
+}
+
+.wb-auto-btn:hover:not(:disabled),
+.wb-auto-chip:hover {
+  color: var(--wb-accent);
+  border-color: var(--wb-borderActive);
+}
+
+.wb-auto-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.wb-auto-btn-go {
+  color: var(--wb-done);
+  border-color: var(--wb-done);
+}
+
+.wb-auto-btn-off:hover:not(:disabled) {
+  color: var(--wb-needs);
+  border-color: var(--wb-needs);
+}
+
+.wb-auto-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font: 11px var(--wb-mono);
+  color: var(--wb-textFaint);
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+
+.wb-auto-link:hover {
+  color: var(--wb-accent);
+}
+
+.wb-auto-row {
+  width: 100%;
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 6px 8px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--wb-border);
+  font: 12px var(--wb-mono);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-auto-row:hover {
+  background: var(--wb-sel);
+}
+
+.wb-auto-menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  z-index: 50;
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  padding: 3px 0;
+  background: var(--wb-panel);
+  border: 1px solid var(--wb-border);
+  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.45);
+}
+
+.wb-auto-menu button {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 12px;
+  background: transparent;
+  border: none;
+  text-align: left;
+  font: 12px var(--wb-mono);
+  color: var(--wb-text);
+  cursor: pointer;
+}
+
+.wb-auto-menu button span {
+  font-size: 10.5px;
+  color: var(--wb-textFaint);
+  line-height: 1.4;
+}
+
+.wb-auto-menu button:hover {
+  background: var(--wb-sel);
+}
+
+.wb-auto-card {
+  padding: 10px 12px;
+  border: 1px solid var(--wb-border);
+  border-left: 3px solid var(--wb-needs);
+  background: var(--wb-bg);
+  font: 12px var(--wb-mono);
+}
+
+.wb-auto-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  font: 12px var(--wb-mono);
+  color: var(--wb-text);
+  background: var(--wb-bg);
+  border: 1px solid var(--wb-border);
+  outline: none;
+}
+
+.wb-auto-input:focus {
+  border-color: var(--wb-borderActive);
+}
+
+.wb-auto-post {
+  padding: 7px 10px;
+  border: 1px solid var(--wb-border);
+  background: var(--wb-bg);
+  font: 12px var(--wb-mono);
+}
+
+.wb-auto-post-you {
+  border-left: 3px solid var(--wb-accent);
+}
+
+.wb-auto-post-system {
+  background: transparent;
+  border-style: dashed;
+}
+
+.wb-auto-tag {
+  font-size: 10px;
+  color: var(--wb-textFaint);
+  border: 1px solid var(--wb-border);
+  padding: 0 5px;
+}
+
+.wb-auto-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 6px;
+  padding: 2px 8px;
+  font: 11px var(--wb-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--wb-textDim2);
+  background: transparent;
+  border: 1px solid var(--wb-border);
+  cursor: pointer;
+}
+
+.wb-auto-switch:hover,
+.wb-auto-switch-on {
+  color: var(--wb-accent);
+  background: var(--wb-sel);
+}
+
+.wb-auto-badge {
+  flex: 0 0 auto;
+  font: 10px var(--wb-mono);
+  padding: 0 5px;
+  border: 1px solid currentColor;
+  letter-spacing: 0.06em;
+}

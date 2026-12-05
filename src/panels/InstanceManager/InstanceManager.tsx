@@ -36,6 +36,8 @@ import { closeEditor, getOpenEditors, openEditor, openProjectFile } from "../../
 import { ensureClaudeMd } from "../../ipc/fs";
 import { openScratchpad } from "../../ipc/os";
 import { flash } from "../../util/flash";
+import RailBadge from "../Autonomous/RailBadge";
+import { enterAutoMode } from "../../state/autoMode";
 import { closeDiff, diffIdFor, getOpenDiffs, openDiff } from "../../state/diffs";
 import { closeMcp, getOpenMcps, openMcp } from "../../state/mcp";
 import { closeSkills, getOpenSkills, openSkills } from "../../state/skills";
@@ -1030,6 +1032,13 @@ function ProjectNode({
                   setOpen={setMenuOpen}
                   items={[
                     { label: "new instance in a worktree…", onClick: onNewInWorktree },
+                    {
+                      label: "autonomous mode",
+                      onClick: () => {
+                        onSelectProject();
+                        enterAutoMode(project.id);
+                      },
+                    },
                     { label: "notes", onClick: onOpenNotes },
                     { label: "edit CLAUDE.md", onClick: onOpenClaudeMd },
                     { label: "manage MCP servers", onClick: onOpenMcp },
@@ -1066,6 +1075,7 @@ function ProjectNode({
           >
             {project.name}
           </FitText>
+          <RailBadge projectId={project.id} />
         </div>
 
         {/* Row 2 — branch / remote, on its own full-width line. */}

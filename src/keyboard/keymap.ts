@@ -67,6 +67,7 @@ export type CommandId =
   | "pluginsEdit"
   | "openOffice"
   | "openDayLog"
+  | "toggleAutonomous"
   // git panel (G5) — handled by the most recently activated Git panel
   | "gitRefresh"
   | "gitFetch"
@@ -209,6 +210,8 @@ const RAW_BINDINGS: RawBinding[] = [
   { chord: "", command: "openOffice", scope: "global", title: "Open the office" },
   // The daily log's window (J2). `U` for "update": Ctrl+Shift+J is the notes'.
   { chord: "Ctrl+Shift+U", command: "openDayLog", scope: "global", title: "Open the daily log" },
+  // Autonomous mode (AM1.2): enter it on the active project, or switch views. Unbound.
+  { chord: "", command: "toggleAutonomous", scope: "global", title: "Autonomous mode: enter, or switch views" },
   // Attention navigation (wired to the status engine in Phase 2). Modifiers must
   // be written in `eventToChord`'s canonical order (Ctrl → Alt → Shift) or the
   // string match in `matchCommand` never fires — hence `Alt+Shift`, not `Shift+Alt`.
