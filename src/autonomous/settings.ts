@@ -27,6 +27,9 @@ export interface RunSettings {
   /** The slots (worktree folders) the run's workers have used, for the report
    *  and for reclaiming the extra ones when it ends. */
   slots: string[];
+  /** The branch tasks start from and land on: the project checkout's when the
+   *  first worker started. */
+  target: string | null;
 }
 
 export const DEFAULT_SETTINGS: RunSettings = {
@@ -40,6 +43,7 @@ export const DEFAULT_SETTINGS: RunSettings = {
   refreshTokens: 350_000,
   resources: [],
   slots: [],
+  target: null,
 };
 
 /** A list of names: trimmed, non-empty, unique, each and all bounded. */
@@ -72,5 +76,6 @@ export function runSettings(raw: unknown, base: RunSettings = DEFAULT_SETTINGS):
     refreshTokens: Math.round(clamp(r.refreshTokens, 50_000, 900_000, base.refreshTokens)),
     resources: names(r.resources, base.resources),
     slots: names(r.slots, base.slots, 40),
+    target: typeof r.target === "string" && r.target.trim() && r.target.length <= 200 ? r.target.trim() : base.target,
   };
 }

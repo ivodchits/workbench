@@ -364,6 +364,94 @@ pub fn prepare_slot(
     Ok(SlotResult { path: path_str, branch, base, created: true })
 }
 
+/// How a landing went (autonomous plan AM2.3).
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LandResult {
+    /// `landed`; `empty` (nothing to land); `behind` (the target moved: rebase
+    /// again); `dirty` (the worker's worktree has uncommitted changes);
+    /// `blocked` (your checkout's uncommitted changes are in the way: wait);
+    /// `failed` (anything else).
+    pub outcome: String,
+    /// The target's commit after it (short), when landed.
+    pub head: Option<String>,
+    pub message: String,
+}
+
+impl LandResult {
+    fn new(outcome: &str, head: Option<String>, message: impl Into<String>) -> Self {
+        Self { outcome: outcome.into(), head, message: message.into() }
+    }
+}
+
+/// The branch a rebase in progress in `worktree` is rebasing, if any.
+fn rebasing(worktree: &Path) -> Option<String> {
+    let git_dir = git_output(worktree, &["rev-parse", "--absolute-git-dir"])?;
+    ["rebase-merge", "rebase-apply"].iter().find_map(|d| {
+        let name = std::fs::read_to_string(Path::new(&git_dir).join(d).join("head-name")).ok()?;
+        Some(name.trim().strip_prefix("refs/heads/").unwrap_or(name.trim()).to_owned())
+    })
+}
+
+/// Fast-forward `target` to a task's `branch` (autonomous plan AM2.3), never
+/// anything else: the branch must be checked out in a clean worktree of this repo
+/// and already contain `target`. With `target` checked out in the project's own
+/// folder that's `git merge --ff-only` there, so your checkout follows (and git
+/// refuses when your uncommitted changes touch the same files: `blocked`);
+/// otherwise the branch ref alone moves (`git fetch . branch:target`, which also
+/// refuses anything but a fast-forward). Nothing is pushed.
+#[tauri::command]
+pub fn land_branch(repo_root: String, branch: String, target: String) -> Result<LandResult, String> {
+    let root = Path::new(&repo_root);
+    if !root.join(".git").is_dir() {
+        return Err(format!("not a git repository's main folder: {repo_root}"));
+    }
+    for b in [&branch, &target] {
+        if git_run(root, &["check-ref-format", "--branch", b]).is_err() {
+            return Err(format!("'{b}' isn't a valid branch name"));
+        }
+    }
+    let all = worktrees_of(root)?;
+    let Some(wt) = all.iter().find(|w| w.branch.as_deref() == Some(branch.as_str()) && !w.is_main) else {
+        // Mid-rebase a worktree's HEAD is detached: the branch is still its work.
+        if let Some(w) = all.iter().find(|w| !w.is_main && rebasing(Path::new(&w.path)).as_deref() == Some(branch.as_str())) {
+            return Ok(LandResult::new("dirty", None, format!("a rebase of {branch} is in progress in {}", w.path)));
+        }
+        return Ok(LandResult::new("failed", None, format!("{branch} isn't checked out in any of the project's worktrees")));
+    };
+    let wt_path = PathBuf::from(&wt.path);
+    let dirty = git_stdout(&wt_path, &["status", "--porcelain"]).unwrap_or_default();
+    if !dirty.trim().is_empty() {
+        let files: Vec<&str> = dirty.lines().take(5).collect();
+        return Ok(LandResult::new("dirty", None, format!("uncommitted changes in the worktree: {}", files.join("; "))));
+    }
+    if git_run(root, &["merge-base", "--is-ancestor", &target, &branch]).is_err() {
+        return Ok(LandResult::new("behind", None, format!("{target} has moved on: {branch} needs rebasing onto it")));
+    }
+    let ahead = git_output(root, &["rev-list", "--count", &format!("{target}..{branch}")]).unwrap_or_default();
+    if ahead.trim() == "0" {
+        return Ok(LandResult::new("empty", None, format!("{branch} has nothing {target} hasn't")));
+    }
+    let current = git_output(root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+    let merged = if current == target {
+        git_run(root, &["merge", "--ff-only", "-q", &branch])
+    } else {
+        git_run(root, &["fetch", "-q", ".", &format!("{branch}:{target}")])
+    };
+    if let Err(e) = merged {
+        let outcome = if e.contains("would be overwritten") || e.contains("untracked working tree files") {
+            "blocked"
+        } else if git_run(root, &["merge-base", "--is-ancestor", &target, &branch]).is_err() {
+            "behind"
+        } else {
+            "failed"
+        };
+        return Ok(LandResult::new(outcome, None, e));
+    }
+    let head = git_output(root, &["rev-parse", "--short", &target]);
+    Ok(LandResult::new("landed", head, format!("{target} is at {branch}")))
+}
+
 // ---------------------------------------------------------------------------
 // Existing worktrees: opening a session in a worktree that's already there (one a
 // killed session left behind, or one made outside Workbench) instead of a new one.
@@ -3371,6 +3459,106 @@ mod tests {
         std::fs::write(&cache, "warm").unwrap();
         prepare_slot(root, base, "s1".into(), "agent/b".into(), None).unwrap();
         assert_eq!(std::fs::read_to_string(&cache).unwrap(), "warm");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A scratch repo with a tracked file, and a slot for each of `tasks`.
+    fn land_setup(tag: &str, tasks: &[&str]) -> Option<(PathBuf, String, Vec<PathBuf>)> {
+        let dir = temp_dir(tag);
+        if !init_repo(&dir) {
+            std::fs::remove_dir_all(&dir).ok();
+            return None;
+        }
+        std::fs::write(dir.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        git_run(&dir, &["add", "."]).unwrap();
+        git_run(&dir, &["commit", "-q", "-m", "a"]).unwrap();
+        let main = git_output(&dir, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap();
+        let base = Some(dir.join("slots").to_string_lossy().into_owned());
+        let root = dir.to_string_lossy().into_owned();
+        let slots = tasks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| PathBuf::from(prepare_slot(root.clone(), base.clone(), format!("s{i}"), format!("agent/{t}"), None).unwrap().path))
+            .collect();
+        Some((dir, main, slots))
+    }
+
+    fn commit_in(dir: &Path, file: &str, text: &str, msg: &str) {
+        std::fs::write(dir.join(file), text).unwrap();
+        git_run(dir, &["add", "."]).unwrap();
+        git_run(dir, &["commit", "-q", "-m", msg]).unwrap();
+    }
+
+    #[test]
+    fn two_tasks_land_one_after_the_other() {
+        let Some((dir, main, slots)) = land_setup("land2", &["t1", "t2"]) else { return };
+        let root = dir.to_string_lossy().into_owned();
+        commit_in(&slots[0], "b.txt", "b\n", "task one");
+        commit_in(&slots[1], "c.txt", "c\n", "task two");
+        let first = land_branch(root.clone(), "agent/t1".into(), main.clone()).unwrap();
+        assert_eq!(first.outcome, "landed", "{}", first.message);
+        // Your checkout follows the landing.
+        assert!(dir.join("b.txt").exists());
+        // The second was made before the first landed: it rebases, then lands.
+        assert_eq!(land_branch(root.clone(), "agent/t2".into(), main.clone()).unwrap().outcome, "behind");
+        git_run(&slots[1], &["rebase", "-q", &main]).unwrap();
+        let second = land_branch(root.clone(), "agent/t2".into(), main.clone()).unwrap();
+        assert_eq!(second.outcome, "landed", "{}", second.message);
+        assert!(dir.join("c.txt").exists());
+        let log = git_output(&dir, &["log", "--format=%s", "-3"]).unwrap();
+        assert_eq!(log.lines().collect::<Vec<_>>(), ["task two", "task one", "a"], "a straight line, no merge commits");
+        assert_eq!(land_branch(root, "agent/t2".into(), main).unwrap().outcome, "empty");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_conflicting_pair_is_sent_back_and_then_lands() {
+        let Some((dir, main, slots)) = land_setup("landc", &["t1", "t2"]) else { return };
+        let root = dir.to_string_lossy().into_owned();
+        commit_in(&slots[0], "a.txt", "ONE\ntwo\nthree\n", "upper one");
+        commit_in(&slots[1], "a.txt", "uno\ntwo\nthree\n", "spanish one");
+        assert_eq!(land_branch(root.clone(), "agent/t1".into(), main.clone()).unwrap().outcome, "landed");
+        assert_eq!(land_branch(root.clone(), "agent/t2".into(), main.clone()).unwrap().outcome, "behind");
+        // The worker's rebase stops on the conflict: its worktree isn't clean, so
+        // nothing lands until it's resolved.
+        assert!(git_run(&slots[1], &["rebase", &main]).is_err());
+        assert_eq!(land_branch(root.clone(), "agent/t2".into(), main.clone()).unwrap().outcome, "dirty");
+        std::fs::write(slots[1].join("a.txt"), "ONE uno\ntwo\nthree\n").unwrap();
+        git_run(&slots[1], &["add", "a.txt"]).unwrap();
+        git_run(&slots[1], &["-c", "core.editor=true", "rebase", "--continue"]).unwrap();
+        let landed = land_branch(root, "agent/t2".into(), main).unwrap();
+        assert_eq!(landed.outcome, "landed", "{}", landed.message);
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap().replace("\r\n", "\n"), "ONE uno\ntwo\nthree\n");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn your_uncommitted_changes_hold_a_landing_back() {
+        let Some((dir, main, slots)) = land_setup("landb", &["t1"]) else { return };
+        let root = dir.to_string_lossy().into_owned();
+        commit_in(&slots[0], "a.txt", "ONE\ntwo\nthree\n", "upper one");
+        std::fs::write(dir.join("a.txt"), "mine\ntwo\nthree\n").unwrap();
+        let r = land_branch(root.clone(), "agent/t1".into(), main.clone()).unwrap();
+        assert_eq!(r.outcome, "blocked", "{}", r.message);
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap().replace("\r\n", "\n"), "mine\ntwo\nthree\n", "your work is untouched");
+        git_run(&dir, &["checkout", "--", "a.txt"]).unwrap();
+        assert_eq!(land_branch(root.clone(), "agent/t1".into(), main).unwrap().outcome, "landed");
+        assert!(land_branch(root.clone(), "agent/nope".into(), "x y".into()).is_err());
+        assert_eq!(land_branch(root, "agent/nope".into(), "agent/t1".into()).unwrap().outcome, "failed");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_target_not_checked_out_just_moves() {
+        let Some((dir, main, slots)) = land_setup("landr", &["t1"]) else { return };
+        let root = dir.to_string_lossy().into_owned();
+        git_run(&dir, &["branch", "release", &main]).unwrap();
+        git_run(&slots[0], &["reset", "-q", "--hard", "release"]).unwrap();
+        commit_in(&slots[0], "d.txt", "d\n", "for release");
+        let r = land_branch(root, "agent/t1".into(), "release".into()).unwrap();
+        assert_eq!(r.outcome, "landed", "{}", r.message);
+        assert!(!dir.join("d.txt").exists(), "your checkout stays on its own branch");
+        assert!(git_output(&dir, &["log", "-1", "--format=%s", "release"]).unwrap().contains("for release"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

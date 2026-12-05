@@ -1,6 +1,6 @@
 # Autonomous mode — Design and Development Plan
 
-> **Status: design agreed (2026-12-05); AM1.1–AM2.2 built (2026-12-05).** The three big
+> **Status: design agreed (2026-12-05); AM1.1–AM2.3 built (2026-12-05).** The three big
 > questions are settled (see "Settled decisions"). The proposed defaults stand unless
 > changed.
 
@@ -601,6 +601,42 @@ unless changed.
 - **Done when:** on a scratch repo, two tasks finishing together land one after the
   other. A conflicting pair is sent back and then lands. A failing test blocks the
   landing and is reported.
+- **Built (2026-12-05):**
+  - **Merge:** `git::land_branch` rather than `integrate_worktree` (which merges
+    or rebases on the main side): it only ever fast-forwards the target to the
+    task's branch, finding the worktree by the branch checked out there (or a
+    rebase of it in progress). Outcomes: `landed`, `empty`, `behind` (rebase
+    again), `dirty` (the worker's worktree, a rebase in progress included),
+    `blocked` (your checkout's uncommitted changes: git refuses and your files
+    are untouched) and `failed`. With the target checked out in your folder it's
+    `merge --ff-only` there, so your checkout follows; otherwise only the ref
+    moves (`fetch . branch:target`). Nothing is pushed.
+  - **Target:** the run records the branch its first worker started from
+    (`settings.target`), and later slots reset to it.
+  - **Lock and prompt** (`autonomous/landing.ts`): landings queue per project
+    from the landing prompt to the fast-forward, so the second of two rebases
+    onto the first. The worker commits, rebases (resolving conflicts itself),
+    runs the docs' tests, commits, and ends its reply with `LANDING: READY` or
+    `LANDING: FAILED — why`. Its shepherd is stopped first.
+  - **Retry:** a moved target sends it back to rebase (more than 3 counts as a
+    failure); a failure, a dirty worktree or a session that ends goes back to the
+    same worker with the reason. Two failures make a `landing` decision ("try
+    again" / "leave it unlanded", no default). Blocked by your changes, it posts
+    once, lets the lock go and retries every 2 minutes without asking the worker
+    again.
+  - **Afterwards:** the task is landed and posted, the orchestrator's inbox told;
+    the slot is free; the session is closed after 10 idle minutes unless another
+    task took it on. An unlanded task is `failed`, with a post naming its branch
+    and slot.
+  - Checked: the git mechanics on scratch repos in `cargo test` (two landing in
+    turn as a straight line, a conflicting pair refused while the rebase is
+    unresolved and then landing, your uncommitted changes holding a landing
+    back, a target not checked out moving alone); the lander with a scripted
+    worker in `landing.test.ts` (the lock's order, a re-rebase, a conflict sent
+    back, a failing test reported and put to you, both answers, the wait for
+    your checkout, the idle close).
+  - **Live test owed:** real workers landing on a scratch repo, with AM3.1's
+    `land_task`.
 
 ## Phase AM3 — The orchestrator
 
@@ -813,7 +849,7 @@ unless changed.
 - [x] AM1.2 The view and the switch (live test owed: the click-through)
 - [x] AM2.1 Slots and workers (live test owed: three real workers, with AM3.1)
 - [x] AM2.2 Shepherds
-- [ ] AM2.3 Landing
+- [x] AM2.3 Landing (live test owed: real workers, with AM3.1)
 - [ ] AM3.1 The orchestrator thread
 - [ ] AM3.2 The daily cap and the brain switch
 - [ ] AM4.1 The decision panel

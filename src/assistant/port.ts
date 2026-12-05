@@ -130,6 +130,9 @@ export interface WorkerStart {
   slot: string;
   /** The task's branch in the slot (`agent/<run>-<task>`). */
   branch: string;
+  /** What the branch starts from: the run's target; the project checkout's
+   *  branch when null (the run's first worker). */
+  base: string | null;
   model: string;
   effort: string;
   /** The task, as the worker's first prompt. */

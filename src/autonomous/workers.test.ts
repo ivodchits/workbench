@@ -61,13 +61,14 @@ describe("starting a task's worker", () => {
         title: "Fix the lobby tests",
         slot: "tiny-game-slot-1",
         branch: taskBranch(run.id, ids[0]),
+        base: null,
         model: "opus",
         effort: "medium",
         prompt: "Fix the lobby tests",
       },
     ]);
     expect(task).toMatchObject({ state: "running", slot: "tiny-game-slot-1", session: "w1", branch: `agent/${run.id}-${ids[0]}` });
-    expect(store.settings(run.id).slots).toEqual(["tiny-game-slot-1"]);
+    expect(store.settings(run.id)).toMatchObject({ slots: ["tiny-game-slot-1"], target: "main" });
     const posts = await store.posts(run.id, null, 10);
     expect(posts.slice(-1)[0]).toMatchObject({ kind: "started", taskId: ids[0], author: "system" });
   });

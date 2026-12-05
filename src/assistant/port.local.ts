@@ -407,13 +407,13 @@ export const localPort: WorkbenchPort = {
     if (mandate?.text.trim()) rememberMandate(i.id, mandate);
     return { id: i.id, title: i.title, message };
   },
-  async startWorker({ projectId, title, slot, branch, model, effort, prompt }) {
+  async startWorker({ projectId, title, slot, branch, base, model, effort, prompt }) {
     const project = getRegistry().projects.find((p) => p.id === projectId);
     if (!project) throw new Error(`no project with id ${projectId}`);
     if (project.remoteSshDest) throw new Error("A run's workers work on this machine's projects only.");
     if (!prompt.trim()) throw new Error("A worker needs its task.");
     const baseDir = (await getPref("worktreeBasePath", "")).trim() || undefined;
-    const made = await prepareSlot(project.rootPath, slot, branch, { baseDir });
+    const made = await prepareSlot(project.rootPath, slot, branch, { baseDir, base: base ?? undefined });
     let message: string | null = null;
     // A slot made just now gets the project's setup once; a reused one is warm.
     const command = (project.worktreeSetupCommand ?? "").trim();

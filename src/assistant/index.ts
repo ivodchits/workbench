@@ -123,6 +123,7 @@ import { createCoreHost } from "./core";
 import { createRunStore, ipcRunBackend, type RunStore } from "../autonomous/store";
 import { routePermission, startPermissionAnswers, workerOf } from "../autonomous/permissions";
 import { createShepherdSink, routeWorkerMedia } from "../autonomous/shepherd";
+import { createLander } from "../autonomous/landing";
 import { autoFileAppend, autoFileRead, autoFileWrite } from "../ipc/autonomous";
 import { mediaInfo, onMediaShown } from "../ipc/media";
 import { createConfig, ipcConfigStore } from "./config";
@@ -139,7 +140,7 @@ import { createSwappableEndpoint, createSwitchTransport, type SwappableEndpoint,
 import { createScope, type Scope } from "./scope";
 import { createFleetTools, type FleetTools } from "./fleet";
 import { createRemotes } from "./remotes";
-import { gitOriginUrl } from "../ipc/git";
+import { gitOriginUrl, landBranch } from "../ipc/git";
 import { attachPaths, waitingDelete, waitingList, waitingPut } from "../ipc/assistant";
 import {
   fleetDrained,
@@ -1444,6 +1445,17 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
         .catch((e: unknown) => console.warn("duck: an autopilot step line was dropped", e)),
   });
   scope.add(() => autopilot.dispose());
+  // Finished tasks land one at a time per project (AM2.3); the orchestrator's
+  // land_task (AM3.1) calls it, and your answer to a failed landing comes back here.
+  const lander = createLander({
+    store: runStore,
+    port: localPort,
+    land: landBranch,
+    beforeLanding: (id) => {
+      if ((autopilot.get(id)?.state ?? "stopped") !== "stopped") autopilot.stop(id, "its task is landing");
+    },
+  });
+  scope.add(() => lander.dispose());
   const summaries = createSummarizer({
     port: localPort,
     backend: ipcSummaryBackend,

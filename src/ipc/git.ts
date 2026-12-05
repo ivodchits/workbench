@@ -88,6 +88,21 @@ export function prepareSlot(
   return invoke("prepare_slot", { repoRoot, baseDir: opts.baseDir ?? null, name, branch, base: opts.base ?? null });
 }
 
+/** How a landing went (autonomous plan AM2.3). */
+export interface LandResult {
+  outcome: "landed" | "empty" | "behind" | "dirty" | "blocked" | "failed";
+  /** The target's commit after it (short), when landed. */
+  head: string | null;
+  message: string;
+}
+
+/** Fast-forward `target` to a task's `branch` (checked out, clean, in one of the
+ *  project's worktrees), never anything but a fast-forward; your checkout follows
+ *  when it has `target` checked out. Nothing is pushed. */
+export function landBranch(repoRoot: string, branch: string, target: string): Promise<LandResult> {
+  return invoke("land_branch", { repoRoot, branch, target });
+}
+
 export function listWorktrees(repoRoot: string): Promise<WorktreeEntry[]> {
   return invoke("list_worktrees", { repoRoot });
 }

@@ -138,6 +138,7 @@ async function start(deps: WorkerDeps, runId: string, taskId: string, opts: Star
       title: task.title.slice(0, 80),
       slot,
       branch,
+      base: settings.target,
       model,
       effort,
       prompt: opts.prompt?.trim() || taskPrompt(task),
@@ -147,7 +148,11 @@ async function start(deps: WorkerDeps, runId: string, taskId: string, opts: Star
     throw e;
   }
   const saved = await store.putTask({ ...held, session: made.id });
-  if (!settings.slots.includes(slot)) await store.setSettings(runId, { slots: [...settings.slots, slot] });
+  // The run's slots, and the branch its tasks land on (where the first started).
+  const patch: Partial<RunSettings> = {};
+  if (!settings.slots.includes(slot)) patch.slots = [...settings.slots, slot];
+  if (!settings.target) patch.target = made.slot.base;
+  if (Object.keys(patch).length) await store.setSettings(runId, patch);
   await store.post({ runId, taskId, kind: "started", author: "system", body: `Started "${task.title}" in ${slot} (${model} · ${effort}).` });
   if (made.message) await store.post({ runId, taskId, kind: "problem", author: "system", body: made.message });
   await store.log(runId, "worker_started", { taskId, session: made.id, slot, branch, model, effort, created: made.slot.created });

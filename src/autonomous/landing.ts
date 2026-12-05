@@ -1,0 +1,313 @@
+// Landing a finished task (autonomous plan AM2.3): its work reaches the run's
+// target branch one task at a time, rebased and tested, as a fast-forward.
+//
+// Per project, landings queue behind one lock, from the landing prompt to the
+// fast-forward, so two tasks finishing together land one after the other and the
+// second rebases onto the first:
+// 1. The worker gets the landing prompt: commit, rebase onto the target (resolving
+//    conflicts itself: it has the context), run the tests the project's docs
+//    require, commit, and end its reply with `LANDING: READY` or
+//    `LANDING: FAILED — why`.
+// 2. Workbench fast-forwards the target to the branch (`git::land_branch`). Your
+//    checkout follows when it has the target checked out.
+// 3. The target moved meanwhile (your own commit): the worker rebases again. A
+//    worktree left dirty or a failed attempt goes back to the worker; after two
+//    failures it is a decision for you ("try again" or "leave it unlanded").
+// 4. Your uncommitted changes in the way: git refuses, the landing waits (posted
+//    once, the lock let go) and tries again every few minutes.
+// Then the task is landed and posted, its slot is free for the next task, and its
+// session is closed once it has sat idle a while. Nothing is pushed.
+
+import type { SessionPhase, WorkbenchPort } from "../assistant/port";
+import type { LandResult } from "../ipc/git";
+import type { Decision, Task } from "../ipc/autonomous";
+import { ACTIVE_STATES } from "./workers";
+import { runSettings } from "./settings";
+import type { RunStore } from "./store";
+
+/** Failed attempts before it's yours. */
+export const LANDING_TRIES = 2;
+/** Rebases onto a target that keeps moving before that counts as a failure. */
+export const BEHIND_MAX = 3;
+/** How long a landing turn may take (tests included). */
+export const TURN_LIMIT_MS = 90 * 60_000;
+/** How often a landing held back by your uncommitted changes tries again. */
+export const BLOCKED_RETRY_MS = 2 * 60_000;
+/** A landed task's session is closed after sitting idle this long. */
+export const IDLE_END_MS = 10 * 60_000;
+
+export const TRY_AGAIN = "try again";
+export const LEAVE_UNLANDED = "leave it unlanded";
+
+/** The worker's instructions for landing its branch. */
+export function landingPrompt(branch: string, target: string, lastFailure: string | null): string {
+  return [
+    ...(lastFailure ? [`The last landing attempt didn't work: ${lastFailure}`, ""] : []),
+    `Your task is done: land it. In this worktree (branch \`${branch}\`):`,
+    "1. Commit any work that isn't committed yet.",
+    `2. Rebase onto \`${target}\`: \`git rebase ${target}\`. Resolve any conflicts yourself, keeping the intent of both sides, and continue the rebase until it's finished.`,
+    "3. Run the tests this project's docs require before a commit (CLAUDE.md, documentation/), and fix what fails.",
+    `4. Commit, so the worktree is clean. Don't push, don't merge and don't switch branches: Workbench fast-forwards \`${target}\` to your branch itself.`,
+    "",
+    "End your reply with one line: `LANDING: READY` once the branch is rebased, tested and committed, or `LANDING: FAILED — <why>` if it can't be.",
+  ].join("\n");
+}
+
+/** The worker's word on its landing turn, from its last reply. */
+export function readVerdict(reply: string | null): { ready: true } | { ready: false; why: string } {
+  const lines = (reply ?? "").split(/\r?\n/).map((l) => l.replace(/[`*_]/g, "").trim());
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = /^LANDING:\s*(READY|FAILED)\b\s*[—–:-]*\s*(.*)$/i.exec(lines[i]);
+    if (!m) continue;
+    if (m[1].toUpperCase() === "READY") return { ready: true };
+    return { ready: false, why: m[2].trim() || "the worker didn't say why" };
+  }
+  return { ready: false, why: "the worker didn't say whether the branch is ready (no LANDING line)" };
+}
+
+export interface LanderDeps {
+  store: RunStore;
+  port: Pick<WorkbenchPort, "sendPrompt" | "onPhase" | "lastResponse" | "listProjects" | "listSessions" | "stopSession">;
+  land(repoRoot: string, branch: string, target: string): Promise<LandResult>;
+  /** Before the landing prompt goes in: its shepherd is stopped, so it doesn't
+   *  review the landing turns. */
+  beforeLanding?: (instanceId: string) => void;
+  /** Run `fn` after `ms`; returns its cancel. */
+  later?: (ms: number, fn: () => void) => () => void;
+  turnLimitMs?: number;
+}
+
+export type LandingOutcome = "landed" | "empty" | "waiting" | "yours" | "failed";
+
+export interface Lander {
+  /** Land a finished task; resolves with how it went for now ("waiting": held back
+   *  by your checkout and retrying; "yours": put to you after two failures). */
+  land(runId: string, taskId: string): Promise<LandingOutcome>;
+  dispose(): void;
+}
+
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** What a landing knows between its tries. */
+interface Attempt {
+  failures: number;
+  behind: number;
+  why: string | null;
+  /** The worker's branch is ready: only the fast-forward is left (a retry after
+   *  your checkout held it back). */
+  ready: boolean;
+  /** Your checkout's hold-up was posted. */
+  toldBlocked: boolean;
+}
+
+export function createLander(deps: LanderDeps): Lander {
+  const { store, port } = deps;
+  const later =
+    deps.later ??
+    ((ms: number, fn: () => void) => {
+      const h = setTimeout(fn, ms);
+      return () => clearTimeout(h);
+    });
+  const turnLimit = deps.turnLimitMs ?? TURN_LIMIT_MS;
+  /** Landings in flight, per project: one at a time. */
+  const locks = new Map<string, Promise<unknown>>();
+  const attempts = new Map<string, Attempt>();
+  const cancels = new Set<() => void>();
+  let disposed = false;
+
+  const schedule = (ms: number, fn: () => void) => {
+    const cancel = later(ms, () => {
+      cancels.delete(cancel);
+      if (!disposed) fn();
+    });
+    cancels.add(cancel);
+  };
+
+  const locked = <T>(projectId: string, work: () => Promise<T>): Promise<T> => {
+    const next = (locks.get(projectId) ?? Promise.resolve()).catch(() => {}).then(work);
+    locks.set(projectId, next);
+    void next
+      .catch(() => {})
+      .finally(() => {
+        if (locks.get(projectId) === next) locks.delete(projectId);
+      });
+    return next;
+  };
+
+  /** Send the prompt and wait for the turn it starts to end; the reply. */
+  async function turn(session: string, prompt: string): Promise<string | null> {
+    let off = () => {};
+    let cancel = () => {};
+    const ended = new Promise<void>((resolve, reject) => {
+      let working = false;
+      off = port.onPhase((id, phase: SessionPhase) => {
+        if (id !== session) return;
+        if (phase === "working") working = true;
+        else if (phase === "done" && working) resolve();
+        else if (phase === "ended" || phase === "offline") reject(new Error("the worker's session ended"));
+      });
+      cancel = later(turnLimit, () => reject(new Error(`the landing turn ran past ${Math.round(turnLimit / 60_000)} minutes`)));
+    });
+    try {
+      const sent = await port.sendPrompt(session, prompt);
+      if (sent === "unsent") throw new Error("the landing prompt was typed but Claude Code didn't take it");
+      await ended;
+    } finally {
+      off();
+      cancel();
+    }
+    return port.lastResponse(session);
+  }
+
+  const post = (t: Task, kind: string, body: string) => store.post({ runId: t.runId, taskId: t.id, kind, author: "system", body });
+
+  async function finish(t: Task, r: LandResult, target: string): Promise<LandingOutcome> {
+    attempts.delete(t.id);
+    await store.putTask({ ...t, state: "landed", ended: Date.now() });
+    await post(t, "landed", r.outcome === "empty" ? `"${t.title}" had nothing to land.` : `Landed "${t.title}" on ${target}${r.head ? ` (${r.head})` : ""}.`);
+    await store.tell(t.runId, "task_landed", { taskId: t.id, head: r.head, empty: r.outcome === "empty" });
+    // Its session goes once it has sat idle, unless another task took it on.
+    const session = t.session;
+    if (session)
+      schedule(IDLE_END_MS, () => {
+        void (async () => {
+          const s = port.listSessions().find((x) => x.id === session);
+          if (!s || (s.phase !== "done" && s.phase !== "idle")) return;
+          const reused = (await store.tasks(t.runId)).some((x) => x.session === session && ACTIVE_STATES.includes(x.state));
+          if (!reused) port.stopSession(session);
+        })().catch(() => {});
+      });
+    return r.outcome === "empty" ? "empty" : "landed";
+  }
+
+  /** Two failures: a decision for you. */
+  async function toYou(t: Task, a: Attempt): Promise<LandingOutcome> {
+    attempts.delete(t.id);
+    await store.putTask({ ...t, state: "blocked" });
+    await store.ask({
+      runId: t.runId,
+      taskId: t.id,
+      kind: "landing",
+      question: `"${t.title}" didn't land after ${a.failures} tries`,
+      context: `${a.why ?? "It failed."} Its work is on ${t.branch} in slot ${t.slot}.`,
+      options: [
+        { label: TRY_AGAIN, description: "the worker tries the landing again" },
+        { label: LEAVE_UNLANDED, description: "the work stays on its branch, listed in the run's report" },
+      ],
+      defaultOption: null,
+    });
+    await store.tell(t.runId, "landing_failed", { taskId: t.id, why: a.why });
+    return "yours";
+  }
+
+  async function attempt(runId: string, taskId: string): Promise<LandingOutcome> {
+    const run = store.run(runId);
+    if (!run) throw new Error(`there is no run ${runId}`);
+    if (run.state !== "running" && run.state !== "finishing") throw new Error(`the run is ${run.state}: nothing lands now`);
+    const project = port.listProjects().find((p) => p.id === run.projectId);
+    if (!project) throw new Error("the run's project is gone");
+    const target = runSettings(run.settings).target;
+    if (!target) throw new Error("the run has no target branch yet (no worker has started)");
+    let t = (await store.tasks(runId)).find((x) => x.id === taskId);
+    if (!t) throw new Error(`there is no task ${taskId} in this run`);
+    if (!t.session || !t.branch) throw new Error(`"${t.title}" has no worker to land it`);
+    if (!["running", "blocked", "landing"].includes(t.state)) throw new Error(`"${t.title}" is ${t.state}: there's nothing to land`);
+    const a = attempts.get(taskId) ?? { failures: 0, behind: 0, why: null, ready: false, toldBlocked: false };
+    attempts.set(taskId, a);
+    t = await store.putTask({ ...t, state: "landing" });
+
+    const fail = async (why: string): Promise<boolean> => {
+      a.failures += 1;
+      a.why = why;
+      a.ready = false;
+      await post(t!, "problem", `Landing "${t!.title}" failed (${a.failures} of ${LANDING_TRIES}): ${why}`);
+      return a.failures >= LANDING_TRIES;
+    };
+
+    for (;;) {
+      if (!a.ready) {
+        deps.beforeLanding?.(t.session!);
+        let reply: string | null;
+        try {
+          reply = await turn(t.session!, landingPrompt(t.branch!, target, a.why));
+        } catch (e) {
+          if (await fail(errorText(e))) return toYou(t, a);
+          continue;
+        }
+        const v = readVerdict(reply);
+        if (!v.ready) {
+          if (await fail(v.why)) return toYou(t, a);
+          continue;
+        }
+        a.ready = true;
+      }
+      let r: LandResult;
+      try {
+        r = await deps.land(project.rootPath, t.branch!, target);
+      } catch (e) {
+        r = { outcome: "failed", head: null, message: errorText(e) };
+      }
+      switch (r.outcome) {
+        case "landed":
+        case "empty":
+          return finish(t, r, target);
+        case "behind":
+          a.ready = false;
+          a.behind += 1;
+          a.why = `${target} moved on meanwhile: rebase onto it again`;
+          if (a.behind > BEHIND_MAX && (await fail(`${target} kept moving (${a.behind} rebases)`))) return toYou(t, a);
+          continue;
+        case "blocked":
+          if (!a.toldBlocked) {
+            a.toldBlocked = true;
+            await post(
+              t,
+              "problem",
+              `Landing "${t.title}" waits: your uncommitted changes in the project's folder touch the files it changes (${r.message.split("\n")[0]}). It tries again when they're committed or gone.`,
+            );
+          }
+          schedule(BLOCKED_RETRY_MS, () => void landing(runId, taskId).catch(() => {}));
+          return "waiting";
+        case "dirty":
+        case "failed":
+          if (await fail(r.message)) return toYou(t, a);
+          continue;
+      }
+    }
+  }
+
+  function landing(runId: string, taskId: string): Promise<LandingOutcome> {
+    const run = store.run(runId);
+    if (!run) return Promise.reject(new Error(`there is no run ${runId}`));
+    return locked(run.projectId, () => attempt(runId, taskId));
+  }
+
+  /** Your answer to a landing decision. */
+  async function answered(d: Decision): Promise<void> {
+    if (!d.taskId) return;
+    const t = (await store.tasks(d.runId)).find((x) => x.id === d.taskId);
+    if (!t) return;
+    if ((d.answer ?? "").trim().toLowerCase() === TRY_AGAIN) {
+      await landing(d.runId, d.taskId);
+      return;
+    }
+    await store.putTask({ ...t, state: "failed", ended: Date.now() });
+    await post(t, "unlanded", `Left "${t.title}" unlanded: its work stays on ${t.branch} in slot ${t.slot}.`);
+    await store.tell(d.runId, "task_unlanded", { taskId: t.id, branch: t.branch, slot: t.slot });
+  }
+
+  const off = store.subscribe((c) => {
+    if (c.kind === "decision" && c.decision.kind === "landing" && c.decision.state === "answered")
+      void answered(c.decision).catch((e: unknown) => console.warn("autonomous: a landing answer wasn't carried out", e));
+  });
+
+  return {
+    land: landing,
+    dispose() {
+      disposed = true;
+      off();
+      for (const c of cancels) c();
+      cancels.clear();
+    },
+  };
+}
