@@ -1,0 +1,726 @@
+# Autonomous mode — Design and Development Plan
+
+> **Status: design agreed (2026-12-05); nothing built yet.** The three big questions are
+> settled (see "Settled decisions"). The proposed defaults stand unless changed before
+> AM1 starts.
+
+Workbench 3.0.0. A project can be switched into **autonomous mode**: instead of tabs and
+sessions, the project shows a control room. An orchestrator keeps worker sessions busy
+on the project. It sends you the decisions it shouldn't make alone, and posts the news
+you should know. You can interject at any moment.
+
+The goal is faster development without losing quality and without losing your say.
+
+Steps follow the main plan's format (`claude-code-workbench-development-plan.md`): one
+step per Claude Code pass, each with **Depends on**, **Build**, **Key files** and
+**Done when**. The main plan's Definition of Done applies. A step that can only be
+proven over hours of real use is built and tested against fakes and a scripted
+engine, and gets "live test owed".
+
+---
+
+## Words
+
+| Word | Meaning |
+|---|---|
+| **Run** | One use of autonomous mode on a project: from the prompt you start it with to Turn Off (or its own finish). It is kept afterwards as history. |
+| **Brief** | What you asked the run to do: the start prompt, plus the "turn off when done" checkbox. |
+| **Task** | A unit of work on the run's board. It comes from the brief, a project plan, your later messages, or the orchestrator's own proposal (approved or defaulted). |
+| **Worker** | A Claude Code session doing one task in a worker slot. It is a normal Workbench session, visible in the regular view. |
+| **Slot** | A long-lived worktree that a worker runs in. It is reset to main for each new task, so builds stay warm. |
+| **Shepherd** | The per-worker loop: today's autopilot (`autopilot.ts`), reporting to the orchestrator instead of to Duck's thread. |
+| **Orchestrator** | The run's big-picture mind: one Opus thread on Duck's engine, in its own mode with its own tools. |
+| **Decision** | Something put to you in the decision panel: a question, its options, an optional default and the task it belongs to. |
+| **Post** | An entry in the feed: news, a decision the orchestrator made itself (open to overrule), your answered decisions, your messages and the replies to them. |
+| **Ledger** | The run's durable record: tasks, decisions, posts, your messages (verbatim), events and the notebook. Everything the run must not forget lives here, not in a model's context. |
+| **Notebook** | A markdown file the orchestrator keeps for itself: standing instructions, what it has learned, current priorities. |
+
+## How it fits together
+
+```
+ you ── autonomous view (desktop / phone) ──▶ run store (duck.db: auto_* tables + run folder)
+            ▲  decisions, feed                     │ events (batched)
+            │                                      ▼
+            └──────── posts, asks ◀──────── orchestrator (Opus thread, Duck engine, mode "orchestrator")
+                                                   │ tools: board, workers, ask, post, docs, digests
+                                                   ▼
+                               shepherds (autopilot per worker, Sonnet low)
+                                                   │ prompts, answers, /compact
+                                                   ▼
+                     workers (Claude Code sessions, Opus medium, one per slot worktree)
+                                                   │ land: rebase → tests → ff-merge (one at a time)
+                                                   ▼
+                                               main branch
+```
+
+- **Duck's boundaries hold.** The orchestrator reaches Workbench only through
+  `WorkbenchPort`. Its state lives in duck.db (`auto_*` tables) and in a run folder:
+  `<app data>/autonomous(.dev)/<run id>/`. The UI talks to it through the Duck Protocol,
+  so the phone gets it for free.
+- **Duck stays your assistant.** It isn't the orchestrator: the jobs differ in prompt,
+  tools, model and context lifecycle. It gets read tools over runs ("how's the run
+  going?") and can relay a message into a run's inbox (AM6.3).
+
+## Who thinks what
+
+Each layer does the cheapest job that is still good enough. The expensive model sees
+only what the cheap ones distil.
+
+| Layer | Model | Runs on | Sees | Decides |
+|---|---|---|---|---|
+| Workers | Opus 5.5, medium (high when you ask) | subscription, PTY sessions | the code | how to do the task |
+| Shepherds | Sonnet 5.5, low (today's autopilot review) | API | one worker's latest turn, its plan and checklist | continue, compact, wait; answers small single questions; flags news |
+| Orchestrator | Opus 5.5, medium (high for planning turns) | API up to a daily cap ($7), then the subscription brain | events, digests, the board, the docs it chooses to read | what to work on, which questions are yours, what's newsworthy, routing your messages |
+| Primitives | Haiku 5.5 | API | a transcript slice | digests, titles, deduplicating news |
+
+**Why Opus for the orchestrator.** Opus 5.5 costs $4/$20 per MTok, about twice Sonnet
+5.5 ($2/$10), not five times as older Opus did. The orchestrator's judgments are the
+ones where quality compounds: what matters to you, what can wait, what to do next.
+Sonnet stays in the shepherd, where the judgments are narrow and checklist-shaped and
+already proven.
+
+**Rough cost, on the API** (an estimate to check in AM7.1). The thread grows from the
+briefing (~30K) to the refresh threshold (350K), so the cached context averages ~190K. A
+turn reads that (~$0.04), writes ~5K of new input to the 1-hour cache (~$0.04) and
+produces ~3K of output, thinking included (~$0.06): **≈ $0.12–0.15**. With events
+batched, that's 10–20 turns an active hour: **≈ $1.5–3 an hour**. The $7 cap therefore
+buys roughly 3–4 active hours on the API a day. Shepherd reviews add roughly $0.3–0.5
+an hour for 3 workers. Haiku is noise.
+
+**The daily cap.** The orchestrator thinks on the API until autonomous spend for the day
+reaches a cap ($7 by default; a setting). It then moves to the subscription brain
+(M3: headless `claude -p` with the orchestrator's tools over `/duck/mcp`) for the rest
+of the day, and back to the API after local midnight.
+
+**Overriding it.** The brain has three settings:
+- **auto:** the cap rule above. The default.
+- **API:** stays on the API past the cap.
+- **subscription:** moves to the subscription now, even under the cap.
+
+You set it by saying so in the feed ("keep using the API", "switch to the
+subscription") or with the brain chip in the view's header. The chip shows "API · $3.20
+of $7" or "subscription". An override holds until you change it or the run ends: it
+doesn't lapse at midnight. Every switch is a post. On API past the cap, Duck's monthly
+budget is still the hard stop: at its cap the proxy refuses, and the run moves to the
+subscription and says so.
+
+The move is a rotation (below): the new thread, on the other brain, starts from the
+briefing. Nothing is carried in either brain's private context, so there's nothing to
+lose. The cap is on top of Duck's own monthly budget, metered under purpose
+`autonomous`, so a run can't eat Duck's month. Shepherd reviews and Haiku calls stay on
+the API past the cap: they cost cents. The main plan's "never headless on the
+subscription" guardrail is relaxed for the orchestrator only. Workers stay PTY sessions.
+
+## The orchestrator's context: lossless by design
+
+The fear is that a long run compacts the orchestrator and something you said gets lost.
+The design answer is that **the orchestrator's context is a cache, never the record**.
+
+1. **Everything that must survive is written to the ledger when it happens.** This
+   covers:
+   - your brief and every message, verbatim
+   - every decision with its answer and who answered it
+   - every task and its state
+   - every post
+   - the orchestrator's own decisions with their reasons
+   - the notebook
+
+   The orchestrator's tools write the ledger. Its prose doesn't count until it is
+   written there.
+2. **Workers' transcripts never enter it raw.** It gets the following, all bounded in
+   size:
+   - the shepherds' verdicts and news candidates
+   - Haiku digests on demand (`worker_digest`)
+   - bounded raw tails only when it asks (`read_worker_tail`)
+3. **Events are batched.** These wake it at once:
+   - your message
+   - a question escalated by a shepherd
+   - a task finishing, landing or failing
+   - a decision's timer running out
+
+   News candidates and progress wait in a batch, flushed every ~10 minutes or at 5
+   items. A heartbeat every 30–60 minutes fires only if something changed.
+4. **Rotation instead of compaction.** Past a threshold (default 350K input tokens, a
+   setting; the window is 1M),
+   after the turn in progress ends:
+   - the orchestrator writes a handoff into the notebook;
+   - a new thread starts. Its first message is a **briefing built by code from the
+     ledger**, not by a model: the brief, the settings, every standing instruction of
+     yours (verbatim), the board, the open decisions, the last N posts, the notebook and
+     an index of the project's docs;
+   - `search_run` lets it look up anything older (posts, messages, decisions) on demand.
+
+   The same path moves the orchestrator between brains at the daily cap. A rotation
+   can then lose nothing that was in the ledger. A test (AM5.1) runs a long
+   scripted run through several rotations and checks a list of things that must
+   survive.
+5. **Caching.** A stable system prompt and tool list (1-hour cache breakpoint).
+   Volatile state goes in event messages, never in the prefix. Old tool results are
+   cleared with context editing, as Duck's threads do today.
+
+## Keeping the work going
+
+- **How many workers.** A worker blocked on your answer counts toward none of the
+  numbers below.
+  - **Your tasks:** tasks you set explicitly, in the brief or later in the feed, get as
+    many workers as there are independent tasks ready to start. That can be more than
+    3, and continues up to the pause line and the ceiling.
+  - **Ceiling:** at most 10 workers at once, a run setting. Tasks beyond it wait in the
+    queue. Slots made beyond the usual target are deleted when the run ends, to reclaim
+    disk.
+  - **Work the run chose:** plans beyond the brief, proposals and improvement get the
+    target, a setting (default 3), and are throttled first.
+  - **Never idle:** at least one worker is always busy, except as noted below.
+  - **Not a project limit:** there is no limit on how many projects run at once. Each
+    project has one live run.
+- **A task you add mid-run:** the orchestrator either starts a new worker for it or
+  hands it to a running worker. It hands it over when the task belongs to that worker's
+  task: a fix to what it is building, or a follow-up that needs its context.
+- **A question from a worker:**
+  1. The shepherd settles small single-choice questions itself (as autopilot does now)
+     and logs them.
+  2. Everything else goes to the orchestrator. It decides by the docs:
+     - **Answer it itself** when the answer is low-stakes, easy to overrule later, and
+       the docs or your earlier words support it. The answer is posted as
+       "decided — reply to overrule".
+     - **Ask you** when the docs don't cover it, it's costly to undo, it's about
+       product or UX taste, or you asked to be asked about this kind of thing.
+- **The one-minute rule:** a question waiting on you for 60 s, with that worker unable
+  to go on, means another worker starts on the next task, if the brief allows more work.
+- **Choosing the next task:**
+  1. Open tasks from the brief.
+  2. Then the project's plans, in their order, if the brief or the checkbox allows going
+     beyond the brief.
+  3. Then proposals.
+
+  When the choice isn't obvious, it is posted as a decision with a default that
+  **starts at once**. If you later pick something else, you get three choices:
+  - discard the started work
+  - keep it and run yours in parallel
+  - keep only the started work
+- **The checkbox:**
+  - **On (turn off when done):** no new tasks beyond the brief. The last workers finish,
+    then the run writes its report and turns itself off.
+  - **Off:** the run continues past the brief.
+- **Improvement sessions:** when there's no clear task and the next-task question goes
+  unanswered, at most **one a day per project**. It starts as a read-only review that
+  produces findings, with evidence. The orchestrator then holds them to an importance
+  bar (real bugs, fragility, risk; never taste or churn). Only what passes is built,
+  with a post saying what and why. Nothing passes → nothing changes, and that's a
+  valid outcome.
+- **Subscription limits:**
+  - Work the run chose is throttled first: past 70% of the 5-hour window, at most 2 of
+    those workers; past 80%, at most 1.
+  - Your tasks aren't throttled. The whole run pauses at the pause line: 90% of the
+    5-hour window or 85% of the week (autopilot's existing lines). It posts the reset
+    time.
+  - **Ignore the limits** (a run setting, or just say so in the feed at any time): the
+    pause line moves to 95% of both the 5-hour window and the week.
+
+  The rule "at least one worker always" yields only to these limits and to the
+  checkbox.
+- **Stop / Continue:** Stop is for "this is going the wrong way".
+  - **Stop:** interrupts every worker's turn (Esc; the conversation is kept), freezes
+    the decision timers, and starts nothing new.
+  - **While stopped:** the orchestrator keeps listening. What you say is acted on at
+    once: the board is changed, tasks are dropped or rewritten, and corrections are
+    prepared for the right workers.
+  - **Continue:** each worker gets its own next message: the correction meant for it,
+    or "carry on" if nothing changed. A worker whose task was dropped isn't resumed.
+  - **Stopped workers stay stopped.** While stopped, a reply only drafts what Continue
+    sends. Nothing is sent to a worker before Continue.
+- **Turn Off:** ends the run. You choose "stop now" or "let the running steps finish".
+  Worker sessions stay as ordinary sessions. Unlanded work is listed in the final
+  report with its slot and branch, never deleted.
+
+## Where the work happens
+
+- **Slots.** Each slot is a worktree made once with the project's
+  `worktreeSetupCommand`. It is reused task after task: `git checkout -B
+  agent/<run>-<task> <main>`, then a clean check. Warm builds matter. For Workbench
+  itself, a fresh worktree means npm ci, the PWA and office builds, and a cold cargo
+  build. A slot is never shared by two live workers.
+- **Workers are ordinary PTY sessions.** They get hooks, the statusline, context
+  percentage, `/compact` and the media tool. You can take one over in the regular view.
+  Ordinary sessions gain an effort setting (today only Duck's workers have one).
+- **Permissions** (settled):
+  - Workers run in Claude Code's **auto** permission mode, so almost nothing asks.
+  - The rare prompt that still comes up (a force-push, something potentially harmful)
+    goes from the trust watcher to the orchestrator, and from there to you, always.
+  - The watcher adds its assessment and the orchestrator adds the task's context.
+    Neither approves it on its own.
+  - The worker waits. The one-minute rule starts other work meanwhile.
+- **Landing a task** (straight to main, settled):
+  1. The worker rebases onto the current target, runs the tests its project's docs
+     require, and commits.
+  2. Workbench merges with `--ff-only` under a per-project land lock.
+  3. If the target moved meanwhile, it repeats.
+  4. Conflicts go back to the same worker, which has the context to resolve them.
+  5. A failure after two tries becomes a decision for you.
+  6. **Your own checkout.** A fast-forward updates the project's main checkout, the
+     one you work in.
+     - If your uncommitted changes touch the same files, git refuses. The landing waits
+       and posts why, and retries when they're committed or gone.
+     - A dev server running from that checkout will reload on landed changes.
+  7. **Nothing is pushed during the run** (settled). When the run ends, after the final
+     report, main is pushed once. A failed push is a post, and the report says so.
+- **Exclusive resources** (one dev server port, one device):
+  - The project's docs or the run settings name them.
+  - The orchestrator serialises the tasks that need them.
+  - Later, workers may get a small `autonomous` MCP tool (beside `show_media`) to take
+    and release them, and to report news or media directly.
+
+## The view
+
+**Desktop** (replaces `<Workspace/>` in `App.tsx`. The dock is hidden, not unmounted,
+so its API and sessions keep working):
+
+- **Before a run:**
+  - one prompt box, in the same style as the session composer
+  - the checkbox "turn off when everything asked is done"
+  - a settings line: workers (3), model and effort for workers (Opus · medium)
+  - below them, the project's past runs
+- **During a run:** two vertical panels under the title bar.
+  - **Decide (left).** One tab per task or worker with open decisions, each with a
+    count. Each decision shows:
+    - the question and its context
+    - the media
+    - the options (with the default marked)
+    - "type your own"
+    - for worker questions, which worker is waiting and for how long
+
+    Answered decisions leave the panel and are recorded in the feed.
+  - **Feed (right).** A chat-like stream. Each post is tagged with its task, can carry
+    media, and has a reply button (which puts "replying to …" over the composer).
+    The orchestrator's own decisions are marked "decided — reply to overrule". At the
+    bottom is the composer, which sends to the run's inbox.
+- **Controls:**
+  - At the top right of the view: **Turn Off** and **Stop / Continue**.
+  - In the title bar, right of Duck's cluster: **Switch**, which toggles this view
+    against tabs and sessions for the active project. It is shown only for a project
+    that is in autonomous mode.
+- **The rail:** a project in autonomous mode gets a badge: running, paused or waiting
+  on you, with the count of open decisions.
+
+**Phone** (PWA, plain DOM like the rest of it): a per-project autonomous screen with
+one pane at a time and a button to switch between Decide and Feed. It has the same
+cards and the same composer. It is reached from the dashboard's project label when
+that project has a run.
+
+**History:** a past run opens read-only in the same two panels, plus:
+- the board
+- each worker's decisions log
+- links to the worker sessions' transcripts
+- media for as long as the files are still on disk; a missing file shows as gone
+
+Run folders and their decision logs are exempt from the weekly prune.
+
+## Data
+
+duck.db, migration `auto_*`:
+
+- `auto_runs`: id, project, brief, `stop_when_done`, settings JSON, state (`running`,
+  `paused`, `finishing`, `off`), started, ended, budget spent, the orchestrator's
+  thread id (and its predecessors).
+- `auto_tasks`: id, run, title, source (`brief`, `plan`, `user`, `proposal`,
+  `improvement`), plan path, state (`queued`, `running`, `blocked`, `landing`, `landed`,
+  `dropped`, `failed`), slot, session, model, effort, timestamps.
+- `auto_decisions`: id, run, task, kind (`worker_question`, `ask`, `next_task`,
+  `overrule_followup`), question, options JSON, default, media ids, state (`open`,
+  `answered`, `defaulted`, `withdrawn`), answer, answered by, timestamps.
+- `auto_posts`: id, run, task, kind, body, media ids, reply_to, author (`you`,
+  `orchestrator`, `system`), at.
+- `auto_events`: the orchestrator's inbox and outbox, for replay and debugging.
+
+Files under `<app data>/autonomous(.dev)/<run id>/`: `notebook.md`, task plans (the
+generated-plan format), worker decision logs and the final report.
+
+## Settled decisions (2026-12-05)
+
+1. **The orchestrator's brain:** Opus 5.5 on the API until a daily cap ($7 default),
+   then the subscription brain (headless) for the rest of the day. You can override it
+   either way at any time: API past the cap, or the subscription under it. The
+   orchestrator refreshes its thread at ~350K tokens.
+2. **Landing:** straight to main: rebase, the docs' tests, fast-forward merge, one task
+   at a time. Every landing is posted. The push happens once, when the run ends.
+3. **Autonomy:** normal from the start.
+4. **Worker counts:**
+   - Your explicit tasks run as many workers as they need, with no throttle and a
+     ceiling of 10.
+   - Work the run chose runs at a target of 3, throttled at 70% and 80% of the 5-hour
+     window.
+   - Everything pauses at 90% of the 5-hour window or 85% of the week, or at 95% of
+     both when you say to ignore the limits.
+5. **Permissions:** workers in auto mode. A rare permission prompt goes from the watcher
+   to the orchestrator and on to you, and is never approved without you.
+6. **Notifications:** every decision that reaches the panel notifies you. On the desktop
+   that's the needs-you alert and an OS notification, and the phone gets a push. A
+   decision the orchestrator settles itself is a post, not a notification.
+
+## Defaults (agreed 2026-12-05 unless marked)
+
+1. One live run per project. Several projects may each have one, and they share the
+   subscription throttle.
+2. **Workers are full PTY sessions** (agreed), never headless. They have more
+   capabilities, and you can take one over.
+3. The orchestrator decides from the project's docs and plans (`CLAUDE.md`,
+   `documentation/`, plan files). What they don't cover goes to you.
+4. Normal autonomy from the first run (settled): the orchestrator answers small,
+   easily overruled questions itself and posts them as "decided — reply to overrule".
+   The metrics in AM7.1 watch its overrule rate.
+5. **The feed bar** (agreed): anything you might need to know about the work, or might
+   want to overrule. That covers tasks started and landed, decisions made, design
+   choices, surprises, failures, scope changes and media. A finished plan step gets a
+   one-line post too, written from the shepherd's review with no orchestrator turn.
+   Routine progress stays out.
+6. **Media** (agreed): only what a session shares on purpose, through `show_media`,
+   reaches the run. It attaches to the worker's open decision, else to its next post.
+   Screenshots a session takes for itself (scratchpad files it reads) never do.
+7. **Stop and Continue** (agreed), as described under "Keeping the work going". Your
+   words while stopped shape what Continue sends.
+8. **No limit on projects** (agreed): one live run per project, any number of
+   projects.
+
+---
+
+## Phase AM0 — Design sign-off
+
+This document. The three questions were settled on 2026-12-05. The defaults stand
+unless changed.
+
+## Phase AM1 — The shell
+
+### Step AM1.1 — Runs: records and lifecycle
+- **Goal:** A run exists, persists and moves through its states, with no orchestrator
+  yet.
+- **Depends on:** AM0.
+- **Build:**
+  - The `auto_*` tables and Rust commands under `src-tauri/src/assistant/autonomous/`.
+  - The run folder.
+  - The run state machine (`running`, `paused`, `finishing`, `off`), with one live run
+    per project.
+  - Protocol messages and events for runs, decisions, posts and the inbox.
+  - The webview store `src/autonomous/` (behind `WorkbenchPort` for anything outside
+    Duck).
+  - Exempting run files from housekeeping's prunes.
+- **Key files:** `src-tauri/src/assistant/autonomous/` (new), `src-tauri/src/db/`,
+  `src/assistant/protocol.ts`, `src/assistant/housekeeping.ts`, `src/autonomous/`
+  (new).
+- **Done when:** runs can be created, paused, continued and turned off from tests and
+  survive a restart. A run that was live when the app quit comes back paused. Prunes
+  leave run files alone.
+
+### Step AM1.2 — The view and the switch
+- **Goal:** Entering autonomous mode on a project shows the control room in place of
+  the dock.
+- **Depends on:** AM1.1.
+- **Build:**
+  - **Mode store:** a per-project store shaped like `state/viewMode.ts`.
+  - **App:** `App.tsx` hides `<Workspace/>` (never unmounts it) and shows
+    `<AutonomousView/>`.
+  - **Title bar:** a Switch button right of `DuckButton`, in `PaletteButton`'s style.
+  - **The start screen:**
+    - a project-level composer: `PromptComposer`'s pure parts plus its own send path,
+      with image paste and file drops
+    - the checkbox
+    - the settings line
+    - the past runs list
+  - **The running layout:** the two panels, still empty, and the controls wired to
+    AM1.1.
+  - **Rail:** the rail badge.
+  - **Entry points:** "Autonomous mode" in the project's context menu and the command
+    palette.
+- **Key files:** `src/App.tsx`, `src/panels/Autonomous/` (new), `src/state/autoMode.ts`
+  (new), `src/panels/PromptComposer.tsx` (split out the reusable parts),
+  `InstanceManager`.
+- **Done when:**
+  - Entering the mode and switching back and forth keeps every session alive.
+  - Starting a run with a brief moves to the running layout. Stop, Continue and Turn
+    Off change the state.
+  - The past runs list shows finished runs.
+
+## Phase AM2 — Workers
+
+### Step AM2.1 — Slots and workers
+- **Goal:** A run can put a task into a worker session in its own warm worktree.
+- **Depends on:** AM1.1.
+- **Build:**
+  - **Slots:** made with the setup command and reused per task (branch reset plus a
+    clean check), listed in the run settings.
+  - **Effort:** an effort setting for ordinary sessions (`--effort` through
+    `session_args`).
+  - **Permission mode:** workers launch in auto. A permission prompt from a run's
+    worker is routed to the run (watcher assessment attached) and never auto-approved.
+  - **Port:** `port.startWorker(run, task, slot, model, effort, prompt)`. The session is
+    tagged with its run and task, and the rail groups a run's workers under the
+    project.
+  - **Resources:** the exclusive-resource setting.
+- **Key files:** `src-tauri/src/git/mod.rs`, `src/state/worktree.ts`,
+  `src-tauri/src/pty/mod.rs` (`session_args`), `src/assistant/port.local.ts`.
+- **Done when:**
+  - Three workers run at once in three slots on a scratch repo.
+  - A second task in a slot starts from fresh main with the build cache intact.
+  - Worker sessions show in the regular view.
+
+### Step AM2.2 — Shepherds
+- **Goal:** Each worker is driven by today's autopilot and reports to the run, not to
+  Duck's thread.
+- **Depends on:** AM2.1.
+- **Build:**
+  - **Sink:** the autopilot gains a sink interface (Duck thread | run). For a run sink,
+    every "needs you" goes to the run as an event: an open question, several
+    questions, a plan approval, a terminal-only prompt, a pause.
+  - **News:** the review schema gains `news` (one line, or null) and `stepDone` (a
+    one-line summary). A finished step becomes a short post straight away, with no
+    orchestrator turn.
+  - **Plans:** per-task plans, in the generated-plan format, in the run folder. A task
+    from a project plan uses that plan and its step.
+  - **Logs:** the decisions log is written into the run folder.
+  - **Media:** `media-shown` from a run's worker is routed to the run.
+- **Key files:** `src/assistant/autopilot.ts`, `src/assistant/generatedPlan.ts`,
+  `src/assistant/decisionsLog.ts`, `src/state/media.ts`.
+- **Done when:** in scripted tests, a run-sinked autopilot sends each kind of
+  escalation to the run and never to a thread. News lines arrive. Media attaches.
+  Today's autopilot behaviour is unchanged (its tests pass).
+
+### Step AM2.3 — Landing
+- **Goal:** A finished task's work reaches its target one task at a time, tested.
+- **Depends on:** AM2.2.
+- **Build:**
+  - **Lock:** a per-project land lock.
+  - **The landing prompt:** rebase onto the target, run the docs' tests, commit.
+  - **Merge:** `integrate_worktree` with `--ff-only`.
+  - **Retry and conflicts:** retry when the target moved. Conflicts go back to the same
+    worker. Two failures become a decision.
+  - **Afterwards:** the task is marked landed and a post is made. The slot returns to
+    the pool, and the session ends after its idle time.
+- **Key files:** `src-tauri/src/git/mod.rs`, `src/state/worktree.ts`,
+  `src/autonomous/landing.ts` (new).
+- **Done when:** on a scratch repo, two tasks finishing together land one after the
+  other. A conflicting pair is sent back and then lands. A failing test blocks the
+  landing and is reported.
+
+## Phase AM3 — The orchestrator
+
+### Step AM3.1 — The orchestrator thread
+- **Goal:** A run has a mind: it starts tasks, routes questions and messages, and
+  posts.
+- **Depends on:** AM2.2.
+- **Build:**
+  - **Engine:** an Opus brain in `routing.ts` and a mode `orchestrator` (system prompt
+    in `config/`, effort medium, high for planning turns).
+  - **The event pump:** immediate events, batches and the heartbeat, with
+    `x-wb-purpose: autonomous` and the daily autonomous spend meter.
+  - **Tools:**
+    - board: `add_task`, `update_task`, `drop_task`, `reorder_tasks`
+    - workers: `start_worker`, `send_to_worker`, `answer_worker`, `interrupt_worker`,
+      `stop_worker`, `land_task`
+    - reading: `worker_digest`, `read_worker_tail`, `run_state`, `read_project_file`,
+      `search_project`, `git_log`
+    - you: `ask_user`, `post`, `note`
+    - the run: `finish_run`
+  - **The first turn:** it reads the brief and the docs index, makes the board, and
+    starts workers.
+- **Key files:** `src/assistant/routing.ts`, `src/assistant/modes.ts`,
+  `src/assistant/tools/autonomous.ts` (new), `src/autonomous/pump.ts` (new),
+  `config/orchestrator.md` (new).
+- **Done when:** against the scripted engine, a brief becomes tasks and workers. A
+  worker's escalation becomes an `ask_user` or a self-decision with a post. Your
+  message reaches the right worker. Spend is metered per run and per day.
+
+### Step AM3.2 — The daily cap and the brain switch
+- **Goal:** Past $7 a day, the orchestrator keeps working on the subscription without
+  losing anything, and you can pick its brain yourself at any time.
+- **Depends on:** AM3.1, AM5.1 (the switch is a rotation; until AM5.1 it's a plain
+  handover with the briefing).
+- **Build:**
+  - the cap setting (default $7, local day)
+  - the switch at the cap: finish the turn, rotate into a subscription-brain thread
+    started from the briefing
+  - back to the API after midnight
+  - the override (`auto` / `API` / `subscription`), set from the feed (the orchestrator's
+    `set_brain` tool, only on your words) or the header's brain chip. It holds until
+    changed or the run ends. Duck's monthly cap still forces the subscription.
+  - a post when it switches
+  - prove M3 live in the app (its first real run)
+  - if the subscription is also over its limits, the run pauses as for workers
+- **Key files:** `src/assistant/brain/policy.ts`, `src/assistant/brain/subscription.ts`,
+  `src/autonomous/rotation.ts`, `src-tauri/src/assistant/budget.rs`.
+- **Done when:** with a fake ledger:
+  - crossing the cap moves the next turn to the brain with the briefing
+  - midnight moves it back
+  - "keep using the API" keeps it there past the cap, until Duck's monthly cap
+  - "switch to the subscription" moves it under the cap, and it stays there past
+    midnight
+
+  Live: one switch in a real run, with its tools working over `/duck/mcp`.
+
+## Phase AM4 — Your half
+
+### Step AM4.1 — The decision panel
+- **Goal:** Every decision waiting on you is in one place and answerable in one click
+  or one line.
+- **Depends on:** AM3.1, AM1.2.
+- **Build:**
+  - **Tabs:** one per task or worker, with counts.
+  - **Cards:** options, the default, "type your own", media (`transcript/media.ts`'s
+    viewer), how long the worker has been waiting.
+  - **Answers go back to their source:** a worker's `AskUserQuestion` through
+    `answerChoice`; the orchestrator's asks as events.
+  - **The next-task decision** with its default already started, and the three-way
+    follow-up.
+  - **The record:** each answered decision becomes a feed post.
+  - **Notifications:** every new decision raises the desktop needs-you alert and an OS
+    notification (settled decision 6). The phone's push comes in AM6.2.
+- **Key files:** `src/panels/Autonomous/DecisionPanel.tsx` (new),
+  `src/state/remoteActions.ts`, `src/state/pendingChoice.ts`.
+- **Done when:** a real worker's question is answered from the panel (click and typed).
+  A next-task default starts, and picking another task offers discard, keep both, or
+  keep only the started work.
+
+### Step AM4.2 — The feed and the composer
+- **Goal:** You see the big picture and can say anything, to the whole run or to one
+  post.
+- **Depends on:** AM4.1.
+- **Build:**
+  - the post list (tagged, with media)
+  - replies (`reply_to` travels with your message to the orchestrator, with the post's
+    text)
+  - overruling an orchestrator decision
+  - the composer sending to the inbox, with images and file drops
+  - unread marking
+- **Key files:** `src/panels/Autonomous/Feed.tsx` (new), `src/autonomous/inbox.ts`
+  (new).
+- **Done when:** a reply to a "decided" post reaches the right worker as a correction.
+  A plain message is routed to the right task. An image you paste reaches the worker
+  it's meant for.
+
+## Phase AM5 — Long runs
+
+### Step AM5.1 — The ledger and rotation
+- **Goal:** The orchestrator can run for days and forget nothing that mattered.
+- **Depends on:** AM3.1.
+- **Build:**
+  - the briefing builder (code, not a model)
+  - the notebook
+  - `search_run`
+  - rotation at the threshold, after the turn in progress, with a handoff note
+  - each rotation recorded on the run
+- **Key files:** `src/autonomous/briefing.ts` (new), `src/autonomous/rotation.ts`
+  (new), `src/assistant/engine.ts`.
+- **Done when:** a scripted 2-day run with five rotations still holds every item on the
+  must-survive list (your standing instructions, open decisions, task states,
+  overrules), checked by a test.
+
+### Step AM5.2 — Keeping busy
+- **Goal:** Work never stops for no reason, and never runs away.
+- **Depends on:** AM4.1, AM5.1.
+- **Build:**
+  - worker counts: your tasks unthrottled up to the pause line, chosen work at the
+    target; blocked workers not counted
+  - "ignore the limits" (95%)
+  - mid-run tasks: a new worker or handed to a running one
+  - the one-minute rule
+  - next-task selection (brief → plans → proposals)
+  - the checkbox's finish and the final report
+  - the throttle on subscription limits
+  - Stop and Continue on live workers: your words while stopped are acted on at once
+    and shape each worker's Continue
+- **Key files:** `src/autonomous/scheduler.ts` (new), `src/assistant/autopilot.ts`
+  (limits).
+- **Done when:** with fake clocks and limits:
+  - a blocked worker starts another after 60 s
+  - five explicit tasks run five workers; twelve run ten, and two wait
+  - chosen work throttles at 70% and 80%
+  - everything pauses at 90%, or at 95% when the limits are ignored
+  - the run finishes and turns itself off when the box is ticked
+  - a correction given while stopped reaches only its worker, on Continue
+
+### Step AM5.3 — Improvement sessions
+- **Goal:** Idle time goes to careful hardening, never to churn.
+- **Depends on:** AM5.2.
+- **Build:**
+  - the daily allowance per project
+  - the review-first worker (read-only, findings with evidence)
+  - the orchestrator's importance bar
+  - building only what passes, with a post explaining it
+- **Key files:** `src/autonomous/improve.ts` (new), `config/improvement.md` (new).
+- **Done when:** a second improvement on the same day is refused. A review with only
+  taste-level findings changes nothing and says so.
+
+## Phase AM6 — Everywhere
+
+### Step AM6.1 — History
+- **Goal:** Any past run can be read back.
+- **Depends on:** AM4.2.
+- **Build:** the read-only run viewer (panels, board, decision logs, transcript links,
+  media while on disk).
+- **Done when:** a finished run's feed, decisions and media reopen after a restart.
+
+### Step AM6.2 — The phone
+- **Goal:** Answer decisions and read the feed away from the desk.
+- **Depends on:** AM4.2.
+- **Build:**
+  - the PWA's autonomous screen (Decide / Feed switch, cards, composer)
+  - the snapshot's run summary
+  - a push for every new decision (settled decision 6)
+- **Key files:** `src/pwa/` (new `autonomous.ts`), `src/remote/protocol.ts`.
+- **Done when:** on the emulator, a decision is answered and a reply is posted. Live
+  test owed: the phone.
+
+### Step AM6.3 — Duck knows
+- **Goal:** Duck can tell you about a run and pass things into it.
+- **Depends on:** AM4.2.
+- **Build:** Duck tools `run_status` and `tell_run`, with news aloud following Duck's
+  existing rules.
+- **Done when:** "how's the autonomous run going?" in Duck's drawer gets a correct
+  summary, and a message given through Duck lands in the run's inbox.
+
+## Phase AM7 — Calibration and 3.0.0
+
+### Step AM7.1 — A first run on a small project
+- **Goal:** Measure before trusting.
+- **Build:** run metrics on the run:
+  - escalations versus self-decisions
+  - overrules
+  - landed tasks an hour
+  - tokens and $ by layer
+  - rotations
+  - idle worker-minutes
+
+  Then a run on a small project, followed by tuning the prompts, the escalation bar and
+  the feed bar.
+- **Done when:** a day's run lands tasks, and the numbers are recorded here.
+
+### Step AM7.2 — Normal autonomy on Workbench, and 3.0.0
+- **Goal:** Dogfood it on its own repo, then ship.
+- **Build:**
+  - run it on Workbench
+  - fix what the run finds
+  - update `duck-architecture.md`
+  - bump to 3.0.0 (the make-a-build flow)
+- **Done when:** a multi-hour run on Workbench lands work you keep, with overrules rare
+  and nothing lost across rotations.
+
+---
+
+## Progress
+
+- [ ] AM0 Design sign-off
+- [ ] AM1.1 Runs: records and lifecycle
+- [ ] AM1.2 The view and the switch
+- [ ] AM2.1 Slots and workers
+- [ ] AM2.2 Shepherds
+- [ ] AM2.3 Landing
+- [ ] AM3.1 The orchestrator thread
+- [ ] AM3.2 The daily cap and the brain switch
+- [ ] AM4.1 The decision panel
+- [ ] AM4.2 The feed and the composer
+- [ ] AM5.1 The ledger and rotation
+- [ ] AM5.2 Keeping busy
+- [ ] AM5.3 Improvement sessions
+- [ ] AM6.1 History
+- [ ] AM6.2 The phone
+- [ ] AM6.3 Duck knows
+- [ ] AM7.1 A first run on a small project
+- [ ] AM7.2 Normal autonomy on Workbench, and 3.0.0
