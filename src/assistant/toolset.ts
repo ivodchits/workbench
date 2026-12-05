@@ -24,6 +24,7 @@ import { READ_TOOLS } from "./tools/read";
 import { READ_ALOUD_TOOLS } from "./tools/readAloud";
 import { REMINDER_TOOLS } from "./tools/reminders";
 import { ROUTINE_TOOLS } from "./tools/routines";
+import { RUN_TOOLS } from "./tools/runs";
 import { SCREEN_TOOLS } from "./tools/screen";
 import { SCREENSHOT_TOOLS } from "./tools/screenshot";
 import { SHEET_TOOLS } from "./tools/sheets";
@@ -69,6 +70,7 @@ export const TOOLS = [
   ...MEDIA_TOOLS,
   ...REMINDER_TOOLS,
   ...FLEET_TOOLS,
+  ...RUN_TOOLS,
   ...(import.meta.env.DEV ? [testConfirm, testAnnounce] : []),
 ];
 

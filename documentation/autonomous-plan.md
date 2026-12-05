@@ -1,6 +1,6 @@
 # Autonomous mode — Design and Development Plan
 
-> **Status: design agreed (2026-12-05); AM1.1–AM6.2 built (2026-12-05).** The three big
+> **Status: design agreed (2026-12-05); AM1.1–AM6.3 built (2026-12-05).** The three big
 > questions are settled (see "Settled decisions"). The proposed defaults stand unless
 > changed.
 
@@ -1381,6 +1381,61 @@ unless changed.
     the machine of any task that isn't at home.
   - A message given through Duck lands in the run's inbox, including one that moves a
     task to another machine.
+- **Built (2026-12-05):**
+  - **`run_status`** (`src/assistant/tools/runs.ts`, read). For every run that's on,
+    or a named project's, or the latest one when none is on, it gives:
+    - the run's state, brief and spend;
+    - its tasks, with the run's own picks marked, and their counts;
+    - the decisions waiting for you: their ids, kinds, questions, options, defaults
+      and when the default applies by itself, in the panel's words
+      (`decisionWords.ts`);
+    - its newest posts.
+  - **`tell_run`** (reversible). Your message goes to the run's feed and inbox as
+    yours (`store.say`), so the orchestrator reads it as a `<user_message>`. With
+    `decision`, it answers that open decision instead, with one of its options or
+    your own answer.
+    - **Your words only.** What reaches a run as you must be quoted from your latest
+      message to Duck (whole words, case and punctuation aside), or be one of the
+      decision's options. Nothing Duck read elsewhere (a web page, a mail) can reach
+      the orchestrator dressed as you.
+    - **Which run:** a project by name, or the only run that's on; with several on,
+      it asks which.
+  - **Both are Duck's,** loaded up front in every mode that offers all tools. They
+    act on the app's run store (`ToolContext.runs`).
+  - **News aloud** (`src/autonomous/duckNews.ts`): a run's news goes to Duck's
+    announcer, in the thread the drawer shows (else the latest), only where Duck's
+    lease is.
+    - **A new open decision** is needs_you: "The Workbench run needs you. A worker
+      asks: …". It's said aloud by the announcer's rules: when you'd want it aloud,
+      not in quiet, batched, repeated once. It's taken back when it's answered
+      anywhere.
+    - It already has its own push and OS notification, so the announcer never pushes
+      it again (the announcement's new `pushed`).
+    - **The run's report** (it's over) is report: said when you're around, pushed
+      when you're away.
+  - **Moved to AM6.4:**
+    - each task's machine in `run_status` (tasks have no machine until then);
+    - the check that a message moving a task to another machine is carried out. The
+      message reaches the inbox already, as any other does; the orchestrator's
+      `update_task` gains `machine` in AM6.4.
+  - **Checked by tests:**
+    - `run_status` over a real store: the summary, a named project, the latest run
+      when none is on, an unknown project;
+    - `tell_run`: your words land in the feed and inbox as yours;
+    - refused: words you didn't say, no message to check against, two runs on with
+      none named;
+    - a decision answered with an option and with your own words, and refused once
+      closed;
+    - a stopped run's note;
+    - through Duck's engine: a scripted turn calls both, with the turn's message as
+      the words to check against;
+    - the news: each decision once, taken back when answered, the report once,
+      nothing from a run that's off;
+    - the announcer: what has its own push is said, never pushed, alone or batched
+      with what isn't.
+  - **Live test owed:** "How's the autonomous run going?" in Duck's drawer against a
+    real run, and a message through Duck seen in the run's feed. Both spend Duck API
+    turns.
 
 ### Step AM6.4 — Tasks on other machines
 - **Goal:** A run's work happens at home by default, and on whichever of your
@@ -1426,6 +1481,11 @@ unless changed.
   - **The phone (from AM6.2):** each task's machine on the phone's cards and posts,
     and the machine menu there for a task that hasn't started. On the phone, move
     a queued task to another machine; the run's board shows it.
+  - **Duck (from AM6.3):** `run_status` names each task's machine that isn't home.
+    "Run the shader task on the laptop", said to Duck, reaches the run through
+    `tell_run` and is carried out with `update_task`'s `machine`. Duck runs where its
+    lease is (F6.1): its run tools read the runs on that machine's store, so a run
+    started at home must be readable by a Duck that runs elsewhere.
   - **History (from AM6.1):** each task's machine on the history board, and the
     machine of each unlanded task in the final report (`workLeft`) and the board's
     "its work is on …" line.
@@ -1510,7 +1570,7 @@ unless changed.
 - [x] AM5.3 Improvement sessions (live test owed: a real review judged, and a passing fix built and landed)
 - [x] AM6.1 History (live test owed: a finished run opened after a restart, a closed worker's transcript, a deleted picture; the machine column moved to AM6.4)
 - [x] AM6.2 The phone (live test owed: the phone against a real run; the machine menu moved to AM6.4)
-- [ ] AM6.3 Duck knows
+- [x] AM6.3 Duck knows (live test owed: Duck's drawer against a real run; the task's machine moved to AM6.4)
 - [ ] AM6.4 Tasks on other machines (default: the machine where the mode was turned on)
 - [ ] AM7.1 A first run on a small project
 - [ ] AM7.2 Normal autonomy on Workbench, and 3.0.0

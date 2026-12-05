@@ -27,6 +27,8 @@
 // - It waits for a gap: a second without your input, and Duck not speaking.
 // - Updates are batched: one announcement says everything pending, and the next
 //   comes no sooner than the batch window after it.
+// - What has a push of its own (an autonomous run's decision) is said aloud by
+//   these rules, and never pushed a second time.
 
 import { sentencesOf } from "./reader";
 
@@ -39,6 +41,9 @@ export interface Announcement {
   threadId: string;
   /** Dedupes, and answers it (`answered`): the same key replaces the pending one. */
   key: string;
+  /** Its own push went out already (a run's decision, AM6.2): it's said aloud or
+   *  not at all, never pushed again. */
+  pushed?: boolean;
 }
 
 export type SpeakWhen = "never" | "around";
@@ -293,7 +298,7 @@ export class Announcer {
     // Not said: pushed when you're away (needs_you even in quiet), held for the
     // catch-up when quiet kept it, dropped otherwise (the badge has it).
     const away = !here && phones === 0;
-    const pushed = rest.filter((a) => s.pushWhenAway && a.level !== "info" && (away || (quiet && a.level === "needs_you" && !here)));
+    const pushed = rest.filter((a) => s.pushWhenAway && !a.pushed && a.level !== "info" && (away || (quiet && a.level === "needs_you" && !here)));
     if (pushed.length) {
       const last = pushed[pushed.length - 1];
       this.d.push(last.threadId, pushed.length === 1 ? "Duck" : `Duck: ${pushed.length} updates`, batchText(pushed));
@@ -314,7 +319,8 @@ export class Announcer {
       this.d.sayOnPhones(text, last.threadId);
       ok = true;
     }
-    if (!ok && s.pushWhenAway) this.d.push(last.threadId, "Duck", text);
+    const unpushed = say.filter((a) => !a.pushed);
+    if (!ok && s.pushWhenAway && unpushed.length) this.d.push(unpushed[unpushed.length - 1].threadId, "Duck", batchText(unpushed));
     this.lastSpoken = this.now();
     this.pending = this.pending.filter((a) => !say.includes(a));
     for (const a of say) this.remember(a, now, s);

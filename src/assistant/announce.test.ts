@@ -175,6 +175,26 @@ describe("Announcer", () => {
     expect(w.pushed).toEqual(["Duck: Done while you were out."]);
   });
 
+  it("says what has a push of its own, and never pushes it again (AM6.3)", async () => {
+    const { w, a } = setup();
+    a.add({ ...needs("The Workbench run needs you.", "auto:d1"), pushed: true });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(w.said).toEqual(["The Workbench run needs you."]);
+    // Away: not pushed, alone or with news that is; its repeat isn't either.
+    w.presence = { ...w.presence, idleMs: 10 * 60_000 };
+    a.add({ ...needs("The Game run needs you.", "auto:d2"), pushed: true });
+    a.add(report("The research is done."));
+    await vi.advanceTimersByTimeAsync(10 * 60_000 + 5000);
+    expect(w.pushed).toEqual(["Duck: The research is done."]);
+    // Here but Speak off: text only, nothing pushed.
+    w.presence = { ...w.presence, idleMs: 5000 };
+    w.speakOn = false;
+    a.add({ ...needs("The Game run needs you again.", "auto:d3"), pushed: true });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(w.pushed).toHaveLength(1);
+    expect(w.said).toEqual(["The Workbench run needs you."]);
+  });
+
   it("leaves info to the badge", async () => {
     const { w, a } = setup();
     a.add({ level: "info", text: "Housekeeping ran.", threadId: "t", key: "i" });

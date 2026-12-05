@@ -127,6 +127,7 @@ import { createLander } from "../autonomous/landing";
 import { autoFileAppend, autoFileList, autoFileRead, autoFileWrite } from "../ipc/autonomous";
 import { recordTranscripts, runHistory, type RunHistory } from "../autonomous/history";
 import { decisionPush, pushDecisions } from "../autonomous/phone";
+import { runNews } from "../autonomous/duckNews";
 import { remotePushRun } from "../ipc/remote";
 import { mediaInfo, onMediaShown } from "../ipc/media";
 import { createConfig, ipcConfigStore } from "./config";
@@ -1702,6 +1703,8 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
     // Every machine's Workbench, for Duck's tools (fleet plan F3.1).
     port: fleetPort,
     fleet: fleetTools,
+    // Autonomous runs, read and told (AM6.3).
+    runs: runStore,
     gate: createPolicy({ settings: settings.get, trust, messages: s.loaded }),
     settings: settings.get,
     degraded: () => localPort.spend().then((x) => x.softReached),
@@ -1926,6 +1929,24 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
       const { title, body } = decisionPush(d, localPort.listProjects().find((p) => p.id === run.projectId)?.name ?? null);
       void remotePushRun(run.projectId, d.id, title, body).catch(() => {});
     }),
+  );
+  // A run's news is Duck's news (AM6.3): said aloud by the announcer's rules, in
+  // the thread the drawer shows (else the latest), where an answer by voice goes.
+  // Only where Duck's lease is (F6.1).
+  scope.add(
+    runNews(
+      runStore,
+      {
+        add: (n) => {
+          if (!duckHere || scope.disposed) return;
+          const v = viewing.get("desktop");
+          const threadId = v && s.thread(v.threadId) ? v.threadId : s.threads()[0]?.id;
+          if (threadId) announcer.add({ ...n, threadId });
+        },
+        answered: (key) => announcer.answered(key),
+      },
+      (run) => localPort.listProjects().find((p) => p.id === run.projectId)?.name ?? null,
+    ),
   );
   // What a run's worker shows goes to its run (AM2.2).
   const offMedia = onMediaShown((instanceId, ids) => {

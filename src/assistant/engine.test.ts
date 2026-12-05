@@ -34,6 +34,9 @@ import { createHosts } from "./hosts";
 import { PROTOCOL_VERSION } from "./protocol";
 import { startRemoteBridge } from "./remoteBridge";
 import type { AssistantRemoteInput } from "../ipc/remote";
+import { fakeRunBackend } from "../autonomous/fakeBackend.test-util";
+import { createRunStore } from "../autonomous/store";
+import { RUN_TOOLS } from "./tools/runs";
 
 type Msg = Anthropic.Beta.BetaMessage;
 type Block = Msg["content"][number];
@@ -1640,5 +1643,25 @@ describe("host-bound tools (H1)", () => {
     h.leave();
     await h.engine.settled(id2);
     expect(result(h.store.loaded(id2)[2])).toMatchObject({ is_error: true, content: expect.stringContaining("the phone disconnected") });
+  });
+});
+
+describe("Duck's run tools (AM6.3)", () => {
+  it("reach the app's runs, with the user's message to check their words against", async () => {
+    const backend = fakeRunBackend();
+    const runs = createRunStore(backend, () => backend.clock.now);
+    const run = await runs.start("p1", "Fix the save bug", false);
+    const store = createThreadStore(memoryBackend());
+    await store.load();
+    const s = scripted([
+      message([toolUse("a", "run_status", {}), toolUse("b", "tell_run", { message: "use the new format" })], "tool_use"),
+      message([text("Told it.")], "end_turn"),
+    ]);
+    const engine = createEngine({ stream: s.stream, registry: createRegistry(RUN_TOOLS), port, store, runs });
+    const id = await turn(engine, "How's the run going? And tell it to use the new format.");
+    const results = store.loaded(id)[2].content as Anthropic.Beta.BetaToolResultBlockParam[];
+    expect(results.map((r) => r.is_error)).toEqual([undefined, undefined]);
+    expect(JSON.parse(results[0].content as string).runs[0]).toMatchObject({ state: "running", brief: "Fix the save bug" });
+    expect((await runs.posts(run.id, null, 5)).find((p) => p.kind === "message")).toMatchObject({ author: "you", body: "use the new format" });
   });
 });

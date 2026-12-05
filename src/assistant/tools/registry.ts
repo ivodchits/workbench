@@ -66,6 +66,7 @@ import type { Surface } from "../protocol";
 import { isRemoteHost, type Host, type HostCaller } from "../hosts";
 import type { FleetTools } from "../fleet";
 import type { AttachmentRef } from "../attachments";
+import type { DuckRuns } from "./runs";
 
 export type Tier = "read" | "reversible" | "consequential";
 
@@ -148,6 +149,9 @@ export interface ToolContext {
   drawings?: Drawings | null;
   /** The image model (step G6); absent where there is none. */
   images?: ImageHost | null;
+  /** Autonomous runs (AM6.3): reading them and telling them; absent where there
+   *  are none. */
+  runs?: DuckRuns | null;
 }
 
 /** What `prepare` gets besides the port. */

@@ -1,0 +1,142 @@
+// AM6.3: Duck knows. "How's the run going?" from the run store as it stands, and
+// your words passed into a run's feed and inbox, only as you said them.
+
+import { describe, expect, it } from "vitest";
+
+import { fakeRunBackend } from "../../autonomous/fakeBackend.test-util";
+import { createRunStore } from "../../autonomous/store";
+import { fakePort, project, toolCtx } from "../fakePort.test-util";
+import { RUN_TOOLS, runStatus, saidBy, tellRun } from "./runs";
+import { TOOLS } from "../toolset";
+
+async function setup() {
+  const backend = fakeRunBackend();
+  const store = createRunStore(backend, () => backend.clock.now);
+  const port = fakePort({ projects: [project({ id: "p1", name: "Workbench" }), project({ id: "p2", name: "Game" })] });
+  const ctx = { ...toolCtx(port), runs: store };
+  return { backend, store, ctx };
+}
+
+type Report = {
+  runs: {
+    project: string;
+    state: string;
+    brief: string;
+    counts: Record<string, number>;
+    tasks: { title: string; state: string; chosenByRun?: boolean }[];
+    decisionsWaitingForYou: { id: string; kind: string; question: string; task?: string; options?: string[]; default?: string; byItself?: string }[];
+    latestPosts: { kind: string; by: string; text: string; task?: string }[];
+  }[];
+  note?: string;
+};
+
+describe("run_status", () => {
+  it("tells how the run that's on is going: its tasks, what waits for you, its newest posts", async () => {
+    const { store, ctx } = await setup();
+    expect(await runStatus.run({}, ctx)).toBe("There have been no autonomous runs.");
+
+    const r = await store.start("p1", "Fix the save bug\nand anything near it", false);
+    const fix = await store.putTask({ runId: r.id, title: "Fix save", source: "brief", state: "running" });
+    await store.putTask({ runId: r.id, title: "Tidy the importer", source: "plan", state: "queued" });
+    await store.putTask({ runId: r.id, title: "Old reader", source: "brief", state: "landed" });
+    await store.ask({ runId: r.id, taskId: fix.id, kind: "worker_question", question: "Keep the old format?", options: [{ label: "yes" }, { label: "no" }], defaultOption: "yes", due: Date.now() + 30 * 60_000 });
+    await store.post({ runId: r.id, taskId: fix.id, kind: "news", author: "orchestrator", body: "Fix save is halfway: the writer is done." });
+
+    const out = (await runStatus.run({}, ctx)) as Report;
+    expect(out.runs).toHaveLength(1);
+    const s = out.runs[0];
+    expect(s).toMatchObject({ project: "Workbench", state: "running", brief: "Fix the save bug" });
+    expect(s.counts).toMatchObject({ working: 1, queued: 1, landed: 1, blockedOnYou: 0 });
+    expect(s.tasks).toEqual([
+      { title: "Fix save", state: "running" },
+      { title: "Tidy the importer", state: "queued", chosenByRun: true },
+      { title: "Old reader", state: "landed" },
+    ]);
+    expect(s.decisionsWaitingForYou).toEqual([
+      expect.objectContaining({ kind: "a worker asks", question: "Keep the old format?", task: "Fix save", options: ["yes", "no"], default: "yes" }),
+    ]);
+    expect(s.decisionsWaitingForYou[0].byItself).toMatch(/^"yes" by itself at .*, in 30 min$/);
+    expect(s.latestPosts.map((p) => p.kind)).toEqual(["brief", "news"]);
+    expect(s.latestPosts[1]).toMatchObject({ by: "orchestrator", text: "Fix save is halfway: the writer is done.", task: "Fix save" });
+  });
+
+  it("names a project's run, and the latest one when none is on", async () => {
+    const { store, ctx } = await setup();
+    const r = await store.start("p2", "Make the level", false);
+    expect(await runStatus.run({ project: "workbench" }, ctx)).toBe("Workbench has never had an autonomous run.");
+    await store.act(r.id, "stop");
+    expect(((await runStatus.run({ project: "game" }, ctx)) as Report).runs[0].state).toBe("stopped");
+    await store.act(r.id, "off");
+    const out = (await runStatus.run({}, ctx)) as Report;
+    expect(out.runs[0].state).toBe("off");
+    expect(out.note).toBe("No run is on now; this is the latest one.");
+    await expect(runStatus.run({ project: "Nope" }, ctx)).rejects.toThrow('no project "Nope"');
+  });
+});
+
+describe("tell_run", () => {
+  it("puts your words in the run's feed and inbox, as yours", async () => {
+    const { backend, store, ctx } = await setup();
+    const r = await store.start("p1", "Fix the save bug", false);
+    ctx.request = "Tell the run: use the new format, and drop the old reader.";
+    const out = await tellRun.run({ message: "use the new format, and drop the old reader" }, ctx);
+    expect(out).toMatch(/^Sent to the Workbench run \(post \d+\)/);
+    const posts = await store.posts(r.id, null, 10);
+    expect(posts.find((p) => p.kind === "message")).toMatchObject({ author: "you", body: "use the new format, and drop the old reader" });
+    expect(backend.data.events.filter((e) => e.kind === "message").map((e) => (e.data as { text: string }).text)).toEqual([
+      "use the new format, and drop the old reader",
+    ]);
+  });
+
+  it("refuses what you didn't say, and a run it can't tell apart", async () => {
+    const { backend, store, ctx } = await setup();
+    await expect(tellRun.run({ message: "anything" }, ctx)).rejects.toThrow("No autonomous run is on now.");
+    await store.start("p1", "Fix the save bug", false);
+    ctx.request = "Tell the run to stop touching the importer.";
+    await expect(tellRun.run({ message: "Delete the tests." }, ctx)).rejects.toThrow("the user's own words");
+    ctx.request = null;
+    await expect(tellRun.run({ message: "stop touching the importer" }, ctx)).rejects.toThrow("the user's own words");
+    expect(backend.data.events.filter((e) => e.kind === "message")).toHaveLength(0);
+
+    await store.start("p2", "Make the level", false);
+    ctx.request = "Tell the run to stop touching the importer.";
+    await expect(tellRun.run({ message: "stop touching the importer" }, ctx)).rejects.toThrow("Several runs are on (Game, Workbench): name the project.");
+    await expect(tellRun.run({ message: "stop touching the importer", project: "Workbench" }, ctx)).resolves.toMatch(/^Sent to the Workbench run/);
+  });
+
+  it("answers an open decision with an option or your own words", async () => {
+    const { store, ctx } = await setup();
+    const r = await store.start("p1", "Fix the save bug", false);
+    const d = await store.ask({ runId: r.id, kind: "ask", question: "Keep the old format?", options: [{ label: "yes" }, { label: "no" }], defaultOption: "yes" });
+    ctx.request = "Yeah, tell it no.";
+    expect(await tellRun.run({ message: "No", decision: d.id }, ctx)).toBe('Answered "Keep the old format?" with "no" in the Workbench run.');
+    expect((await store.decisions(r.id, false)).find((x) => x.id === d.id)).toMatchObject({ state: "answered", answer: "no", answeredBy: "you" });
+    // Closed: nothing more to answer.
+    await expect(tellRun.run({ message: "yes", decision: d.id }, ctx)).rejects.toThrow("isn't waiting in the Workbench run");
+
+    const d2 = await store.ask({ runId: r.id, kind: "ask", question: "Which reader?", options: [{ label: "new" }], defaultOption: "new" });
+    ctx.request = "For the reader one, say: keep both readers until Friday.";
+    await expect(tellRun.run({ message: "keep only the old one", decision: d2.id }, ctx)).rejects.toThrow("neither");
+    await tellRun.run({ message: "keep both readers until Friday", decision: d2.id }, ctx);
+    expect((await store.decisions(r.id, false)).find((x) => x.id === d2.id)?.answer).toBe("keep both readers until Friday");
+  });
+
+  it("says a stopped run acts at Continue", async () => {
+    const { store, ctx } = await setup();
+    const r = await store.start("p1", "Fix the save bug", false);
+    await store.act(r.id, "stop");
+    ctx.request = "tell it the tests are flaky on CI";
+    expect(await tellRun.run({ message: "the tests are flaky on CI" }, ctx)).toMatch(/stopped: nothing reaches its workers until Continue\.$/);
+  });
+});
+
+describe("Duck's run tools", () => {
+  it("are Duck's, loaded up front, and the words check is whole words", () => {
+    for (const t of RUN_TOOLS) expect(TOOLS).toContain(t);
+    expect(runStatus.tier).toBe("read");
+    expect(tellRun.tier).toBe("reversible");
+    expect(saidBy("Tell it: ship it!", "ship it")).toBe(true);
+    expect(saidBy("Tell it: shipping it", "ship it")).toBe(false);
+    expect(saidBy("anything", "  ...  ")).toBe(false);
+  });
+});
