@@ -1331,3 +1331,161 @@ describe("keeping busy (AM5.2)", () => {
     );
   });
 });
+
+describe("improvement sessions (AM5.3)", () => {
+  const DAY = 24 * 60 * 60_000;
+  const toolText = (p: Params) => JSON.stringify(lastOf(p.messages).content);
+  const taste = { title: "Rename the helpers", kind: "taste", where: "src/util.ts:1", evidence: "", impact: "Reads a little better.", build: false, why: "Taste: nothing breaks." };
+  const churn = { title: "Move to classes", kind: "churn", where: "src/game.ts", evidence: "", impact: "None.", build: false, why: "Churn." };
+  const bug = {
+    title: "Save can lose data",
+    kind: "bug",
+    where: "src/save.ts:42",
+    evidence: "writeFile isn't awaited before the rename, so a crash between them leaves an empty save.",
+    impact: "A crash while saving empties the player's save.",
+    fix: "Await the write before the rename.",
+    build: true,
+    why: "A real data-loss bug on an ordinary path.",
+  };
+  const start = (focus?: string) => calls(call("start_improvement", { why: "nothing was clearly next and nobody answered what should be", ...(focus && { focus }) }));
+
+  it("starts a read-only review once a day per project: a second the same day is refused, from any run, and the next day it's allowed", async () => {
+    const s = await setup(
+      [
+        start("the save code"),
+        say("Reviewing."),
+        start(),
+        say("Not today."),
+        // A new run of the project, the same day.
+        start(),
+        say("Not today either."),
+        start(),
+        say("Reviewing again."),
+      ],
+      { quiet: true, beyond: true },
+    );
+    const runId = s.run!.id;
+    await s.store.say(runId, "nothing to do? up to you");
+    await flush();
+    const [review] = await s.store.tasks(runId);
+    expect(review).toMatchObject({ title: "Improvement review", source: "improvement", state: "running", body: "Look first at: the save code" });
+    expect(s.store.settings(runId).reviews).toEqual([{ task: review.id, day: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), judged: false }]);
+    // Its worker is told to read only and commit nothing, not a builder's prompt.
+    const prompt = (s.port.calls.find((c) => c.name === "startWorker")!.args[0] as { prompt: string }).prompt;
+    expect(prompt).toContain("This is a read-only review: change nothing.");
+    expect(prompt).toContain("Look first at: the save code");
+    expect(prompt).not.toContain("Commit your work there");
+    const posts = await s.store.posts(runId, null, 30);
+    expect(posts.find((p) => p.kind === "improvement")!.body).toBe(
+      "Started the day's improvement review: nothing was clearly next and nobody answered what should be. It only reads and reports; nothing is built unless a finding clears the bar (a real bug, fragility or risk, with evidence).",
+    );
+
+    // A second the same day.
+    await s.store.say(runId, "and another?");
+    await flush();
+    expect(toolText(s.sent[3].params)).toContain(`the project had its improvement session today already (task ${review.id}): one a day per project, so the next can start tomorrow`);
+    expect(await s.store.tasks(runId)).toHaveLength(1);
+
+    // Another run of the project, the same day: still refused.
+    await s.store.act(runId, "off");
+    await flush();
+    const next = await s.store.start("p1", "Keep the game healthy", false, { target: "main" });
+    await flush();
+    expect(toolText(s.sent[5].params)).toContain(`(task ${review.id} of run ${runId}): one a day per project`);
+    expect(await s.store.tasks(next.id)).toEqual([]);
+
+    // The next day it starts.
+    s.backend.clock.now += DAY;
+    await s.store.say(next.id, "have a look around");
+    await flush();
+    expect((await s.store.tasks(next.id)).map((t) => [t.title, t.state])).toEqual([["Improvement review", "running"]]);
+  });
+
+  it("isn't started with work queued, nor in a run that stops when its brief is done", async () => {
+    const s = await setup([start(), say("No."), start(), say("No.")], { quiet: true, beyond: true });
+    const runId = s.run!.id;
+    await s.store.putTask({ runId, title: "Step 3", source: "plan" });
+    await s.store.say(runId, "go");
+    await flush();
+    expect(toolText(s.sent[1].params)).toContain(`work is queued (\\"Step 3\\"): start it, or drop what isn't wanted, before an improvement session`);
+    expect(s.store.settings(runId).reviews).toEqual([]);
+    const s2 = await setup([start(), say("No.")], { quiet: true });
+    await s2.store.say(s2.run!.id, "go");
+    await flush();
+    expect(toolText(s2.sent[1].params)).toContain("the run stops when its brief is done: it has no improvement sessions");
+  });
+
+  it("a review with only taste-level findings changes nothing, and says so", async () => {
+    let review = "";
+    const s = await setup(
+      [
+        start(),
+        (p) => ((review = String(results(p)[0].review)), say("Reviewing.")),
+        // Taste can't be built, and the review never lands.
+        () => calls(call("judge_improvement", { task_id: review, findings: [{ ...taste, build: true, fix: "Rename them." }] }), call("land_task", { task_id: review })),
+        () => calls(call("judge_improvement", { task_id: review, findings: [taste, churn] })),
+        say("Nothing changes."),
+      ],
+      { quiet: true, beyond: true },
+    );
+    const runId = s.run!.id;
+    await s.store.say(runId, "your call");
+    await flush();
+    const t = (await s.store.tasks(runId))[0];
+    s.data.sessions!.find((x) => x.id === t.session)!.phase = "done";
+    await s.store.tell(runId, "task_done", { taskId: review, session: t.session, why: "done", summary: "Two findings: naming and structure." });
+    await flush();
+    // The event names it a review and carries the bar.
+    const ev = eventOf(s.sent[2].params);
+    expect(ev).toContain("the improvement review is done. Its findings are in its last reply");
+    expect(ev).toContain("<improvement_bar>\nA finding passes only when all of these hold");
+    const refused = toolText(s.sent[3].params);
+    expect(refused).toContain('\\"Rename the helpers\\" is taste: taste and churn never pass the bar');
+    expect(refused).toContain("is an improvement review: it only reads, and never lands");
+    expect(s.landed).toEqual([]);
+
+    // Judged: nothing queued, the review closed, the worker ended, the findings kept.
+    const tasks = await s.store.tasks(runId);
+    expect(tasks.map((x) => [x.title, x.state])).toEqual([["Improvement review", "landed"]]);
+    expect(s.store.settings(runId).reviews[0].judged).toBe(true);
+    expect(s.port.calls.filter((c) => c.name === "stopSession").map((c) => c.args[0])).toEqual([t.session]);
+    const day = s.store.settings(runId).reviews[0].day;
+    expect(s.files.get(`${runId}/improvement-${day}.md`)).toContain("## 1. Rename the helpers: didn't pass\n- Kind: taste");
+    const last = (await s.store.posts(runId, null, 30)).filter((p) => p.kind === "improvement").pop()!;
+    expect(last.body).toBe(
+      `The improvement review found 2 things of taste and churn only, and none cleared the bar (a real bug, fragility or risk, with evidence). Nothing changes. Every finding is in improvement-${day}.md.`,
+    );
+  });
+
+  it("builds only what clears the bar, each posted with what and why", async () => {
+    let review = "";
+    const s = await setup(
+      [
+        start(),
+        (p) => ((review = String(results(p)[0].review)), say("Reviewing.")),
+        () => calls(call("judge_improvement", { task_id: review, findings: [bug, taste] })),
+        say("Queued the fix."),
+      ],
+      { quiet: true, beyond: true },
+    );
+    const runId = s.run!.id;
+    await s.store.say(runId, "your call");
+    await flush();
+    const t = (await s.store.tasks(runId))[0];
+    s.data.sessions!.find((x) => x.id === t.session)!.phase = "done";
+    await s.store.tell(runId, "task_done", { taskId: review, session: t.session, why: "done", summary: "" });
+    await flush();
+    const tasks = await s.store.tasks(runId);
+    expect(tasks.map((x) => [x.title, x.source, x.state])).toEqual([
+      ["Improvement review", "improvement", "landed"],
+      ["Save can lose data", "improvement", "queued"],
+    ]);
+    expect(tasks[1].body).toContain("Evidence: writeFile isn't awaited before the rename");
+    const posts = (await s.store.posts(runId, null, 30)).filter((p) => p.kind === "improvement").map((p) => p.body);
+    expect(posts).toContain(
+      'Building an improvement: "Save can lose data", a bug at src/save.ts:42. A crash while saving empties the player\'s save. Why it passed: A real data-loss bug on an ordinary path.',
+    );
+    const day = s.store.settings(runId).reviews[0].day;
+    expect(lastOf(posts)).toBe(`The improvement review is judged: 1 of 2 findings cleared the bar and is queued. The other 1 didn't; every finding is in improvement-${day}.md.`);
+  });
+});

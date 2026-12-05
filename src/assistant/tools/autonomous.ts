@@ -12,6 +12,8 @@
 // - **The record:** search_run (AM5.1), for what a new thread's briefing left out.
 // - **The run:** finish_run, set_brain (AM3.2) and set_limits (AM5.2), on your
 //   words only.
+// - **Improvement (AM5.3):** start_improvement, the day's read-only review, and
+//   judge_improvement, which holds its findings to the bar (`improve.ts`).
 //
 // While the run is stopped nothing reaches a worker: send_to_worker drafts what
 // Continue sends that worker (AM5.2, `scheduler.ts`).
@@ -28,6 +30,17 @@ import type { GrepHit } from "../../ipc/git";
 import type { Decision, Post, Run, Task } from "../../ipc/autonomous";
 import { CORRECTION_MAX, STANDING_MAX, type RunSettings } from "../../autonomous/settings";
 import { BUSY_STATES, chosenMax, REPORT, workLeft, YOURS } from "../../autonomous/scheduler";
+import {
+  barRefusal,
+  buildBody,
+  FINDING_KINDS,
+  findingsText,
+  localDay,
+  nothingPassedText,
+  REVIEW_TITLE,
+  reviewOf,
+  reviewOn,
+} from "../../autonomous/improve";
 import { pastPauseLine } from "../../autonomous/limits";
 import type { RateLimits } from "../../ipc/usageLimits";
 import { allPosts } from "../../autonomous/rotation";
@@ -189,6 +202,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       const limits = (await host.limits?.().catch(() => null)) ?? null;
       const line = pastPauseLine(limits, now(), settings.ignoreLimits);
       const chosen = chosenMax(settings, limits, now());
+      const reviewed = reviewOn(store.runs(run.projectId), run.projectId, localDay(now()));
       return {
         run: { id: run.id, state: run.state, brief: run.brief, stopsWhenBriefDone: run.stopWhenDone, project: projectOf(host, run).name },
         settings: {
@@ -200,6 +214,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
           ...(chosen.why && { chosenWorkThrottled: { max: chosen.max, why: chosen.why } }),
           ignoreLimits: settings.ignoreLimits,
           ...(line && { pausedForLimits: { why: line.why, until: new Date(line.until).toISOString() } }),
+          improvementToday: run.stopWhenDone ? "none: the run stops when its brief is done" : reviewed ? `used (task ${reviewed.review.task}${reviewed.run.id === run.id ? "" : ` of run ${reviewed.run.id}`})` : "available",
           workerModel: settings.model,
           workerEffort: settings.effort,
           resources: settings.resources,
@@ -486,6 +501,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       sessionOf(t);
       if (!t.branch) throw new Error(`"${t.title}" has no branch to land`);
       if (t.state !== "running" && t.state !== "blocked") throw new Error(`"${t.title}" is ${t.state}`);
+      if (reviewOf(store.settings(run.id), t.id)) throw new Error(`"${t.title}" is an improvement review: it only reads, and never lands. Judge its findings with judge_improvement.`);
       host.land(run.id, t.id);
       return { landing: t.id, note: "its outcome comes back as an event" };
     },
@@ -863,6 +879,116 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     },
   });
 
+
+  const startImprovement = defineTool({
+    name: "start_improvement",
+    description:
+      "Start the day's improvement session: a read-only review worker looks through the project for real bugs, fragility and risk, and reports each finding with its evidence. Nothing is built until you judge its findings with judge_improvement. Only when the run goes past its brief, nothing is queued, and the user left the next-task question unanswered. At most one a day per project, every run of it counting: refused after that.",
+    schema: z.object({
+      why: z.string().min(1).max(500).describe("Why now, for the feed: that nothing was clearly next and the question went unanswered."),
+      focus: z.string().max(2000).optional().describe("Where to look first (an area, a fragile part the docs name, recent changes); the whole project when left out."),
+    }),
+    tier: "reversible",
+    timeoutMs: 180_000,
+    async run({ why, focus }, ctx) {
+      const run = runOf(host, ctx.threadId);
+      if (run.state !== "running") throw new Error(`the run is ${run.state === "paused" ? "stopped" : run.state}: nothing new starts`);
+      if (run.stopWhenDone) throw new Error("the run stops when its brief is done: it has no improvement sessions");
+      const day = localDay(now());
+      const had = reviewOn(store.runs(run.projectId), run.projectId, day);
+      if (had)
+        throw new Error(
+          `the project had its improvement session today already (task ${had.review.task}${had.run.id === run.id ? "" : ` of run ${had.run.id}`}): one a day per project, so the next can start tomorrow`,
+        );
+      const queued = (await store.tasks(run.id)).filter((t) => t.state === "queued");
+      if (queued.length)
+        throw new Error(`work is queued (${queued.slice(0, 5).map((t) => `"${t.title}"`).join(", ")}): start it, or drop what isn't wanted, before an improvement session`);
+      const t = await store.putTask({ runId: run.id, title: REVIEW_TITLE, body: focus?.trim() ? `Look first at: ${focus.trim()}` : "", source: "improvement", state: "queued" });
+      // Recorded before it starts: its worker gets the reviewer's prompt.
+      await store.setSettings(run.id, { reviews: [...store.settings(run.id).reviews, { task: t.id, day, judged: false }] });
+      let started: Task;
+      try {
+        started = (await host.startWorker(run.id, t.id, null)).task;
+      } catch (e) {
+        // It didn't start: the day's allowance isn't spent.
+        await store.setSettings(run.id, { reviews: store.settings(run.id).reviews.filter((r) => r.task !== t.id) });
+        await store.putTask({ id: t.id, runId: run.id, title: t.title, source: t.source, state: "dropped", ended: now() });
+        throw e;
+      }
+      await store.post({
+        runId: run.id,
+        taskId: t.id,
+        kind: "improvement",
+        author: "orchestrator",
+        body: `Started the day's improvement review: ${why.trim().replace(/[.\s]+$/, "")}. It only reads and reports; nothing is built unless a finding clears the bar (a real bug, fragility or risk, with evidence).`,
+      });
+      return { review: t.id, session: started.session, note: "when its task_done comes, read its findings (read_worker_tail) and judge every one with judge_improvement" };
+    },
+  });
+
+  const finding = z.object({
+    title: z.string().min(1).max(200),
+    kind: z.enum(FINDING_KINDS).describe("What it is, by your judgment, not only the reviewer's: bug, fragility, risk, taste or churn."),
+    where: z.string().max(500).describe("File and line."),
+    evidence: z.string().max(4000).describe("What shows it: the code path, a failing case, a test or a log."),
+    impact: z.string().max(2000).describe("What happens because of it, and to whom."),
+    fix: z.string().max(4000).optional().describe("The smallest change that fixes it (needed to build it)."),
+    build: z.boolean().describe("It clears the bar: build it."),
+    why: z.string().min(1).max(1000).describe("Why it clears the bar or doesn't."),
+  });
+
+  const judgeImprovement = defineTool({
+    name: "judge_improvement",
+    description:
+      "Judge an improvement review's findings against the bar, once its reviewer is done: every finding it reported, each with your verdict. Only a real bug, fragility or risk with evidence, a fix and an impact worth a change passes (build: true); taste and churn never do, and when in doubt it doesn't. Each passing finding becomes a queued task, posted with what and why; when none passes, nothing changes and the feed says so. The review closes (it never lands) and every finding is kept in the run folder.",
+    schema: z.object({
+      task_id: taskId,
+      findings: z.array(finding).max(30).describe("Every finding the review reported, judged; empty when it found nothing."),
+    }),
+    tier: "reversible",
+    async run({ task_id, findings }, ctx) {
+      const run = runOf(host, ctx.threadId);
+      const t = await taskOf(host, run, task_id);
+      const review = reviewOf(store.settings(run.id), t.id);
+      if (!review) throw new Error(`"${t.title}" isn't an improvement review`);
+      if (review.judged) throw new Error(`"${t.title}" was judged already`);
+      if (t.session && host.port.listSessions().find((s) => s.id === t.session)?.phase === "working")
+        throw new Error(`"${t.title}"'s reviewer is still working: judge its findings once its task_done comes`);
+      const refused = findings.map(barRefusal).filter((w): w is string => w !== null);
+      if (refused.length) throw new Error(`${refused.join("; ")}. Set build: false for those, or give what's missing.`);
+
+      // The review closes without landing: its branch never reaches the target.
+      if (t.session) {
+        if ((host.autopilot.get(t.session)?.state ?? "stopped") !== "stopped") host.autopilot.stop(t.session, "its review was judged");
+        host.port.stopSession(t.session);
+      }
+      if (!FINISHED.has(t.state)) await store.putTask({ id: t.id, runId: run.id, title: t.title, source: t.source, state: "landed", ended: now() });
+      await store.setSettings(run.id, { reviews: store.settings(run.id).reviews.map((r) => (r.task === t.id ? { ...r, judged: true } : r)) });
+      const name = `improvement-${review.day}.md`;
+      const record = await host.files.write(run.id, name, findingsText(review.day, t, findings));
+
+      const passed = findings.filter((f) => f.build);
+      const built: string[] = [];
+      for (const f of passed) {
+        const task = await store.putTask({ runId: run.id, title: f.title.trim(), body: buildBody(f), source: "improvement", state: "queued" });
+        built.push(task.id);
+        await store.post({
+          runId: run.id,
+          taskId: task.id,
+          kind: "improvement",
+          author: "orchestrator",
+          body: `Building an improvement: "${task.title}", a ${f.kind} at ${f.where.trim()}. ${f.impact.trim().replace(/[.\s]+$/, "")}. Why it passed: ${f.why.trim()}`,
+        });
+      }
+      const skipped = findings.length - passed.length;
+      const body = passed.length
+        ? `The improvement review is judged: ${passed.length} of ${findings.length} finding${findings.length === 1 ? "" : "s"} cleared the bar and ${passed.length === 1 ? "is" : "are"} queued.${skipped ? ` The other ${skipped} didn't; every finding is in ${name}.` : ""}`
+        : `${nothingPassedText(findings)}${findings.length ? ` Every finding is in ${name}.` : ""}`;
+      await store.post({ runId: run.id, taskId: t.id, kind: "improvement", author: "orchestrator", body });
+      return { judged: t.id, built, skipped, record, ...(built.length ? { note: "the passing findings are queued: start_worker them (Workbench starts the next after a minute)" } : { note: "nothing changes" }) };
+    },
+  });
+
   return [
     runState,
     addTask,
@@ -890,5 +1016,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     finishRun,
     setBrain,
     setLimits,
+    startImprovement,
+    judgeImprovement,
   ] as ToolDef[];
 }

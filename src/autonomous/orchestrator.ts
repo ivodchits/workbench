@@ -22,6 +22,7 @@ import type { RateLimits } from "../ipc/usageLimits";
 import { pastPauseLine, shepherdLimits } from "./limits";
 import { startScheduler } from "./scheduler";
 import { startDecisionKeeper } from "./decisions";
+import { IMPROVEMENT_GUIDE, reviewOf, reviewPrompt } from "./improve";
 import { AUTONOMOUS_PURPOSE, createPump, createRunMeter, defaultLater, type ProjectFacts, type Pump } from "./pump";
 import { startShepherd } from "./shepherd";
 import type { RunStore } from "./store";
@@ -99,13 +100,17 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
   const { store, port, autopilot } = deps;
   const now = deps.now ?? Date.now;
 
+  /** `config/improvement.md` as it stands, else the built-in guide (AM5.3). */
+  const guide = async () => (await deps.config?.current().catch(() => null))?.prompts.improvement ?? IMPROVEMENT_GUIDE;
+
   async function startWorker(runId: string, taskId: string, steps: PlanStep[] | null) {
     const before = (await store.tasks(runId)).find((t) => t.id === taskId);
     if (!before) throw new Error(`no task ${taskId}`);
-    const { target, ignoreLimits } = store.settings(runId);
-    const task = await startTaskWorker({ store, port, now, ...(deps.limits && { limits: deps.limits }) }, runId, taskId, {
-      prompt: workerPrompt(before, taskBranch(runId, taskId), target),
-    });
+    const settings = store.settings(runId);
+    const { target, ignoreLimits } = settings;
+    // An improvement review's worker only reads, and reports its findings.
+    const prompt = reviewOf(settings, taskId) ? reviewPrompt(before, await guide()) : workerPrompt(before, taskBranch(runId, taskId), target);
+    const task = await startTaskWorker({ store, port, now, ...(deps.limits && { limits: deps.limits }) }, runId, taskId, { prompt });
     // The shepherd comes once the session is up; a failure is the run's to hear.
     void startShepherd({ autopilot, port, now }, task, { steps, ignoreLimits: shepherdLimits(ignoreLimits) }).catch(async (e: unknown) => {
       const why = e instanceof Error ? e.message : String(e);
@@ -192,6 +197,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     turn: meter.turn,
     brain: brainOf,
     notebook: (runId) => deps.files.read(runId, NOTEBOOK),
+    guide,
     later: deps.later,
     now,
   });

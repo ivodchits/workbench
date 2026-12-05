@@ -7,6 +7,14 @@ export type Brain = "auto" | "api" | "subscription";
 export type BrainNow = "api" | "subscription";
 export type WorkerEffort = "medium" | "high";
 
+/** An improvement review on its run (AM5.3): its task, the local day it started
+ *  (`YYYY-MM-DD`), and whether its findings were judged. */
+export interface Review {
+  task: string;
+  day: string;
+  judged: boolean;
+}
+
 export interface RunSettings {
   /** Workers for the work the run chose (plans beyond the brief, proposals). */
   workers: number;
@@ -46,10 +54,12 @@ export interface RunSettings {
   /** What Continue sends each worker, by task, drafted while the run is stopped
    *  (AM5.2); the rest get "carry on". */
   corrections: Record<string, string>;
+  /** The run's improvement reviews (AM5.3): one a day per project, across runs. */
+  reviews: Review[];
 }
 
 /** The settings the run keeps for itself, never set from outside. */
-const OWN: readonly (keyof RunSettings)[] = ["slots", "target", "brainNow", "standing", "rotateNext", "rotations", "corrections"];
+const OWN: readonly (keyof RunSettings)[] = ["slots", "target", "brainNow", "standing", "rotateNext", "rotations", "corrections", "reviews"];
 
 /** A change asked for from the view, the phone or the feed: the run's own
  *  bookkeeping left out. */
@@ -76,6 +86,7 @@ export const DEFAULT_SETTINGS: RunSettings = {
   rotateNext: false,
   rotations: 0,
   corrections: {},
+  reviews: [],
 };
 
 /** A correction's most, and the most tasks with one. */
@@ -88,6 +99,20 @@ function corrections(raw: unknown, fallback: Record<string, string>): Record<str
   for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, CORRECTIONS_MAX))
     if (k.length <= 64 && typeof v === "string" && v.trim()) out[k] = v.slice(0, CORRECTION_MAX);
   return out;
+}
+
+/** At most this many reviews are kept on a run. */
+const REVIEWS_MAX = 60;
+
+function reviews(raw: unknown, fallback: Review[]): Review[] {
+  if (!Array.isArray(raw)) return fallback;
+  const out: Review[] = [];
+  for (const v of raw) {
+    const r = (v ?? {}) as Partial<Record<keyof Review, unknown>>;
+    if (typeof r.task === "string" && r.task && r.task.length <= 64 && typeof r.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.day))
+      out.push({ task: r.task, day: r.day, judged: r.judged === true });
+  }
+  return out.slice(-REVIEWS_MAX);
 }
 
 /** At most this many standing instructions. */
@@ -131,5 +156,6 @@ export function runSettings(raw: unknown, base: RunSettings = DEFAULT_SETTINGS):
     rotateNext: typeof r.rotateNext === "boolean" ? r.rotateNext : base.rotateNext,
     rotations: Math.round(clamp(r.rotations, 0, 1_000_000, base.rotations)),
     corrections: corrections(r.corrections, base.corrections),
+    reviews: reviews(r.reviews, base.reviews),
   };
 }

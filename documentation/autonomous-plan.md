@@ -1,6 +1,6 @@
 # Autonomous mode — Design and Development Plan
 
-> **Status: design agreed (2026-12-05); AM1.1–AM5.2 built (2026-12-05).** The three big
+> **Status: design agreed (2026-12-05); AM1.1–AM5.3 built (2026-12-05).** The three big
 > questions are settled (see "Settled decisions"). The proposed defaults stand unless
 > changed.
 
@@ -1175,6 +1175,60 @@ unless changed.
 - **Key files:** `src/autonomous/improve.ts` (new), `config/improvement.md` (new).
 - **Done when:** a second improvement on the same day is refused. A review with only
   taste-level findings changes nothing and says so.
+- **Built (2026-12-05):**
+  - **`config/improvement.md`**, a new Duck config file (seeded, editable, followed
+    like the prompts; Rust's list has it too). It has two parts:
+    - **"## The review":** what the reviewer is told. It's read-only: no edits, no
+      commits, nothing run that writes. It looks for real bugs, fragility and
+      risk, never taste, and gives every finding a kind, a place, evidence, an
+      impact and the smallest fix.
+    - **"## The bar":** what a finding must meet to be built.
+
+    A file missing either part is refused and the built-in default (in
+    `autonomous/improve.ts`) is used.
+  - **`start_improvement`** (the orchestrator's tool):
+    - **The daily allowance:** one a day per project, by local day. Every run of
+      the project counts: the review is recorded on its run (`reviews`, the run's
+      own setting). A start that fails doesn't spend it.
+    - **Refused:** with work queued, and in a run that stops when its brief is done.
+    - **The worker** gets the reviewer's prompt instead of a builder's, plus a
+      focus when one is given. The start is posted.
+  - **The review never lands.** `land_task` refuses it. Its `task_done` event says
+    it's a review and carries the bar from the config file.
+  - **`judge_improvement`:** every finding with the orchestrator's verdict.
+    - **The bar's checkable part, in code:** taste and churn never build, and a
+      finding that builds needs evidence, a place and a fix.
+    - **Each passing finding** becomes a queued `improvement` task. The task's body
+      holds the evidence, the fix, why it passed, and "nothing else". A post says
+      what and why.
+    - **Nothing passing** queues nothing, and the feed says so ("… of taste and
+      churn only, and none cleared the bar … Nothing changes").
+    - **Either way:** the review closes as landed with nothing to land, its worker
+      ends (the session stays), and every finding with its verdict is written to
+      `improvement-<day>.md` in the run folder.
+  - **The trigger** follows the design. On `idle`, with nothing clearly next, the
+    orchestrator asks you what's next, offering the review as the default. If
+    nobody answers, it starts the review. The prompt and the `idle` event say so,
+    and `run_state` shows `improvementToday`.
+  - **The feed** has an "improvement" tag.
+  - **Checked by tests:**
+    - Unit tests (`improve.test.ts`): the guide's parts and its refusal, the
+      reviewer's prompt, the allowance by local day across runs, the bar's checks,
+      the passing task's body, the feed's lines and the record.
+    - With the whole orchestrator (`orchestrator.test.ts`, "improvement
+      sessions"):
+      - a second review the same day is refused, in the same run and in a new run
+        of the project, and the next day it starts;
+      - it isn't started with work queued, or in a run that stops when done;
+      - a taste-only review changes nothing and says so: taste with build is
+        refused, `land_task` is refused, nothing is queued, and the review is
+        closed and kept;
+      - a bug that clears the bar is queued with its post, and the taste beside it
+        isn't.
+  - **Not checked in the dev app:** the "improvement" tag. It's one entry in the
+    same tag map as "limits", which was.
+  - **Live test owed:** a real review on a real project, its findings judged, and a
+    passing fix built and landed.
 
 ## Phase AM6 — Everywhere
 
@@ -1336,7 +1390,7 @@ unless changed.
 - [x] AM4.2 The feed and the composer (live test owed: a real overrule reaching a worker, a real pasted image read by a worker, the unread marks)
 - [x] AM5.1 The ledger and rotation (live test owed: a real run rotating by size)
 - [x] AM5.2 Keeping busy (live test owed: the one-minute rule, Stop/Continue with a correction, the finish, the throttle under real limits)
-- [ ] AM5.3 Improvement sessions
+- [x] AM5.3 Improvement sessions (live test owed: a real review judged, and a passing fix built and landed)
 - [ ] AM6.1 History
 - [ ] AM6.2 The phone
 - [ ] AM6.3 Duck knows

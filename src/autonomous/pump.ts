@@ -42,6 +42,7 @@ import { asksHard } from "../assistant/routing";
 import type { Decision, Run, RunEvent, Task } from "../ipc/autonomous";
 import type { UsageRecord } from "../ipc/assistant";
 import { promptOrigin } from "./decisions";
+import { guideParts, IMPROVEMENT_GUIDE } from "./improve";
 import { briefFilesText, eventFiles, messageText } from "./inbox";
 import { briefingText } from "./briefing";
 import { handoffText, rotationDue, runRecord, SIZE_WHY } from "./rotation";
@@ -96,6 +97,8 @@ export interface PumpDeps {
   brain?(run: Run): Promise<RunBrainChoice>;
   /** The run's notebook, for a new thread's briefing. */
   notebook?(runId: string): Promise<string | null>;
+  /** `config/improvement.md` as it stands: an improvement review's bar (AM5.3). */
+  guide?(): Promise<string>;
   later?: (ms: number, fn: () => void) => () => void;
   now?: () => number;
 }
@@ -143,8 +146,14 @@ const report = (text: unknown) => {
   return t ? `\n<worker_report untrusted>\n${fence(cut(t, 3000), "worker_report")}\n</worker_report>` : "";
 };
 
+/** The run's improvement reviews being judged, and the bar they're held to (AM5.3). */
+export interface ReviewFacts {
+  ids: ReadonlySet<string>;
+  bar: string;
+}
+
 /** One event, as the orchestrator reads it. */
-export function eventText(e: RunEvent, tasks: readonly Task[], decisions: readonly Decision[]): string {
+export function eventText(e: RunEvent, tasks: readonly Task[], decisions: readonly Decision[], reviews?: ReviewFacts): string {
   const d = (e.data ?? {}) as Record<string, unknown>;
   const t = tasks.find((x) => x.id === d.taskId);
   const task = t ? `Task "${t.title}" (${t.id})` : d.taskId ? `Task ${str(d.taskId)}` : "A task";
@@ -194,6 +203,11 @@ export function eventText(e: RunEvent, tasks: readonly Task[], decisions: readon
     case "worker_stopped":
       return `[${at}] ${task}: its shepherd stopped (${str(d.why)}).${report(d.summary)}`;
     case "task_done":
+      if (t && reviews?.ids.has(t.id))
+        return `[${at}] ${task}: the improvement review is done. Its findings are in its last reply (read_worker_tail, with enough items to hold them all). Judge every one with judge_improvement against the bar; it never lands.
+<improvement_bar>
+${fence(reviews.bar, "improvement_bar")}
+</improvement_bar>${report(d.summary)}`;
       return `[${at}] ${task}: its plan is done.${report(d.summary)}`;
     case "worker_waiting":
       return `[${at}] ${task}: its shepherd is waiting on the subscription's limits (${str(d.why)}).`;
@@ -212,7 +226,7 @@ export function eventText(e: RunEvent, tasks: readonly Task[], decisions: readon
     case "worker_started":
       return `[${at}] ${task}: Workbench started its worker, as ${str(d.why)} (the one-minute rule: keep the queue in the order you want).`;
     case "idle":
-      return `[${at}] No worker is busy${Array.isArray(d.waiting) && d.waiting.length ? " but those waiting on the user" : ""}, and nothing queued can start. Queue the next work: the brief's open tasks, then the project's plans in their order, then your proposals (choose_next_task when the choice is the user's).`;
+      return `[${at}] No worker is busy${Array.isArray(d.waiting) && d.waiting.length ? " but those waiting on the user" : ""}, and nothing queued can start. Queue the next work: the brief's open tasks, then the project's plans in their order, then your proposals (choose_next_task when the choice is the user's). When nothing is clearly next, ask the user what is, offering the day's improvement review as the default (start_improvement if they don't answer).`;
     case "brief_done":
       return `[${at}] Every task of the brief is over (landed, dropped or failed) and the run stops when its brief is done: call finish_run with your report now. If you don't, Workbench turns the run off with its own report in 15 minutes.`;
     case "limits":
@@ -376,7 +390,11 @@ export function createPump(deps: PumpDeps): Pump {
         const where = choice.backend === "subscription" ? "your thinking moved to the user's Claude subscription" : "your thinking moved back to the API";
         parts.push(briefingText(run, project, record, moving ? `${where} (${choice.why})` : SIZE_WHY));
       }
-      for (const e of events) parts.push(eventText(e, tasks, decisions));
+      // An improvement review that's done comes with the bar it's judged by.
+      const judging = new Set(store.settings(runId).reviews.filter((r) => !r.judged).map((r) => r.task));
+      const reviewDone = events.some((e) => e.kind === "task_done" && judging.has(str((e.data as Record<string, unknown> | null)?.taskId)));
+      const reviews = reviewDone ? { ids: judging, bar: guideParts((await deps.guide?.().catch(() => null)) ?? IMPROVEMENT_GUIDE).bar } : undefined;
+      for (const e of events) parts.push(eventText(e, tasks, decisions, reviews));
       if (!events.length) {
         const live = tasks.filter((t) => t.state === "running" || t.state === "blocked" || t.state === "landing").length;
         const open = decisions.filter((d) => d.state === "open").length;

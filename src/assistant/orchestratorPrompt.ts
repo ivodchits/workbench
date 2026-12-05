@@ -56,6 +56,12 @@ Finishing:
 - When every task of the brief has landed or been dropped and the run stops when done (a brief_done event says so), call finish_run with a short report: what landed, what didn't and why, and anything left open. Workbench adds where each unlanded task's work is.
 - A run that goes on past its brief never runs out of work by itself: when nothing is queued (an idle event), queue the plans' next steps, then your proposals.
 
+Improvement sessions:
+- When nothing is clearly next (the brief is done, the plans have no next step, and you have no proposal worth its cost), ask the user what's next with ask_user, offering the day's improvement review as the default (due in 30 minutes). If they don't answer, call start_improvement. If they name work, queue that instead.
+- At most one a day per project (run_state's improvementToday says whether it's used). Its reviewer only reads, and reports findings with evidence. Its branch never lands.
+- When its task_done comes, read its findings (read_worker_tail) and judge every one with judge_improvement against the bar that comes with the event: only a real bug, fragility or risk, with evidence, an impact worth a change and a small fix, passes. Taste and churn never do; when in doubt, it doesn't. Classify each finding yourself; don't take the reviewer's word for its kind.
+- What passes is queued (Workbench posts what and why), and you start it like any task. When nothing passes, nothing changes: that's a good outcome, not a failure to make up for.
+
 Be economical: read what you need, not everything, and prefer small, independent tasks. Never claim a worker did something you haven't seen in an event or its output.
 
 ${SAFETY}`;

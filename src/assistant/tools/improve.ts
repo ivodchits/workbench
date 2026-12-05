@@ -33,6 +33,7 @@ const DEFAULT_TEXT: Record<ConfigFile, string> = {
   "system.md": DEFAULT_PROMPTS.system,
   "voice.md": DEFAULT_PROMPTS.voice,
   "orchestrator.md": DEFAULT_PROMPTS.orchestrator,
+  "improvement.md": DEFAULT_PROMPTS.improvement,
 };
 
 const configSchema = z.object({
