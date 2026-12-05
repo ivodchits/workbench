@@ -973,6 +973,12 @@ pub async fn assistant_attach_data(app: AppHandle, id: String, name: String, kin
         .map_err(|e| e.to_string())?
 }
 
+/// Which of `files` (id, name) are still on disk (a past run's media, AM6.1).
+#[tauri::command]
+pub fn assistant_attach_present(app: AppHandle, files: Vec<(String, String)>) -> Result<Vec<String>, String> {
+    Ok(attachments::present(&attachments_root(&app)?, &files))
+}
+
 /// Copy attachments into a task folder's `inputs/`; returns the names written.
 #[tauri::command]
 pub fn assistant_attach_inputs(app: AppHandle, workspace: String, folder: String, files: Vec<(String, String)>) -> Result<Vec<String>, String> {

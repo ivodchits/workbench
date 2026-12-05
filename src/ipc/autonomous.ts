@@ -152,5 +152,7 @@ export const autoFileWrite = (runId: string, name: string, text: string): Promis
   invoke("assistant_auto_file_write", { runId, name, text });
 export const autoFileAppend = (runId: string, name: string, text: string): Promise<string> =>
   invoke("assistant_auto_file_append", { runId, name, text });
+/** The names of the run folder's files (AM6.1). */
+export const autoFileList = (runId: string): Promise<string[]> => invoke("assistant_auto_file_list", { runId });
 export const autoFileRead = (runId: string, name: string): Promise<string | null> =>
   invoke("assistant_auto_file_read", { runId, name });

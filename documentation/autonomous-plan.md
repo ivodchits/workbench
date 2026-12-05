@@ -1,6 +1,6 @@
 # Autonomous mode — Design and Development Plan
 
-> **Status: design agreed (2026-12-05); AM1.1–AM5.3 built (2026-12-05).** The three big
+> **Status: design agreed (2026-12-05); AM1.1–AM6.1 built (2026-12-05).** The three big
 > questions are settled (see "Settled decisions"). The proposed defaults stand unless
 > changed.
 
@@ -1242,6 +1242,53 @@ unless changed.
   - A finished run's feed, decisions and media reopen after a restart.
   - A past run's tasks show the machine each ran on, and unlanded work on another
     machine is listed with that machine (a test, once AM6.4 is in).
+- **Built (2026-12-05):**
+  - **In place of the decision panel:** once a run is off, the left panel is its
+    history (`History.tsx`), with three tabs.
+    - **Board:** every task, with what's left first. Each shows:
+      - its state, where it came from, when it ran, and its model and effort;
+      - for work that didn't land, "its work is on <branch> in <slot>";
+      - its worker's decisions log, opened in place;
+      - its transcript.
+    - **Decisions:** every decision the run put, closed ones too, with its media
+      and how it ended: you answered, the run decided, nobody answered and the
+      default applied, or withdrawn.
+    - **Files:** the run folder's files, named for people: the final report first,
+      then the notebook, the improvement reviews, the decisions logs and the plans.
+      Each is read when opened.
+  - **Transcripts** open read-only in the panel (`PastTranscript.tsx`), read by the
+    worker's Claude Code session id through the console's own feed and renderer. So
+    a transcript opens whether or not the worker's session is still in the dock.
+    The id is kept on the run (`settings.transcripts`, the run's own) whenever one
+    of its tasks changes, and for every task when the run turns off
+    (`recordTranscripts`). A transcript no longer on disk says so.
+  - **Media:** a post's or a decision's file that's gone from disk shows as gone
+    from the start, in the feed and in the decisions, rather than failing when
+    opened.
+  - **Protocol:** `auto.history` answers with every decision, the folder's file
+    names, each worker's session and transcript, and the media that's gone.
+    `auto.file` answers with one file's text. On Duck's side, `history.ts` gathers
+    them, from two new commands: the run folder's file list and which attachments
+    are still on disk. The port's `SessionRef` gains `transcript`.
+  - **Moved to AM6.4:** each task's machine on the board and in the report. The
+    task records have no machine until AM6.4's migration adds one. The report
+    already lists unlanded work with its slot and branch.
+  - **Checked by tests:**
+    - a finished run's feed, every decision and its media come back after a
+      restart (the fake backend restarted under a new store);
+    - a closed worker's transcript is the one recorded on the run, a live one its
+      session's current one, and the media gone from disk is named;
+    - transcripts are recorded as tasks change and again at turn-off (a /clear
+      since is caught);
+    - the board's order and "where its work is", the decisions' outcomes and the
+      files' names;
+    - the run folder's list (Rust), which leaves out anything that can't be a run
+      file, and the attachments' presence.
+  - **Not checked in the dev app:** the history panel itself. Opening a past run
+    takes a click in the app, which isn't scripted while the desktop may be in use.
+  - **Live test owed:** open a finished run after a restart, and read its board,
+    decisions, files, a transcript (one whose session was closed too) and a picture
+    that was deleted.
 
 ### Step AM6.2 — The phone
 - **Goal:** Answer decisions and read the feed away from the desk.
@@ -1312,6 +1359,9 @@ unless changed.
     machine.
   - **Shown:** `@machine` beside a task's title (feed, cards, rail divider), the
     machine in its start post, and "waits for the laptop" while it waits.
+  - **History (from AM6.1):** each task's machine on the history board, and the
+    machine of each unlanded task in the final report (`workLeft`) and the board's
+    "its work is on …" line.
 - **Key files:** `src/autonomous/workers.ts`, `src/autonomous/landing.ts`,
   `src/assistant/port.fleet.ts`, the fleet host's serve list,
   `src-tauri/src/fleet/files.rs`, `src-tauri/src/assistant/autonomous/store.rs`
@@ -1391,7 +1441,7 @@ unless changed.
 - [x] AM5.1 The ledger and rotation (live test owed: a real run rotating by size)
 - [x] AM5.2 Keeping busy (live test owed: the one-minute rule, Stop/Continue with a correction, the finish, the throttle under real limits)
 - [x] AM5.3 Improvement sessions (live test owed: a real review judged, and a passing fix built and landed)
-- [ ] AM6.1 History
+- [x] AM6.1 History (live test owed: a finished run opened after a restart, a closed worker's transcript, a deleted picture; the machine column moved to AM6.4)
 - [ ] AM6.2 The phone
 - [ ] AM6.3 Duck knows
 - [ ] AM6.4 Tasks on other machines (default: the machine where the mode was turned on)

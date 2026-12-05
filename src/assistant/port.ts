@@ -95,6 +95,9 @@ export interface SessionRef {
   /** Which of the user's Workbench machines runs it (fleet plan F3.1); set only
    *  when there are several. */
   machine?: string;
+  /** Its current transcript: the Claude Code session id, once it has one. A run's
+   *  history keeps it for each worker (autonomous plan AM6.1). */
+  transcript?: string | null;
 }
 
 /** A repo as the git panel reads it. */

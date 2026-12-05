@@ -124,7 +124,8 @@ import { createRunStore, ipcRunBackend, type RunStore } from "../autonomous/stor
 import { routePermission, startPermissionAnswers, workerOf } from "../autonomous/permissions";
 import { createShepherdSink, routeWorkerMedia } from "../autonomous/shepherd";
 import { createLander } from "../autonomous/landing";
-import { autoFileAppend, autoFileRead, autoFileWrite } from "../ipc/autonomous";
+import { autoFileAppend, autoFileList, autoFileRead, autoFileWrite } from "../ipc/autonomous";
+import { recordTranscripts, runHistory, type RunHistory } from "../autonomous/history";
 import { mediaInfo, onMediaShown } from "../ipc/media";
 import { createConfig, ipcConfigStore } from "./config";
 import { createMemoryHost, type TidyReport } from "./memory";
@@ -141,7 +142,7 @@ import { createScope, unlisten, type Scope } from "./scope";
 import { createFleetTools, type FleetTools } from "./fleet";
 import { createRemotes } from "./remotes";
 import { gitFiles, gitGrep, gitOriginUrl, landBranch } from "../ipc/git";
-import { attachPaths, spendToday, waitingDelete, waitingList, waitingPut } from "../ipc/assistant";
+import { attachPaths, attachPresent, spendToday, waitingDelete, waitingList, waitingPut } from "../ipc/assistant";
 import {
   fleetDrained,
   fleetHostSend,
@@ -377,6 +378,12 @@ export interface TimingsHost {
 /** The settings' readout covers this many days. */
 const TIMINGS_DAYS = 30;
 
+/** A past run read back (AM6.1): its history, and its folder's files. */
+export interface RunHistoryHost {
+  history(runId: string): Promise<RunHistory>;
+  file(runId: string, name: string): Promise<string | null>;
+}
+
 /** Runs sent on `sync`, newest first. */
 const SYNC_RUNS = 50;
 /** Posts in a run's snapshot; older ones are paged with `auto.posts`. */
@@ -402,6 +409,7 @@ export function endpoint(
   drawings?: Drawings,
   fleet?: FleetTools,
   runs?: RunStore,
+  history?: RunHistoryHost,
 ): DuckEndpoint & { dispose(): void } {
   const listeners = new Set<(ev: DuckEvent) => void>();
   /** Its subscriptions, dropped when Duck restarts (F6.3): the spend, the reader
@@ -788,6 +796,14 @@ export function endpoint(
         return;
       case "auto.answer":
         await needRuns().answer(msg.decisionId, msg.answer);
+        return;
+      case "auto.history":
+        if (!history) throw new Error("A run's history isn't available here.");
+        answer({ type: "auto.history", history: await history.history(msg.runId) });
+        return;
+      case "auto.file":
+        if (!history) throw new Error("A run's history isn't available here.");
+        answer({ type: "auto.file", runId: msg.runId, name: msg.name, text: await history.file(msg.runId, msg.name) });
         return;
       case "autopilot": {
         if (!autopilot) throw new Error("Autopilot isn't available here.");
@@ -1900,6 +1916,8 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
   await runStore.load().catch((e: unknown) => console.error("duck: autonomous runs didn't load", e));
   // Your answers to run workers' permission prompts reach the prompts (AM2.1).
   scope.add(startPermissionAnswers(runStore, localPort));
+  // Each worker's transcript is kept on its run, for its history (AM6.1).
+  scope.add(recordTranscripts(runStore, (id) => localPort.listSessions().find((x) => x.id === id)?.transcript ?? null));
   // What a run's worker shows goes to its run (AM2.2).
   const offMedia = onMediaShown((instanceId, ids) => {
     void mediaInfo(ids)
@@ -1994,6 +2012,22 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
     drawings,
     fleetTools,
     runStore,
+    {
+      history: (runId) =>
+        runHistory(
+          {
+            store: runStore,
+            files: { list: autoFileList },
+            session: (id) => {
+              const x = localPort.listSessions().find((s) => s.id === id);
+              return x ? { transcript: x.transcript ?? null } : null;
+            },
+            present: attachPresent,
+          },
+          runId,
+        ),
+      file: autoFileRead,
+    },
   );
   scope.add(() => ep.dispose());
   return {

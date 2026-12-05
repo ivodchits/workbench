@@ -20,6 +20,7 @@ import { getNotificationConfig } from "../state/notifications";
 import { getRegistry } from "../state/registry";
 import { notifyAlert } from "../ipc/attention";
 import { flash } from "../util/flash";
+import type { RunHistory } from "./history";
 import type { RunSettings } from "./settings";
 
 export interface RunSnapshot {
@@ -37,6 +38,10 @@ export interface AutoState {
   /** Every run known, newest first. */
   runs: Run[];
   snapshots: Readonly<Record<string, RunSnapshot>>;
+  /** Past runs' histories, by run (AM6.1). */
+  histories: Readonly<Record<string, RunHistory>>;
+  /** Run folders' files read so far, by `<run>/<name>`; null: not there. */
+  files: Readonly<Record<string, string | null>>;
 }
 
 /** Posts a snapshot holds; older ones are paged in this many at a time. */
@@ -45,7 +50,8 @@ export const POSTS_PAGE = 100;
 /** An `error` this soon after one of our messages is taken as its refusal. */
 const ERROR_WINDOW_MS = 4000;
 
-let state: AutoState = { ready: false, runs: [], snapshots: {} };
+const EMPTY: AutoState = { ready: false, runs: [], snapshots: {}, histories: {}, files: {} };
+let state: AutoState = EMPTY;
 const listeners = new Set<() => void>();
 let lastSent = 0;
 /** Runs asked for with `auto.open` and not yet answered or still followed. */
@@ -160,6 +166,12 @@ function onEvent(e: DuckEvent): void {
     case "auto.post":
       patchSnapshot(e.post.runId, (s) => (s.posts.some((p) => p.id === e.post.id) ? s : { ...s, posts: [...s.posts, e.post] }));
       return;
+    case "auto.history":
+      set({ histories: { ...state.histories, [e.history.runId]: e.history } });
+      return;
+    case "auto.file":
+      set({ files: { ...state.files, [fileKey(e.runId, e.name)]: e.text } });
+      return;
     case "error":
       if (Date.now() - lastSent < ERROR_WINDOW_MS) {
         lastSent = 0;
@@ -185,7 +197,7 @@ export function connectAuto(): Promise<void> {
     onDuckSwitch(() => {
       opened.clear();
       told.clear();
-      set({ ready: false, runs: [], snapshots: {} });
+      set(EMPTY);
       duck.send({ type: "auto.runs" });
     });
     duck.send({ type: "auto.runs" });
@@ -256,6 +268,20 @@ export function toggleAutonomous(): void {
   const live = Boolean(liveRunOf(state, projectId));
   if (inAutoMode(projectId, live)) switchAutoView(projectId, live);
   else enterAutoMode(projectId);
+}
+
+export const fileKey = (runId: string, name: string) => `${runId}/${name}`;
+
+/** A past run's history (AM6.1): asked for each time it's opened, since a worker's
+ *  session may have closed since. */
+export function openHistory(runId: string): void {
+  send({ type: "auto.history", runId });
+}
+
+/** A file of a run's folder; it lands in `files`. Asked for again each time, since
+ *  a live run's files grow. */
+export function readRunFile(runId: string, name: string): void {
+  send({ type: "auto.file", runId, name });
 }
 
 /** Page in the posts before the oldest loaded. */

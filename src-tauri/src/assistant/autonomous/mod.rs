@@ -173,6 +173,12 @@ pub fn assistant_auto_file_append(app: AppHandle, run_id: String, name: String, 
     Ok(folder::append(&runs_root(&app)?, &run_id, &name, &text)?.to_string_lossy().into_owned())
 }
 
+/// The names of the run's files (its history, AM6.1).
+#[tauri::command]
+pub fn assistant_auto_file_list(app: AppHandle, run_id: String) -> Result<Vec<String>, String> {
+    folder::list(&runs_root(&app)?, &run_id)
+}
+
 #[tauri::command]
 pub fn assistant_auto_file_read(app: AppHandle, run_id: String, name: String) -> Result<Option<String>, String> {
     folder::read(&runs_root(&app)?, &run_id, &name)

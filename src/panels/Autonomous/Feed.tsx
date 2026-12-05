@@ -35,7 +35,18 @@ const END_PX = 40;
 const firstLine = (text: string) => text.split("\n").find((l) => l.trim())?.trim() ?? "";
 const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
-export default function Feed({ run, snapshot, readOnly }: { run: Run; snapshot: RunSnapshot | undefined; readOnly: boolean }) {
+export default function Feed({
+  run,
+  snapshot,
+  readOnly,
+  gone,
+}: {
+  run: Run;
+  snapshot: RunSnapshot | undefined;
+  readOnly: boolean;
+  /** A past run's media no longer on disk (AM6.1). */
+  gone?: ReadonlySet<string>;
+}) {
   const posts = useMemo(() => snapshot?.posts ?? [], [snapshot]);
   const tasks = useMemo(() => snapshot?.tasks ?? [], [snapshot]);
   const byId = useMemo(() => new Map(posts.map((p) => [p.id, p])), [posts]);
@@ -163,6 +174,7 @@ export default function Feed({ run, snapshot, readOnly }: { run: Run; snapshot: 
                   onReply={readOnly ? undefined : () => setReplyTo(p)}
                   replying={replyTo?.id === p.id}
                   standing={standing.has(p.id)}
+                  gone={gone}
                 />
               </div>
             ))}
@@ -222,6 +234,7 @@ function PostRow({
   onReply,
   replying,
   standing,
+  gone,
 }: {
   p: Post;
   quoted?: Post;
@@ -230,6 +243,7 @@ function PostRow({
   replying: boolean;
   /** Kept by the run as a standing instruction (AM5.1). */
   standing: boolean;
+  gone?: ReadonlySet<string>;
 }) {
   const look = AUTHOR_LOOK[p.author];
   const tag = POST_TAG[p.kind];
@@ -255,7 +269,7 @@ function PostRow({
       </div>
       {quoted && <div className="wb-auto-quote">{firstLine(quoted.body)}</div>}
       {p.body && <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.45, color: p.author === "system" ? "var(--wb-textDim2)" : "var(--wb-text)", marginTop: 2 }}>{p.body}</div>}
-      <RunMedia media={p.media} />
+      <RunMedia media={p.media} gone={gone} />
     </div>
   );
 }

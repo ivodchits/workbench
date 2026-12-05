@@ -93,6 +93,36 @@ pub fn read(root: &Path, run_id: &str, name: &str) -> Result<Option<String>, Str
     }
 }
 
+/// The run's files (AM6.1's history): every name `file_in` accepts, in the folder
+/// and its subfolders, sorted. A missing folder has none.
+pub fn list(root: &Path, run_id: &str) -> Result<Vec<String>, String> {
+    let dir = run_dir(root, run_id)?;
+    let mut out = Vec::new();
+    let names = |d: &Path| -> Vec<(String, bool)> {
+        std::fs::read_dir(d)
+            .map(|it| {
+                it.flatten()
+                    .filter_map(|e| Some((e.file_name().into_string().ok()?, e.file_type().ok()?.is_dir())))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    for (name, is_dir) in names(&dir) {
+        if is_dir {
+            for (sub, sub_dir) in names(&dir.join(&name)) {
+                let full = format!("{name}/{sub}");
+                if !sub_dir && file_in(root, run_id, &full).is_ok() {
+                    out.push(full);
+                }
+            }
+        } else if file_in(root, run_id, &name).is_ok() {
+            out.push(name);
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,6 +148,13 @@ mod tests {
         append(&root, "abc123", "decisions/t1.md", "- two\n\n").unwrap();
         assert_eq!(read(&root, "abc123", "decisions/t1.md").unwrap().unwrap(), "- one\n- two\n");
         assert_eq!(read(&root, "abc123", "report.md").unwrap(), None);
+
+        // The history lists what a run file can be, and nothing else.
+        std::fs::write(dir.join("stray.exe"), "x").unwrap();
+        std::fs::create_dir_all(dir.join("plans").join("deeper")).unwrap();
+        std::fs::write(dir.join("plans").join("deeper").join("x.md"), "x").unwrap();
+        assert_eq!(list(&root, "abc123").unwrap(), vec!["decisions/t1.md", "notebook.md", "plans/t1.md"]);
+        assert!(list(&root, "nope").unwrap().is_empty());
     }
 
     #[test]

@@ -219,6 +219,12 @@ pub fn file_of(root: &Path, id: &str, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// The ids of `files` (id, name) still on disk: a past run's media shows the rest
+/// as gone (autonomous plan AM6.1).
+pub fn present(root: &Path, files: &[(String, String)]) -> Vec<String> {
+    files.iter().filter(|(id, name)| file_of(root, id, name).is_ok()).map(|(id, _)| id.clone()).collect()
+}
+
 /// About how many tokens an image of `w` × `h` costs.
 fn image_tokens(w: u32, h: u32) -> u64 {
     ((w as u64 * h as u64) / 750).max(1)
@@ -440,6 +446,11 @@ mod tests {
         assert_eq!(a.thumb, None);
         assert!(file_of(&root, &a.id, "../x").is_err());
         assert!(file_of(&root, "../../etc", "x").is_err());
+
+        // A past run's media: what's still there, and what's gone.
+        std::fs::remove_file(&b.path).unwrap();
+        let files = [(a.id.clone(), "notes.txt".to_string()), (b.id.clone(), "copy.txt".to_string()), ("../x".to_string(), "y".to_string())];
+        assert_eq!(present(&root, &files), vec![a.id.clone()]);
     }
 
     #[test]

@@ -19,6 +19,7 @@ import type { Promotion, PromotionPreview } from "./trust/promote";
 import type { ReplayReport } from "./trust/replay";
 import type { Effect } from "./trust/rules";
 import type { Decision as RunDecision, Post as RunPost, Run, RunAction, Task as RunTask } from "../ipc/autonomous";
+import type { RunHistory } from "../autonomous/history";
 import type { RunSettings } from "../autonomous/settings";
 
 export type { DecisionRow };
@@ -412,7 +413,13 @@ export type ClientMessage =
   /** Your message to a run, or your reply to one of its posts. */
   | { type: "auto.say"; runId: string; text: string; replyTo?: number | null; media?: StoredFile[] }
   /** Your answer to a decision: an option's label or your own words. */
-  | { type: "auto.answer"; decisionId: string; answer: string };
+  | { type: "auto.answer"; decisionId: string; answer: string }
+  /** A run's history (AM6.1): every decision, its folder's files, its workers'
+   *  transcripts and its media that's gone; answered with `auto.history`. */
+  | { type: "auto.history"; runId: string }
+  /** A file of a run's folder (`report.md`, `decisions/<task>.md`); answered with
+   *  `auto.file`. */
+  | { type: "auto.file"; runId: string; name: string };
 
 export type ReaderAction = "pause" | "resume" | "next" | "prev" | "stop";
 
@@ -537,7 +544,11 @@ export type DuckEvent =
   | { type: "auto.task"; task: RunTask }
   /** A decision was put to you, or closed (answered, defaulted, withdrawn). */
   | { type: "auto.decision"; decision: RunDecision }
-  | { type: "auto.post"; post: RunPost };
+  | { type: "auto.post"; post: RunPost }
+  /** A run's history (AM6.1). */
+  | { type: "auto.history"; history: RunHistory }
+  /** A file of a run's folder; null when it isn't there. */
+  | { type: "auto.file"; runId: string; name: string; text: string | null };
 
 /** A task waiting for a machine, as a surface shows it. */
 export interface WaitingView {

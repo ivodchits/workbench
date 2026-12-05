@@ -275,6 +275,8 @@ export const attachPrepare = (id: string, name: string): Promise<PreparedFile> =
 /** An image's (downscaled) or a PDF's bytes as sent, base64. */
 export const attachData = (id: string, name: string, kind: "image" | "document"): Promise<string> =>
   invoke("assistant_attach_data", { id, name, kind });
+/** Which of the stored files (id, name) are still on disk: the ids (AM6.1). */
+export const attachPresent = (files: [string, string][]): Promise<string[]> => invoke("assistant_attach_present", { files });
 /** Copy attachments into a task folder's `inputs/`; the names written. */
 export const attachInputs = (workspace: string, folder: string, files: [string, string][]): Promise<string[]> =>
   invoke("assistant_attach_inputs", { workspace, folder, files });

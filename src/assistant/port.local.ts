@@ -326,6 +326,7 @@ export const localPort: WorkbenchPort = {
           workingDir: i.workingDir,
           lastActivity: s?.updatedAt ?? i.lastActivityAt,
           choice: choice ? choiceRef(choice) : null,
+          transcript: i.lastSessionId,
         };
       });
   },

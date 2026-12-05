@@ -5,9 +5,11 @@
 // the Feed on the right. A past run opens read-only in the same panels.
 //
 // The decision panel (`DecisionPanel.tsx`, AM4.1) and the feed (`Feed.tsx`, AM4.2)
-// are their own.
+// are their own. A past run shows its history (`History.tsx`, AM6.1) in the
+// decision panel's place: the board, every decision, the run's files and its
+// workers' transcripts.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import "../../theme/autonomous.css";
 
@@ -29,6 +31,7 @@ import { flash } from "../../util/flash";
 import BrainChip from "./BrainChip";
 import DecisionPanel from "./DecisionPanel";
 import Feed from "./Feed";
+import History from "./History";
 import RunComposer from "./RunComposer";
 
 interface Props {
@@ -248,6 +251,9 @@ function RunRoom({ run, snapshot, onBack }: { run: Run; snapshot: RunSnapshot | 
   const look = STATE_LOOK[run.state];
   const settings = runSettings(run.settings);
   const [offMenu, setOffMenu] = useState(false);
+  // A past run's media that's gone from disk (its history says, AM6.1).
+  const goneIds = useAutoState().histories[run.id]?.gone;
+  const gone = useMemo(() => new Set(goneIds ?? []), [goneIds]);
 
   return (
     <div style={{ height: "100%", display: "flex", flexDirection: "column", minHeight: 0 }}>
@@ -310,8 +316,12 @@ function RunRoom({ run, snapshot, onBack }: { run: Run; snapshot: RunSnapshot | 
         )}
       </div>
       <div style={{ flex: 1, minHeight: 0, display: "flex", gap: 14, padding: "12px 0 0" }}>
-        <DecisionPanel run={run} decisions={snapshot?.decisions ?? []} tasks={snapshot?.tasks ?? []} readOnly={readOnly} />
-        <Feed run={run} snapshot={snapshot} readOnly={readOnly} />
+        {readOnly ? (
+          <History run={run} tasks={snapshot?.tasks ?? []} gone={gone} />
+        ) : (
+          <DecisionPanel run={run} decisions={snapshot?.decisions ?? []} tasks={snapshot?.tasks ?? []} readOnly={readOnly} />
+        )}
+        <Feed run={run} snapshot={snapshot} readOnly={readOnly} gone={gone} />
       </div>
     </div>
   );

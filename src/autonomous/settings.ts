@@ -56,10 +56,13 @@ export interface RunSettings {
   corrections: Record<string, string>;
   /** The run's improvement reviews (AM5.3): one a day per project, across runs. */
   reviews: Review[];
+  /** Each worker's transcript (its Claude Code session id), by task, kept so a
+   *  past run's history can open it after the worker's session is closed (AM6.1). */
+  transcripts: Record<string, string>;
 }
 
 /** The settings the run keeps for itself, never set from outside. */
-const OWN: readonly (keyof RunSettings)[] = ["slots", "target", "brainNow", "standing", "rotateNext", "rotations", "corrections", "reviews"];
+const OWN: readonly (keyof RunSettings)[] = ["slots", "target", "brainNow", "standing", "rotateNext", "rotations", "corrections", "reviews", "transcripts"];
 
 /** A change asked for from the view, the phone or the feed: the run's own
  *  bookkeeping left out. */
@@ -87,6 +90,7 @@ export const DEFAULT_SETTINGS: RunSettings = {
   rotations: 0,
   corrections: {},
   reviews: [],
+  transcripts: {},
 };
 
 /** A correction's most, and the most tasks with one. */
@@ -113,6 +117,17 @@ function reviews(raw: unknown, fallback: Review[]): Review[] {
       out.push({ task: r.task, day: r.day, judged: r.judged === true });
   }
   return out.slice(-REVIEWS_MAX);
+}
+
+/** At most this many transcripts are kept on a run. */
+const TRANSCRIPTS_MAX = 300;
+
+function transcripts(raw: unknown, fallback: Record<string, string>): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fallback;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(-TRANSCRIPTS_MAX))
+    if (k.length <= 64 && typeof v === "string" && /^[A-Za-z0-9-]{8,64}$/.test(v)) out[k] = v;
+  return out;
 }
 
 /** At most this many standing instructions. */
@@ -157,5 +172,6 @@ export function runSettings(raw: unknown, base: RunSettings = DEFAULT_SETTINGS):
     rotations: Math.round(clamp(r.rotations, 0, 1_000_000, base.rotations)),
     corrections: corrections(r.corrections, base.corrections),
     reviews: reviews(r.reviews, base.reviews),
+    transcripts: transcripts(r.transcripts, base.transcripts),
   };
 }
