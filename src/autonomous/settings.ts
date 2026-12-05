@@ -59,10 +59,13 @@ export interface RunSettings {
   /** Each worker's transcript (its Claude Code session id), by task, kept so a
    *  past run's history can open it after the worker's session is closed (AM6.1). */
   transcripts: Record<string, string>;
+  /** The machine the run lives on (AM6.4): its fleet id and name, set at start.
+   *  Its tasks run there unless you name another machine. Null without a fleet. */
+  home: { id: string; name: string } | null;
 }
 
 /** The settings the run keeps for itself, never set from outside. */
-const OWN: readonly (keyof RunSettings)[] = ["slots", "target", "brainNow", "standing", "rotateNext", "rotations", "corrections", "reviews", "transcripts"];
+const OWN: readonly (keyof RunSettings)[] = ["slots", "target", "brainNow", "standing", "rotateNext", "rotations", "corrections", "reviews", "transcripts", "home"];
 
 /** A change asked for from the view, the phone or the feed: the run's own
  *  bookkeeping left out. */
@@ -91,6 +94,7 @@ export const DEFAULT_SETTINGS: RunSettings = {
   corrections: {},
   reviews: [],
   transcripts: {},
+  home: null,
 };
 
 /** A correction's most, and the most tasks with one. */
@@ -173,5 +177,12 @@ export function runSettings(raw: unknown, base: RunSettings = DEFAULT_SETTINGS):
     corrections: corrections(r.corrections, base.corrections),
     reviews: reviews(r.reviews, base.reviews),
     transcripts: transcripts(r.transcripts, base.transcripts),
+    home: machineRef(r.home, base.home),
   };
+}
+
+function machineRef(raw: unknown, fallback: RunSettings["home"]): RunSettings["home"] {
+  if (raw === null) return null;
+  const m = (raw ?? {}) as { id?: unknown; name?: unknown };
+  return typeof m.id === "string" && m.id && m.id.length <= 100 && typeof m.name === "string" && m.name.length <= 100 ? { id: m.id, name: m.name } : fallback;
 }

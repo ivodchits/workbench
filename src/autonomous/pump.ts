@@ -97,6 +97,8 @@ export interface PumpDeps {
   brain?(run: Run): Promise<RunBrainChoice>;
   /** The run's notebook, for a new thread's briefing. */
   notebook?(runId: string): Promise<string | null>;
+  /** A machine's name by its fleet id (AM6.4: the briefing's board names them). */
+  machineName?(id: string): string | null;
   /** `config/improvement.md` as it stands: an improvement review's bar (AM5.3). */
   guide?(): Promise<string>;
   later?: (ms: number, fn: () => void) => () => void;
@@ -222,7 +224,9 @@ ${fence(reviews.bar, "improvement_bar")}
     case "landing_failed":
       return `[${at}] ${task}: landing failed twice (${cut(str(d.why), 600)}); it's a decision for the user now.`;
     case "task_unlanded":
-      return `[${at}] ${task}: the user left it unlanded; its work stays on ${str(d.branch)} in slot ${str(d.slot)}.`;
+      return `[${at}] ${task}: the user left it unlanded; its work stays on ${str(d.branch)} in slot ${str(d.slot)}${d.machine ? ` on ${str(d.machine)}` : ""}.`;
+    case "task_machine":
+      return `[${at}] ${task}: the user moved it ${d.machine ? `to ${str(d.machine)}` : "back home"} from its machine menu; it starts there.`;
     case "worker_started":
       return `[${at}] ${task}: Workbench started its worker, as ${str(d.why)} (the one-minute rule: keep the queue in the order you want).`;
     case "idle":
@@ -385,7 +389,7 @@ export function createPump(deps: PumpDeps): Pump {
       else if (moving || rotating) {
         const [project, record] = await Promise.all([
           deps.project(run).catch(() => null),
-          runRecord(store, runId, () => deps.notebook?.(runId) ?? Promise.resolve(null)),
+          runRecord(store, runId, () => deps.notebook?.(runId) ?? Promise.resolve(null), deps.machineName),
         ]);
         const where = choice.backend === "subscription" ? "your thinking moved to the user's Claude subscription" : "your thinking moved back to the API";
         parts.push(briefingText(run, project, record, moving ? `${where} (${choice.why})` : SIZE_WHY));

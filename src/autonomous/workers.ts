@@ -14,17 +14,22 @@
 // Starts are serialised per run, so two at once can't pick the same slot. The task
 // is marked running (with its slot) before the session starts and put back if the
 // start fails.
+//
+// A task with a machine (AM6.4, `away.ts`) starts there: in a slot of that
+// machine's copy of the project, from the home target sent there first as
+// `agent/<run>-home`. Slots and exclusive resources are each machine's own.
 
 import type { WorkbenchPort } from "../assistant/port";
 import type { Task } from "../ipc/autonomous";
 import type { RateLimits } from "../ipc/usageLimits";
-import { ACTIVE_STATES, cantStart } from "./scheduler";
+import { homeBranch, NO_MACHINES, placeOf, sendBranch, type BranchPort, type RunMachines } from "./away";
+import { ACTIVE_STATES, cantStart, sameMachine } from "./scheduler";
 import { runSettings, type RunSettings } from "./settings";
 import type { RunStore } from "./store";
 
-export { ACTIVE_STATES, cantStart };
+export { ACTIVE_STATES, cantStart, sameMachine };
 
-export type WorkerPort = Pick<WorkbenchPort, "startWorker" | "listProjects">;
+export type WorkerPort = Pick<WorkbenchPort, "startWorker" | "listProjects"> & BranchPort;
 
 /** The slot `n` of a project: a folder named after the project's own. */
 export function slotName(rootPath: string, n: number): string {
@@ -45,7 +50,7 @@ export function taskBranch(runId: string, taskId: string): string {
 
 /** The lowest-numbered slot none of the run's active tasks holds: the lowest are
  *  the ones made before, so the warmest. (Workers blocked on you keep theirs, so
- *  a run can hold more slots than its ceiling.) */
+ *  a run can hold more slots than its ceiling.) `tasks` are one machine's. */
 export function freeSlot(rootPath: string, tasks: Task[]): string {
   const held = new Set(tasks.filter((t) => ACTIVE_STATES.includes(t.state)).map((t) => t.slot));
   for (let n = 1; ; n++) {
@@ -73,6 +78,8 @@ export interface WorkerDeps {
   port: WorkerPort;
   /** The subscription's windows: the chosen work's throttle and the pause line. */
   limits?: () => Promise<RateLimits | null>;
+  /** The user's other machines (AM6.4); none when absent. */
+  machines?: RunMachines;
   now?: () => number;
 }
 
@@ -108,27 +115,39 @@ async function start(deps: WorkerDeps, runId: string, taskId: string, opts: Star
   const limits = deps.limits ? await deps.limits().catch(() => null) : null;
   const why = cantStart(task, tasks, settings, { limits, at: now(), stopWhenDone: run.stopWhenDone });
   if (why) throw new Error(`"${task.title}" can't start: ${why}`);
+  // Its machine's copy of the project: refused, saying why, when that machine
+  // isn't connected or hasn't the project.
+  const place = placeOf(deps.machines ?? NO_MACHINES, project, task);
+  const there = tasks.filter((t) => sameMachine(t, task));
   let slot = opts.slot;
   if (slot) {
-    const holder = tasks.find((t) => t.slot === slot && ACTIVE_STATES.includes(t.state));
+    const holder = there.find((t) => t.slot === slot && ACTIVE_STATES.includes(t.state));
     if (holder) throw new Error(`slot ${slot} is in use by "${holder.title}"`);
-  } else slot = freeSlot(project.rootPath, tasks);
+  } else slot = freeSlot(place.rootPath, there);
   const model = opts.model ?? task.model ?? settings.model;
   const effort = opts.effort ?? task.effort ?? settings.effort;
   const branch = taskBranch(runId, taskId);
+  // Another machine starts from the home target, sent there first.
+  let base = settings.target;
+  let target = settings.target;
+  if (place.machine) {
+    const sent = await sendBranch(port, run.projectId, place.projectId, settings.target, homeBranch(runId));
+    base = homeBranch(runId);
+    target = sent.branch;
+  }
 
   // Held before the session starts, so the next start sees the slot taken.
   const held = await store.putTask({ ...task, state: "running", slot, branch, model, effort, started: now(), session: null });
   let made: Awaited<ReturnType<WorkerPort["startWorker"]>>;
   try {
     made = await port.startWorker({
-      projectId: run.projectId,
+      projectId: place.projectId,
       runId,
       taskId,
       title: task.title.slice(0, 80),
       slot,
       branch,
-      base: settings.target,
+      base,
       model,
       effort,
       prompt: opts.prompt?.trim() || taskPrompt(task),
@@ -138,13 +157,14 @@ async function start(deps: WorkerDeps, runId: string, taskId: string, opts: Star
     throw e;
   }
   const saved = await store.putTask({ ...held, session: made.id });
-  // The run's slots, and the branch its tasks land on (where the first started).
+  // The run's slots (home's), and the branch its tasks land on (where the first started).
   const patch: Partial<RunSettings> = {};
-  if (!settings.slots.includes(slot)) patch.slots = [...settings.slots, slot];
-  if (!settings.target) patch.target = made.slot.base;
+  if (!place.machine && !settings.slots.includes(slot)) patch.slots = [...settings.slots, slot];
+  if (!settings.target) patch.target = place.machine ? target : made.slot.base;
   if (Object.keys(patch).length) await store.setSettings(runId, patch);
-  await store.post({ runId, taskId, kind: "started", author: "system", body: `Started "${task.title}" in ${slot} (${model} · ${effort}).` });
+  const on = place.machine ? ` on ${place.machine.name}` : "";
+  await store.post({ runId, taskId, kind: "started", author: "system", body: `Started "${task.title}"${on} in ${slot} (${model} · ${effort}).` });
   if (made.message) await store.post({ runId, taskId, kind: "problem", author: "system", body: made.message });
-  await store.log(runId, "worker_started", { taskId, session: made.id, slot, branch, model, effort, created: made.slot.created });
+  await store.log(runId, "worker_started", { taskId, session: made.id, slot, branch, model, effort, created: made.slot.created, ...(place.machine && { machine: place.machine.id }) });
   return saved;
 }

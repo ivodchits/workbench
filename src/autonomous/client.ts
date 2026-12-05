@@ -20,6 +20,7 @@ import { getNotificationConfig } from "../state/notifications";
 import { getRegistry } from "../state/registry";
 import { notifyAlert } from "../ipc/attention";
 import { flash } from "../util/flash";
+import type { MachinesView } from "./away";
 import type { RunHistory } from "./history";
 import type { RunSettings } from "./settings";
 
@@ -42,6 +43,9 @@ export interface AutoState {
   histories: Readonly<Record<string, RunHistory>>;
   /** Run folders' files read so far, by `<run>/<name>`; null: not there. */
   files: Readonly<Record<string, string | null>>;
+  /** Each run's machines (AM6.4): its tasks' machine names and the chip menu's
+   *  choices, asked for when a run is opened and when a menu opens. */
+  machines: Readonly<Record<string, MachinesView>>;
 }
 
 /** Posts a snapshot holds; older ones are paged in this many at a time. */
@@ -50,7 +54,7 @@ export const POSTS_PAGE = 100;
 /** An `error` this soon after one of our messages is taken as its refusal. */
 const ERROR_WINDOW_MS = 4000;
 
-const EMPTY: AutoState = { ready: false, runs: [], snapshots: {}, histories: {}, files: {} };
+const EMPTY: AutoState = { ready: false, runs: [], snapshots: {}, histories: {}, files: {}, machines: {} };
 let state: AutoState = EMPTY;
 const listeners = new Set<() => void>();
 let lastSent = 0;
@@ -113,6 +117,7 @@ export function openRun(runId: string): void {
   if (opened.has(runId) && state.snapshots[runId]) return;
   opened.add(runId);
   send({ type: "auto.open", runId });
+  askMachines(runId);
 }
 
 function followLive(): void {
@@ -171,6 +176,9 @@ function onEvent(e: DuckEvent): void {
       return;
     case "auto.file":
       set({ files: { ...state.files, [fileKey(e.runId, e.name)]: e.text } });
+      return;
+    case "auto.machines":
+      set({ machines: { ...state.machines, [e.runId]: e.machines } });
       return;
     case "error":
       if (Date.now() - lastSent < ERROR_WINDOW_MS) {
@@ -234,6 +242,20 @@ export function runWorkersOf(s: AutoState, projectId: string): Map<string, Task>
   return out;
 }
 
+/** The live run's workers on your other machines (AM6.4), counted by machine name:
+ *  their sessions show under that machine in the rail. */
+export function awayWorkersOf(s: AutoState, projectId: string): { name: string; count: number }[] {
+  const live = liveRunOf(s, projectId);
+  const names = (live && s.machines[live.id]?.names) || {};
+  const counts = new Map<string, number>();
+  for (const t of (live && s.snapshots[live.id]?.tasks) || [])
+    if (t.machine && t.session && (t.state === "running" || t.state === "blocked" || t.state === "landing")) {
+      const name = names[t.machine] ?? "another machine";
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+  return [...counts].map(([name, count]) => ({ name, count }));
+}
+
 export function runsOf(s: AutoState, projectId: string): Run[] {
   return s.runs.filter((r) => r.projectId === projectId);
 }
@@ -282,6 +304,17 @@ export function openHistory(runId: string): void {
  *  a live run's files grow. */
 export function readRunFile(runId: string, name: string): void {
   send({ type: "auto.file", runId, name });
+}
+
+/** A run's machines (AM6.4), again: a machine may have connected since. Quietly,
+ *  so a Duck that doesn't know them yet flashes nothing. */
+export function askMachines(runId: string): void {
+  getDuck()?.send({ type: "auto.machines", runId });
+}
+
+/** Move a task that hasn't started to another of your machines (null: home). */
+export function moveTaskTo(runId: string, taskId: string, machine: string | null): void {
+  send({ type: "auto.move", runId, taskId, machine });
 }
 
 /** Page in the posts before the oldest loaded. */

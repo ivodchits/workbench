@@ -21,6 +21,10 @@ function setup(opts: { fail?: string; gate?: Promise<void> } = {}) {
       if (opts.fail) throw new Error(opts.fail);
       return { id: `w${++n}`, title: o.title, slot: { path: `/s/${o.slot}`, branch: o.branch, base: "main", created: n === 1 }, message: null };
     },
+    // Every task here is at home: no branch travels.
+    gitHeads: async () => [],
+    bundleBranch: () => Promise.reject(new Error("no branch travels at home")),
+    fetchBundle: () => Promise.reject(new Error("no branch travels at home")),
   };
   return { backend, store, port, started };
 }

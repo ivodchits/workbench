@@ -19,6 +19,7 @@ const task = (id: string, title: string, state: Task["state"] = "running"): Task
   effort: null,
   branch: null,
   needs: [],
+  machine: null,
   created: 0,
   started: null,
   ended: null,

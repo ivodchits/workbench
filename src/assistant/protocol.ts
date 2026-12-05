@@ -20,6 +20,7 @@ import type { ReplayReport } from "./trust/replay";
 import type { Effect } from "./trust/rules";
 import type { Decision as RunDecision, Post as RunPost, Run, RunAction, Task as RunTask } from "../ipc/autonomous";
 import type { RunHistory } from "../autonomous/history";
+import type { MachinesView } from "../autonomous/away";
 import type { RunSettings } from "../autonomous/settings";
 
 export type { DecisionRow };
@@ -414,6 +415,11 @@ export type ClientMessage =
   | { type: "auto.say"; runId: string; text: string; replyTo?: number | null; media?: StoredFile[] }
   /** Your answer to a decision: an option's label or your own words. */
   | { type: "auto.answer"; decisionId: string; answer: string }
+  /** The machines a run's tasks can go to, and the names of those they're on
+   *  (AM6.4); answered with `auto.machines`. */
+  | { type: "auto.machines"; runId: string }
+  /** Move a task that hasn't started to another machine (null: home). */
+  | { type: "auto.move"; runId: string; taskId: string; machine: string | null }
   /** A run's history (AM6.1): every decision, its folder's files, its workers'
    *  transcripts and its media that's gone; answered with `auto.history`. */
   | { type: "auto.history"; runId: string }
@@ -548,7 +554,8 @@ export type DuckEvent =
   /** A run's history (AM6.1). */
   | { type: "auto.history"; history: RunHistory }
   /** A file of a run's folder; null when it isn't there. */
-  | { type: "auto.file"; runId: string; name: string; text: string | null };
+  | { type: "auto.file"; runId: string; name: string; text: string | null }
+  | { type: "auto.machines"; runId: string; machines: MachinesView };
 
 /** A task waiting for a machine, as a surface shows it. */
 export interface WaitingView {

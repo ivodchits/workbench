@@ -34,6 +34,8 @@ export interface RunRecord {
   notebook: string | null;
   /** Your posts kept as standing instructions. */
   standing: readonly number[];
+  /** The names of the machines its tasks are on (AM6.4), by fleet id. */
+  machines?: Readonly<Record<string, string>>;
 }
 
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -53,12 +55,14 @@ const taskWord = (tasks: readonly Task[], id: string | null) => {
 
 const BOARD_ORDER: Record<Task["state"], number> = { running: 0, blocked: 1, landing: 2, queued: 3, failed: 4, landed: 5, dropped: 6 };
 
-function board(tasks: readonly Task[]): string {
+function board(tasks: readonly Task[], machines: Readonly<Record<string, string>> = {}): string {
   if (!tasks.length) return "The board is empty.";
   const rows = [...tasks]
     .sort((a, b) => BOARD_ORDER[a.state] - BOARD_ORDER[b.state] || a.ord - b.ord)
     .map((t) => {
-      const where = [t.slot && `slot ${t.slot}`, t.branch && `branch ${t.branch}`, t.session && `session ${t.session}`].filter(Boolean).join(", ");
+      // A task the user put on another machine stays there (AM6.4).
+      const on = t.machine && `on ${machines[t.machine] ?? `machine ${t.machine}`} (the user's choice)`;
+      const where = [on, t.slot && `slot ${t.slot}`, t.branch && `branch ${t.branch}`, t.session && `session ${t.session}`].filter(Boolean).join(", ");
       const body = t.state === "landed" || t.state === "dropped" ? "" : t.body.trim() ? `\n  ${cut(t.body.trim().replace(/\s*\n\s*/g, " "), 500)}` : "";
       return `- [${t.state}] "${t.title}" (${t.id}, from the ${t.source})${where ? ` — ${where}` : ""}${body}`;
     });
@@ -147,7 +151,7 @@ export function briefingText(run: Run, project: ProjectFacts | null, record: Run
     standing(record),
     overruled(record, byId),
     yourWords(record, new Set([...keptIds, ...overruleIds])),
-    board(record.tasks),
+    board(record.tasks, record.machines),
     openDecisions(record.decisions, record.tasks),
     feed(record.posts),
     notebook

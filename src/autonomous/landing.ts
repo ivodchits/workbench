@@ -17,10 +17,16 @@
 //    once, the lock let go) and tries again every few minutes.
 // Then the task is landed and posted, its slot is free for the next task, and its
 // session is closed once it has sat idle a while. Nothing is pushed.
+//
+// A task on another machine (AM6.4, `away.ts`) lands the same way, with two
+// bundles: the home target goes there before each landing turn (as
+// `agent/<run>-home`, which the worker rebases onto), and the ready branch comes
+// home under the task's branch name, where the target is fast-forwarded to it.
 
 import type { SessionPhase, WorkbenchPort } from "../assistant/port";
 import type { LandResult } from "../ipc/git";
 import type { Decision, Task } from "../ipc/autonomous";
+import { homeBranch, machineLabel, NO_MACHINES, placeOf, sendBranch, type BranchPort, type Place, type RunMachines } from "./away";
 import { ACTIVE_STATES } from "./workers";
 import { runSettings } from "./settings";
 import type { RunStore } from "./store";
@@ -39,15 +45,17 @@ export const IDLE_END_MS = 10 * 60_000;
 export const TRY_AGAIN = "try again";
 export const LEAVE_UNLANDED = "leave it unlanded";
 
-/** The worker's instructions for landing its branch. */
-export function landingPrompt(branch: string, target: string, lastFailure: string | null): string {
+/** The worker's instructions for landing its branch. `homeTarget`: the run's
+ *  target on its home machine, when `target` is its copy sent here (AM6.4). */
+export function landingPrompt(branch: string, target: string, lastFailure: string | null, homeTarget?: string): string {
+  const onto = homeTarget ? `\`${target}\` (the run's \`${homeTarget}\` from its home machine, sent here just now)` : `\`${target}\``;
   return [
     ...(lastFailure ? [`The last landing attempt didn't work: ${lastFailure}`, ""] : []),
     `Your task is done: land it. In this worktree (branch \`${branch}\`):`,
     "1. Commit any work that isn't committed yet.",
-    `2. Rebase onto \`${target}\`: \`git rebase ${target}\`. Resolve any conflicts yourself, keeping the intent of both sides, and continue the rebase until it's finished.`,
+    `2. Rebase onto ${onto}: \`git rebase ${target}\`. Resolve any conflicts yourself, keeping the intent of both sides, and continue the rebase until it's finished.`,
     "3. Run the tests this project's docs require before a commit (CLAUDE.md, documentation/), and fix what fails.",
-    `4. Commit, so the worktree is clean. Don't push, don't merge and don't switch branches: Workbench fast-forwards \`${target}\` to your branch itself.`,
+    `4. Commit, so the worktree is clean. Don't push, don't merge and don't switch branches: Workbench fast-forwards \`${homeTarget ?? target}\` to your branch itself.`,
     "",
     "End your reply with one line: `LANDING: READY` once the branch is rebased, tested and committed, or `LANDING: FAILED — <why>` if it can't be.",
   ].join("\n");
@@ -67,8 +75,12 @@ export function readVerdict(reply: string | null): { ready: true } | { ready: fa
 
 export interface LanderDeps {
   store: RunStore;
-  port: Pick<WorkbenchPort, "sendPrompt" | "onPhase" | "lastResponse" | "listProjects" | "listSessions" | "stopSession">;
+  port: Pick<WorkbenchPort, "sendPrompt" | "onPhase" | "lastResponse" | "listProjects" | "listSessions" | "stopSession"> & BranchPort;
   land(repoRoot: string, branch: string, target: string): Promise<LandResult>;
+  /** Fast-forward the target to a branch fetched from another machine (AM6.4). */
+  landFetched?(repoRoot: string, branch: string, target: string): Promise<LandResult>;
+  /** The user's other machines (AM6.4); none when absent. */
+  machines?: RunMachines;
   /** Before the landing prompt goes in: its shepherd is stopped, so it doesn't
    *  review the landing turns. */
   beforeLanding?: (instanceId: string) => void;
@@ -109,6 +121,9 @@ export function createLander(deps: LanderDeps): Lander {
       return () => clearTimeout(h);
     });
   const turnLimit = deps.turnLimitMs ?? TURN_LIMIT_MS;
+  const machines = deps.machines ?? NO_MACHINES;
+  /** " on the laptop" for a task on another machine. */
+  const onMachine = (t: Task) => (t.machine ? ` on ${machineLabel(machines, t.machine)}` : "");
   /** Landings in flight, per project: one at a time. */
   const locks = new Map<string, Promise<unknown>>();
   const attempts = new Map<string, Attempt>();
@@ -189,7 +204,7 @@ export function createLander(deps: LanderDeps): Lander {
       taskId: t.id,
       kind: "landing",
       question: `"${t.title}" didn't land after ${a.failures} tries`,
-      context: `${a.why ?? "It failed."} Its work is on ${t.branch} in slot ${t.slot}.`,
+      context: `${a.why ?? "It failed."} Its work is on ${t.branch} in slot ${t.slot}${onMachine(t)}.`,
       options: [
         { label: TRY_AGAIN, description: "the worker tries the landing again" },
         { label: LEAVE_UNLANDED, description: "the work stays on its branch, listed in the run's report" },
@@ -212,6 +227,9 @@ export function createLander(deps: LanderDeps): Lander {
     if (!t) throw new Error(`there is no task ${taskId} in this run`);
     if (!t.session || !t.branch) throw new Error(`"${t.title}" has no worker to land it`);
     if (!["running", "blocked", "landing"].includes(t.state)) throw new Error(`"${t.title}" is ${t.state}: there's nothing to land`);
+    // Its machine's copy of the project (AM6.4): refused when it isn't connected.
+    const place: Place | null = t.machine ? placeOf(machines, project, t) : null;
+    const away = place?.machine ?? null;
     const a = attempts.get(taskId) ?? { failures: 0, behind: 0, why: null, ready: false, toldBlocked: false };
     attempts.set(taskId, a);
     t = await store.putTask({ ...t, state: "landing" });
@@ -229,7 +247,9 @@ export function createLander(deps: LanderDeps): Lander {
         deps.beforeLanding?.(t.session!);
         let reply: string | null;
         try {
-          reply = await turn(t.session!, landingPrompt(t.branch!, target, a.why));
+          // There, it rebases onto the home target as sent just now.
+          if (away) await sendBranch(port, run.projectId, place!.projectId, target, homeBranch(runId));
+          reply = await turn(t.session!, away ? landingPrompt(t.branch!, homeBranch(runId), a.why, target) : landingPrompt(t.branch!, target, a.why));
         } catch (e) {
           if (await fail(errorText(e))) return toYou(t, a);
           continue;
@@ -243,7 +263,11 @@ export function createLander(deps: LanderDeps): Lander {
       }
       let r: LandResult;
       try {
-        r = await deps.land(project.rootPath, t.branch!, target);
+        if (away) {
+          // Its branch comes home, under its own name, and lands from there.
+          await sendBranch(port, place!.projectId, run.projectId, t.branch!, t.branch!);
+          r = await (deps.landFetched ?? deps.land)(project.rootPath, t.branch!, target);
+        } else r = await deps.land(project.rootPath, t.branch!, target);
       } catch (e) {
         r = { outcome: "failed", head: null, message: errorText(e) };
       }
@@ -292,8 +316,8 @@ export function createLander(deps: LanderDeps): Lander {
       return;
     }
     await store.putTask({ ...t, state: "failed", ended: Date.now() });
-    await post(t, "unlanded", `Left "${t.title}" unlanded: its work stays on ${t.branch} in slot ${t.slot}.`);
-    await store.tell(d.runId, "task_unlanded", { taskId: t.id, branch: t.branch, slot: t.slot });
+    await post(t, "unlanded", `Left "${t.title}" unlanded: its work stays on ${t.branch} in slot ${t.slot}${onMachine(t)}.`);
+    await store.tell(d.runId, "task_unlanded", { taskId: t.id, branch: t.branch, slot: t.slot, ...(t.machine && { machine: machineLabel(machines, t.machine) }) });
   }
 
   const off = store.subscribe((c) => {

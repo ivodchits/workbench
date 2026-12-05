@@ -11,7 +11,7 @@
 
 import type { Spend, WorkerSpec } from "../ipc/assistant";
 import type { PermissionDecision } from "../ipc/hooks";
-import type { Branches, Commit, SlotResult, StatusEntry } from "../ipc/git";
+import type { BranchBundle, Branches, Commit, SlotResult, StatusEntry } from "../ipc/git";
 import type { Note, NoteMeta } from "../ipc/notes";
 import type { PluginsDraft, PluginsText, PluginsView, Problem } from "../ipc/plugins";
 import type { TranscriptPage } from "../ipc/transcript";
@@ -211,6 +211,15 @@ export interface WorkbenchPort {
    *  what went wrong on the way without stopping it (a failed setup command).
    *  Refused for a slot with uncommitted changes or another running session. */
   startWorker(opts: WorkerStart): Promise<{ id: string; title: string; slot: SlotResult; message: string | null }>;
+  /** The commits the project's branches point at: what a branch sent to it can
+   *  leave out (autonomous plan AM6.4). */
+  gitHeads(projectId: string): Promise<string[]>;
+  /** A bundle of the project's `branch` (its checkout's when null) for a repo
+   *  that has the commits `have`. */
+  bundleBranch(projectId: string, branch: string | null, have: string[]): Promise<BranchBundle>;
+  /** Point the project's branch `into` (never one checked out) at a bundle's
+   *  branch; its commit. */
+  fetchBundle(projectId: string, bundle: BranchBundle, into: string): Promise<string>;
   /** Open (or focus) a session's console, starting a fresh Claude Code session if
    *  none is running. */
   startSession(instanceId: string): void;

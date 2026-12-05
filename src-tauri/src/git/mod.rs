@@ -425,31 +425,116 @@ pub fn land_branch(repo_root: String, branch: String, target: String) -> Result<
         let files: Vec<&str> = dirty.lines().take(5).collect();
         return Ok(LandResult::new("dirty", None, format!("uncommitted changes in the worktree: {}", files.join("; "))));
     }
-    if git_run(root, &["merge-base", "--is-ancestor", &target, &branch]).is_err() {
-        return Ok(LandResult::new("behind", None, format!("{target} has moved on: {branch} needs rebasing onto it")));
+    Ok(fast_forward(root, &branch, &target))
+}
+
+/// Fast-forward `target` to `branch` (both checked already), never anything else:
+/// the landing's last part, whichever way the branch came.
+fn fast_forward(root: &Path, branch: &str, target: &str) -> LandResult {
+    if git_run(root, &["merge-base", "--is-ancestor", target, branch]).is_err() {
+        return LandResult::new("behind", None, format!("{target} has moved on: {branch} needs rebasing onto it"));
     }
     let ahead = git_output(root, &["rev-list", "--count", &format!("{target}..{branch}")]).unwrap_or_default();
     if ahead.trim() == "0" {
-        return Ok(LandResult::new("empty", None, format!("{branch} has nothing {target} hasn't")));
+        return LandResult::new("empty", None, format!("{branch} has nothing {target} hasn't"));
     }
     let current = git_output(root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
     let merged = if current == target {
-        git_run(root, &["merge", "--ff-only", "-q", &branch])
+        git_run(root, &["merge", "--ff-only", "-q", branch])
     } else {
         git_run(root, &["fetch", "-q", ".", &format!("{branch}:{target}")])
     };
     if let Err(e) = merged {
         let outcome = if e.contains("would be overwritten") || e.contains("untracked working tree files") {
             "blocked"
-        } else if git_run(root, &["merge-base", "--is-ancestor", &target, &branch]).is_err() {
+        } else if git_run(root, &["merge-base", "--is-ancestor", target, branch]).is_err() {
             "behind"
         } else {
             "failed"
         };
-        return Ok(LandResult::new(outcome, None, e));
+        return LandResult::new(outcome, None, e);
     }
-    let head = git_output(root, &["rev-parse", "--short", &target]);
-    Ok(LandResult::new("landed", head, format!("{target} is at {branch}")))
+    let head = git_output(root, &["rev-parse", "--short", target]);
+    LandResult::new("landed", head, format!("{target} is at {branch}"))
+}
+
+/// Fast-forward `target` to `branch`, a task's branch fetched from the machine it
+/// ran on (autonomous plan AM6.4: `fleet::files::fetch_branch_bundle`). It isn't
+/// checked out here, so only the fast-forward's rules apply. Nothing is pushed.
+#[tauri::command]
+pub fn land_fetched(repo_root: String, branch: String, target: String) -> Result<LandResult, String> {
+    let root = Path::new(&repo_root);
+    if !root.join(".git").is_dir() {
+        return Err(format!("not a git repository's main folder: {repo_root}"));
+    }
+    for b in [&branch, &target] {
+        if git_run(root, &["check-ref-format", "--branch", b]).is_err() {
+            return Err(format!("'{b}' isn't a valid branch name"));
+        }
+    }
+    if git_output(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_none() {
+        return Ok(LandResult::new("failed", None, format!("{branch} hasn't come here from its machine")));
+    }
+    Ok(fast_forward(root, &branch, &target))
+}
+
+/// A branch on its way to another machine (autonomous plan AM6.4).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchBundleOut {
+    pub branch: String,
+    pub sha: String,
+    /// The bundle, base64; None when the other repo has the commit already.
+    pub data: Option<String>,
+}
+
+fn main_folder(repo_root: &str) -> Result<PathBuf, String> {
+    let root = PathBuf::from(repo_root);
+    if !root.join(".git").is_dir() {
+        return Err(format!("not a git repository's main folder: {repo_root}"));
+    }
+    Ok(root)
+}
+
+fn bundle_scratch() -> PathBuf {
+    std::env::temp_dir().join(format!("wb-branch-{}.bundle", uuid::Uuid::new_v4().simple()))
+}
+
+/// The commits the project's branches and remote branches point at: what another
+/// machine leaves out of a bundle it sends here.
+#[tauri::command]
+pub async fn git_ref_heads(repo_root: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::fleet::files::ref_heads(&main_folder(&repo_root)?))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// A bundle of `branch` (the checkout's when null) for a repo that has `have`.
+#[tauri::command]
+pub async fn git_branch_bundle(repo_root: String, branch: Option<String>, have: Vec<String>) -> Result<BranchBundleOut, String> {
+    use base64::Engine;
+    tauri::async_runtime::spawn_blocking(move || {
+        let b = crate::fleet::files::branch_bundle(&main_folder(&repo_root)?, branch.as_deref(), &have, &bundle_scratch())?;
+        Ok(BranchBundleOut { branch: b.branch, sha: b.sha, data: b.data.map(|d| base64::engine::general_purpose::STANDARD.encode(d)) })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Point the project's branch `into` at `sha`, fetched from `data` (a bundle of
+/// `branch`, base64) or already here.
+#[tauri::command]
+pub async fn git_fetch_bundle(repo_root: String, data: Option<String>, branch: String, sha: String, into: String) -> Result<String, String> {
+    use base64::Engine;
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = match data {
+            Some(d) => Some(base64::engine::general_purpose::STANDARD.decode(d.trim()).map_err(|e| e.to_string())?),
+            None => None,
+        };
+        crate::fleet::files::fetch_branch_bundle(&main_folder(&repo_root)?, bytes.as_deref(), &branch, &sha, &into, &bundle_scratch())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// One line `git_grep` found.
@@ -3619,6 +3704,71 @@ mod tests {
         assert!(!dir.join("d.txt").exists(), "your checkout stays on its own branch");
         assert!(git_output(&dir, &["log", "-1", "--format=%s", "release"]).unwrap().contains("for release"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Send `branch` of `from` to `to` as `into`, as the run does between machines.
+    fn send_branch(from: &Path, to: &Path, branch: &str, into: &str) -> (String, bool) {
+        use crate::fleet::files::{branch_bundle, fetch_branch_bundle, ref_heads};
+        let scratch = std::env::temp_dir().join(format!("wb-send-{}.bundle", uuid::Uuid::new_v4().simple()));
+        let b = branch_bundle(from, Some(branch), &ref_heads(to).unwrap(), &scratch).unwrap();
+        let sent = b.data.is_some();
+        (fetch_branch_bundle(to, b.data.as_deref(), &b.branch, &b.sha, into, &scratch).unwrap(), sent)
+    }
+
+    #[test]
+    fn a_task_on_another_machine_starts_from_home_and_lands_home() {
+        // Home, and the laptop's clone of the same project.
+        let Some((home, main, _)) = land_setup("away-home", &[]) else { return };
+        let laptop = temp_dir("away-laptop");
+        std::fs::remove_dir_all(&laptop).ok();
+        git_run(&home, &["clone", "-q", &home.to_string_lossy(), &laptop.to_string_lossy()]).unwrap();
+        for (k, v) in [("user.email", "t@example.com"), ("user.name", "Test")] {
+            git_run(&laptop, &["config", k, v]).unwrap();
+        }
+        // Home moves on after the clone: the laptop gets the run's main as a bundle
+        // of what it lacks, into a branch of its own.
+        commit_in(&home, "home.txt", "home\n", "home moved");
+        let (base, sent) = send_branch(&home, &laptop, &main, "agent/r-home");
+        assert!(sent, "the laptop lacked a commit");
+        assert_eq!(Some(base.clone()), git_output(&home, &["rev-parse", &main]));
+        // Nothing new: nothing sent, the branch still set.
+        assert!(!send_branch(&home, &laptop, &main, "agent/r-home").1);
+
+        // The task works in a slot on the laptop, from home's main.
+        let lroot = laptop.to_string_lossy().into_owned();
+        let lbase = Some(laptop.join("slots").to_string_lossy().into_owned());
+        let slot = PathBuf::from(prepare_slot(lroot.clone(), lbase.clone(), "s1".into(), "agent/r-t1".into(), Some("agent/r-home".into())).unwrap().path);
+        assert!(slot.join("home.txt").exists(), "it starts from home's main, not the laptop's checkout");
+        commit_in(&slot, "shader.txt", "shader\n", "the shader task");
+        // Its branch comes home and lands; nothing was pushed anywhere.
+        send_branch(&laptop, &home, "agent/r-t1", "agent/r-t1");
+        let root = home.to_string_lossy().into_owned();
+        let landed = land_fetched(root.clone(), "agent/r-t1".into(), main.clone()).unwrap();
+        assert_eq!(landed.outcome, "landed", "{}", landed.message);
+        assert!(home.join("shader.txt").exists(), "your checkout follows");
+
+        // A second task started before home moved again: behind, so it rebases onto
+        // a fresh base and lands then.
+        let slot2 = PathBuf::from(prepare_slot(lroot, lbase, "s2".into(), "agent/r-t2".into(), Some("agent/r-home".into())).unwrap().path);
+        commit_in(&slot2, "level.txt", "level\n", "the level task");
+        send_branch(&laptop, &home, "agent/r-t2", "agent/r-t2");
+        assert_eq!(land_fetched(root.clone(), "agent/r-t2".into(), main.clone()).unwrap().outcome, "behind");
+        send_branch(&home, &laptop, &main, "agent/r-home");
+        git_run(&slot2, &["rebase", "-q", "agent/r-home"]).unwrap();
+        send_branch(&laptop, &home, "agent/r-t2", "agent/r-t2");
+        let second = land_fetched(root.clone(), "agent/r-t2".into(), main.clone()).unwrap();
+        assert_eq!(second.outcome, "landed", "{}", second.message);
+        let log = git_output(&home, &["log", "--format=%s", "-3"]).unwrap();
+        assert_eq!(log.lines().collect::<Vec<_>>(), ["the level task", "the shader task", "home moved"]);
+
+        // A branch checked out here is never replaced by a fetch; one never sent isn't landed.
+        let scratch = std::env::temp_dir().join(format!("wb-send-{}.bundle", uuid::Uuid::new_v4().simple()));
+        let head = git_output(&laptop, &["rev-parse", "HEAD"]).unwrap();
+        let checked_out = git_output(&laptop, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap();
+        assert!(crate::fleet::files::fetch_branch_bundle(&laptop, None, &checked_out, &head, &checked_out, &scratch).is_err());
+        assert_eq!(land_fetched(root, "agent/r-nope".into(), main).unwrap().outcome, "failed");
+        std::fs::remove_dir_all(&home).ok();
+        std::fs::remove_dir_all(&laptop).ok();
     }
 
     #[test]

@@ -85,6 +85,12 @@ export const REMOTE_METHODS = new Set<string>([
   "alertUser",
   "daylogActivity",
   "daylogOwnNotes",
+  // A run's task on this machine (autonomous plan AM6.4): its slot and worker, and
+  // the branches that come and go as bundles.
+  "startWorker",
+  "gitHeads",
+  "bundleBranch",
+  "fetchBundle",
 ]);
 
 /** How often the host side looks for changes besides the events. */

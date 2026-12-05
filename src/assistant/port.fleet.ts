@@ -19,7 +19,15 @@ import type { Remotes } from "./remotes";
 export interface FleetPort extends WorkbenchPort {
   /** Hand out an event another machine passed on (`createRemotePort`'s `events`). */
   dispatch(name: PortEvent, args: unknown[]): void;
+  /** The other machines connected now, with their projects (AM6.4). */
+  machines(): { id: string; name: string; projects: ProjectRef[] }[];
 }
+
+/** How long a worker's start may take on another machine: a new slot runs the
+ *  project's setup command (an install, a first build) before the session starts. */
+export const REMOTE_START_MS = 20 * 60_000;
+/** How long a branch bundle may take to make, send or fetch. */
+export const REMOTE_BUNDLE_MS = 5 * 60_000;
 
 /** `remotes()`: the other machines connected now. `localName()`: this machine's
  *  name, once there are others to tell it from. */
@@ -57,8 +65,8 @@ export function createFleetPort(
   local.onChoices(() => choices.forEach((l) => l()));
 
   /** Run there when `r` is another machine, else here. */
-  function route<T>(r: RemotePort | null, method: string, args: unknown[], mine: () => T): T | Promise<T> {
-    return r ? (r.call(method, args) as Promise<T>) : mine();
+  function route<T>(r: RemotePort | null, method: string, args: unknown[], mine: () => T, timeoutMs?: number): T | Promise<T> {
+    return r ? (r.call(method, args, timeoutMs) as Promise<T>) : mine();
   }
   /** A member with no answer: fire and forget there. */
   function fire(r: RemotePort | null, method: string, args: unknown[], mine: () => void): void {
@@ -70,6 +78,7 @@ export function createFleetPort(
   };
 
   const port: FleetPort = {
+    machines: () => live().map((r) => ({ id: r.id, name: r.name, projects: r.projects() })),
     dispatch(name, args) {
       switch (name) {
         case "phase": {
@@ -118,11 +127,11 @@ export function createFleetPort(
       return (r ? r.sendPrompt(id, text, opts) : local.sendPrompt(id, text, opts)) as never;
     },
     createSession: (opts) => route(byProject(opts.projectId), "createSession", [opts], () => local.createSession(opts)) as never,
-    // A run lives on its project's machine (AM2.1): its workers are this one's.
-    startWorker: (opts) =>
-      byProject(opts.projectId)
-        ? Promise.reject(new Error("A run's workers start on its project's own machine."))
-        : local.startWorker(opts),
+    // A run's task on another machine starts there (AM6.4), by that machine's project.
+    startWorker: (opts) => route(byProject(opts.projectId), "startWorker", [opts], () => local.startWorker(opts), REMOTE_START_MS) as never,
+    gitHeads: (pid) => route(byProject(pid), "gitHeads", [pid], () => local.gitHeads(pid), REMOTE_BUNDLE_MS) as never,
+    bundleBranch: (pid, b, have) => route(byProject(pid), "bundleBranch", [pid, b, have], () => local.bundleBranch(pid, b, have), REMOTE_BUNDLE_MS) as never,
+    fetchBundle: (pid, bundle, into) => route(byProject(pid), "fetchBundle", [pid, bundle, into], () => local.fetchBundle(pid, bundle, into), REMOTE_BUNDLE_MS) as never,
     startSession: (id) => fire(bySession(id), "startSession", [id], () => local.startSession(id)),
     resumeSession: (id, sid) => route(bySession(id), "resumeSession", [id, sid], () => local.resumeSession(id, sid)) as never,
     answerChoice(id, choiceId, answer) {

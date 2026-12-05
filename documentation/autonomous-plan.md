@@ -1,6 +1,6 @@
 # Autonomous mode — Design and Development Plan
 
-> **Status: design agreed (2026-12-05); AM1.1–AM6.3 built (2026-12-05).** The three big
+> **Status: design agreed (2026-12-05); AM1.1–AM6.4 built (2026-12-05).** The three big
 > questions are settled (see "Settled decisions"). The proposed defaults stand unless
 > changed.
 
@@ -272,7 +272,7 @@ The design answer is that **the orchestrator's context is a cache, never the rec
   - Resources belong to a machine: a dev server port on the laptop doesn't clash with
     one on the desktop (see below).
 
-### Which machine does the work (agreed 2026-12-05; built in AM6.4)
+### Which machine does the work (agreed 2026-12-05; built in AM6.4–AM6.6)
 
 - **The home machine** is the device where you turned autonomous mode on: the machine
   of the run's project. The run records it (its fleet id, and its name for showing).
@@ -1442,6 +1442,12 @@ unless changed.
   machines you name for a task (see "Which machine does the work").
 - **Depends on:** AM4.2 (the feed's task chips), AM2.3 (landing), the fleet (F3.1,
   F3.2, F4.1, F5.2).
+- **Split (2026-12-05):** this step held three steps' worth. It's now:
+  - **AM6.4:** a task's machine, starting it there and landing it home.
+  - **AM6.5:** machines that are off or go away, a machine without the project,
+    and permission prompts from another machine.
+  - **AM6.6:** the machine on the phone, in Duck and in history (the items moved
+    from AM6.1–AM6.3), and a run on another machine's project.
 - **Build:**
   - **Data:** `auto_runs.machine` (the home machine's fleet id and name, set at start
     from the activating device) and `auto_tasks.machine` (empty for home). The run's
@@ -1463,32 +1469,13 @@ unless changed.
     - It starts the worker through the fleet port: `port.fleet.ts` routes
       `startWorker` to that machine instead of refusing. That machine's host serves
       `startWorker` and slot preparation.
-    - The shepherd and the permission routing work on the remote session.
-  - **Off machines:**
-    - Wake it when it can be woken. Otherwise the task waits for that machine: a run
-      queue, the `machine_online` inbox event on the machine's hello, and
-      `machine_offline` when a running task's machine drops.
-    - The 30-minute decision: wait (default), run it here, or drop it.
-    - Wherever it waits, the next task gets the slot.
-  - **Missing project:** a decision with no default: here, another machine that has
-    it, or drop.
+    - The shepherd works on the remote session.
   - **Landing:** the base bundle before the worker's rebase, then the branch bundle
     home. The lander fetches it and lands as usual. Nothing is pushed.
   - **Resources:** `needs` clash only on the same machine. The ceiling counts every
     machine.
-  - **Shown:** `@machine` beside a task's title (feed, cards, rail divider), the
-    machine in its start post, and "waits for the laptop" while it waits.
-  - **The phone (from AM6.2):** each task's machine on the phone's cards and posts,
-    and the machine menu there for a task that hasn't started. On the phone, move
-    a queued task to another machine; the run's board shows it.
-  - **Duck (from AM6.3):** `run_status` names each task's machine that isn't home.
-    "Run the shader task on the laptop", said to Duck, reaches the run through
-    `tell_run` and is carried out with `update_task`'s `machine`. Duck runs where its
-    lease is (F6.1): its run tools read the runs on that machine's store, so a run
-    started at home must be readable by a Duck that runs elsewhere.
-  - **History (from AM6.1):** each task's machine on the history board, and the
-    machine of each unlanded task in the final report (`workLeft`) and the board's
-    "its work is on …" line.
+  - **Shown:** `@machine` beside a task's title (feed, cards, rail divider), and the
+    machine in its start post.
 - **Key files:** `src/autonomous/workers.ts`, `src/autonomous/landing.ts`,
   `src/assistant/port.fleet.ts`, the fleet host's serve list,
   `src-tauri/src/fleet/files.rs`, `src-tauri/src/assistant/autonomous/store.rs`
@@ -1505,6 +1492,133 @@ unless changed.
       project id, and the base bundle is sent first;
     - a Rust test on two scratch repos: the branch bundle is fetched and
       fast-forwarded, and a moved target makes it repeat.
+  - **Your words only:** a machine is set only from your words or the menu, the
+    orchestrator's prompt says so, and a started task can't be moved (tests on the
+    tools and the menu's guard).
+  - **Resources per machine:** two tasks needing the same resource on different
+    machines run together; on the same machine they don't (a test).
+  - **Rotation:** after a rotation the briefing still names each task's machine (a
+    test).
+  - **Live test owed:** a real run on the desktop with one task on the laptop: started
+    there, landed home.
+- **Built (2026-12-05):**
+  - **Where runs live.** Every surface's view of runs talks to Duck's main (the
+    drawer's switch transport), so a run's store, orchestrator and lander are on the
+    main, and the main holds a link to each other machine's Workbench (F3.1). A run's
+    home is that machine. A run on another machine's project would need its reads
+    and landing done there: it's refused at start, saying so (moved to AM6.6). Its
+    tasks can still go to that machine.
+  - **Data:**
+    - `auto_tasks.machine` (migration v23): the fleet id of the machine a task runs
+      on; empty is home. The store checks it's an id.
+    - The run's home is in its settings (`home`: fleet id and name, set at start, never
+      from outside), not a column: the run's snapshot and `run_state` carry it as
+      they carry every setting.
+  - **The machines** (`src/autonomous/away.ts`):
+    - `RunMachines`: this machine (home), the machines connected now with their
+      projects (the fleet port's new `machines()`), and any member's name.
+    - `projectOn`: the run's project there is the same repo by its git remote, else
+      the one project of the same name. Projects over SSH never count.
+    - `placeOf`: where a task runs now, refused when its machine isn't connected or
+      hasn't the project.
+    - `sendBranch`: a branch to another machine's repo as a bundle of only what that
+      repo lacks.
+  - **Setting it:**
+    - `add_task` and `update_task` take `machine`, by name; "home" brings a task back.
+      A machine is taken only when the brief or the user's messages this turn name it
+      (so "run the shader task on the laptop" through Duck's `tell_run` works);
+      otherwise it's refused. Only a queued task moves. `update_task` posts "Moved …
+      to the laptop, as you asked."
+    - The orchestrator's prompt says a task's machine follows the user's words only,
+      and how to move a started one (stop_worker with requeue first).
+    - The machine chip (`MachineChip.tsx`, `machineView.ts`) beside a task's title in
+      the feed and on its decision cards: `@laptop`. While the task is queued it opens
+      a menu of your machines that have the project, home first (`auto.machines`,
+      asked again when it opens). Picking one sends `auto.move`: posted as yours
+      ("You moved … to the laptop."), and the orchestrator gets `task_machine`. With
+      one machine there's no chip at all.
+    - `run_state` names each task's machine and the machines that have the project,
+      home first.
+  - **Starting there** (`workers.ts`):
+    - The task's machine's copy of the project, its own slots (a slot is free per
+      machine), and first the run's target sent there as `agent/<run>-home`.
+    - Then `startWorker` with that machine's project id, from that branch. The fleet
+      port routes it (and the bundle calls) to that machine, with room for a new
+      slot's setup (20 minutes). That machine serves `startWorker`, `gitHeads`,
+      `bundleBranch` and `fetchBundle` to the main.
+    - The run's slot list and target stay home's; the first worker on the laptop sets
+      the target from home's checkout. The start post says "on laptop".
+    - The worker's first prompt names the branch it starts from.
+    - Its shepherd, prompts, answers and phases work through the fleet port: the
+      orchestrator, the lander, the scheduler and the permission answers run on it
+      now. With one machine it is the local port.
+  - **Landing** (`landing.ts`):
+    - Before each landing turn, home's target goes there again; the worker rebases
+      onto `agent/<run>-home`, and the prompt says it's the run's target from home.
+    - Once ready, the branch comes home under its own name, and `land_fetched`
+      fast-forwards the target to it (the same rules as `land_branch`, minus the
+      worktree it isn't in). Behind: again, from a fresh base. Nothing is pushed.
+    - An unlanded task's decision and post say which machine its work is on.
+  - **Rust** (`fleet/files.rs`, `git/mod.rs`): `ref_heads`, `branch_bundle` (`--not`
+    what the other repo has, unknown commits ignored; at most 64 MB) and
+    `fetch_branch_bundle` (into a branch never checked out, the commit checked);
+    commands `git_ref_heads`, `git_branch_bundle`, `git_fetch_bundle` and
+    `land_fetched`.
+  - **Resources and the ceiling:** `needs` clash only between tasks on the same
+    machine (`sameMachine`); the ceiling counts every machine's.
+  - **Shown:** `@machine` on the feed's and the cards' task tags, the start post, and
+    the rail's run-workers divider ("· 1 @laptop"; those sessions show under the
+    laptop in the rail).
+  - **Rotation:** the briefing's board says "on laptop (the user's choice)".
+  - **Checked by tests:**
+    - Rust, on two scratch repos: home's main goes to a clone that's behind, a slot
+      there starts from it, the branch comes home and lands; a second task made
+      before home moved is behind, rebases onto a fresh base and lands; a checked-out
+      branch is never replaced; a branch never sent isn't landed. The store keeps a
+      task's machine.
+    - With fake machines: a task starts at home with the home project and no bundle;
+      a task on the laptop gets the bundle first, then starts with the laptop's
+      project, its own slot and `agent/<run>-home`; the first worker there sets the
+      target; refused when the laptop is off or lacks the project, the task still
+      queued.
+    - Landing from the laptop: the base before each turn, the branch home, the
+      fast-forward from there, a behind target repeating; the unlanded work's machine
+      named.
+    - The real fleet port over a back-to-back link: `startWorker` and the bundle
+      calls reach the laptop's Workbench; the home project's worker starts here.
+    - Moving: from the menu, posted as yours and told; never a started task, never to
+      a machine without the project or one that's off; the menu's choices. The tools:
+      a machine only from the brief's or this turn's words, "home" always, refused for
+      a started task; `run_state` shows them. Resources per machine; the briefing; the
+      chip's view; the run's home.
+  - **Live test owed:** a real run on the desktop with one task on the laptop, started
+    there and landed home. It needs both machines.
+
+### Step AM6.5 — Machines that are off
+- **Goal:** A task whose machine is off, or goes away, waits for it, wakes it, or
+  comes to you. It never runs at home silently.
+- **Depends on:** AM6.4, the fleet's wake (F4.1).
+- **Build:**
+  - **Off machines:**
+    - Wake it when it can be woken. Otherwise the task waits for that machine: a run
+      queue, the `machine_online` inbox event on the machine's hello, and
+      `machine_offline` when a running task's machine drops.
+    - The 30-minute decision: wait (default), run it here, or drop it.
+    - Wherever it waits, the next task gets the slot.
+    - Today (AM6.4) `start_worker` refuses it, saying the machine isn't connected,
+      and the task stays queued.
+  - **Gone mid-task:** the task is blocked ("the laptop went away"), its work stays
+    on its branch there, and the shepherd picks the session up again when the
+    machine reconnects. After 30 minutes, the same decision; "run it here" starts
+    again at home, and the post says where the partial work waits.
+  - **Missing project:** a decision with no default: here, another machine that has
+    it, or drop. Today the start is refused, saying so.
+  - **Permission prompts there:** a worker's permission prompt on the laptop goes to
+    the run as at home (a decision with no default). Today the laptop's own trust
+    watcher sees it as any session's prompt.
+  - **Shown:** "waits for the laptop" while it waits; off machines marked in the
+    chip's menu.
+- **Done when:**
   - **Off but wakeable:** the laptop is woken and the task starts once it connects (a
     test with a fake waker).
   - **Off for good:** the task waits, which is posted. The other tasks go on, and it
@@ -1514,15 +1628,33 @@ unless changed.
     branch, and it carries on when the machine reconnects (a test).
   - **No project there:** nothing starts there, the decision has no default, and the
     machine menu never offers that machine (tests).
-  - **Your words only:** a machine is set only from your words or the menu, the
-    orchestrator's prompt says so, and a started task can't be moved (tests on the
-    tools and the menu's guard).
-  - **Resources per machine:** two tasks needing the same resource on different
-    machines run together; on the same machine they don't (a test).
-  - **Rotation:** after a rotation the briefing still names each task's machine (a
+  - **A prompt there** reaches the decision panel, and your answer reaches it (a
     test).
-  - **Live test owed:** a real run on the desktop with one task on the laptop: started
-    there, landed home. Then the same with the laptop off: woken, or waited for.
+  - **Live test owed:** the same run with the laptop off: woken, or waited for.
+
+### Step AM6.6 — Everywhere, per machine
+- **Goal:** Every surface knows where a task runs.
+- **Depends on:** AM6.4.
+- **Build:**
+  - **The phone (from AM6.2):** each task's machine on the phone's cards and posts,
+    and the machine menu there for a task that hasn't started. On the phone, move
+    a queued task to another machine; the run's board shows it.
+  - **Duck (from AM6.3):** `run_status` names each task's machine that isn't home.
+    "Run the shader task on the laptop", said to Duck, reaches the run through
+    `tell_run` and is carried out with `update_task`'s `machine` (works since AM6.4:
+    a test through Duck's tool).
+  - **History (from AM6.1):** each task's machine on the history board, and the
+    machine of each unlanded task in the final report (`workLeft`) and the board's
+    "its work is on …" line. A worker on another machine: its transcript and its
+    media (`show_media` there) reach the run.
+  - **Where runs live (found in AM6.4):** runs live at Duck's main, so Duck reads
+    them wherever its lease is. What's left:
+    - a run on another machine's project (refused at start today): its reads, slots
+      and landing happen on that machine;
+    - the lease moving mid-run (F6.1): the run moves with Duck's database, and its
+      home's tasks must then be another machine's.
+- **Done when:** each item has its test, and a live test owed: the phone and Duck
+  against a real run with a task on the laptop.
 
 ## Phase AM7 — Calibration and 3.0.0
 
@@ -1571,6 +1703,8 @@ unless changed.
 - [x] AM6.1 History (live test owed: a finished run opened after a restart, a closed worker's transcript, a deleted picture; the machine column moved to AM6.4)
 - [x] AM6.2 The phone (live test owed: the phone against a real run; the machine menu moved to AM6.4)
 - [x] AM6.3 Duck knows (live test owed: Duck's drawer against a real run; the task's machine moved to AM6.4)
-- [ ] AM6.4 Tasks on other machines (default: the machine where the mode was turned on)
+- [x] AM6.4 Tasks on other machines (live test owed: a real run with one task on the laptop; off machines moved to AM6.5, the surfaces to AM6.6)
+- [ ] AM6.5 Machines that are off
+- [ ] AM6.6 Everywhere, per machine
 - [ ] AM7.1 A first run on a small project
 - [ ] AM7.2 Normal autonomy on Workbench, and 3.0.0

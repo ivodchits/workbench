@@ -2,7 +2,8 @@
 // only through these, and they write the run's ledger as they act, so nothing it
 // decides lives only in its context.
 //
-// - **The board:** add_task, update_task, drop_task, reorder_tasks.
+// - **The board:** add_task, update_task, drop_task, reorder_tasks. A task's
+//   machine (AM6.4) is set only from the user's own words.
 // - **Workers:** start_worker, send_to_worker, answer_worker, interrupt_worker,
 //   stop_worker, land_task.
 // - **Reading:** run_state, worker_digest, read_worker_tail, read_project_file,
@@ -50,6 +51,7 @@ import type { AutopilotManager } from "../autopilot";
 import type { ProjectRef, WorkbenchPort } from "../port";
 import { filesLine, MAX_ATTACHMENTS } from "../attachments";
 import { findRunFiles } from "../../autonomous/inbox";
+import { cantMove, findMachine, machineLabel, machinesFor, NO_MACHINES, type MachineRef, type RunMachines } from "../../autonomous/away";
 import { defineTool, type ToolDef } from "./registry";
 
 /** What the tools act through; `index.ts` gives the app's, tests give fakes. */
@@ -86,6 +88,8 @@ export interface RunHost {
   spentToday(): Promise<number>;
   /** The subscription's windows (the run's throttle and pause line). */
   limits?(): Promise<RateLimits | null>;
+  /** The user's other machines (AM6.4); none when absent. */
+  machines?: RunMachines;
   now?: () => number;
 }
 
@@ -146,9 +150,27 @@ async function quoted(host: RunHost, run: Run, words: string, what: string) {
   if (!said) throw new Error(`${what} follows the user's own words only: quote them from their message in this turn's events.`);
 }
 
+/** A machine the user named for a task (AM6.4): set only from their own words, the
+ *  brief or what they said this turn, as for the brain. Null is home. */
+async function machineSaid(host: RunHost, run: Run, said: string): Promise<MachineRef | null> {
+  const machine = findMachine(host.machines ?? NO_MACHINES, said);
+  const words = (t: string) => ` ${t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  const theirs = (await host.store.inbox(run.id))
+    .filter((e) => e.dir === "in" && e.handled === null && (e.kind === "message" || (e.kind === "answer" && (e.data as { by?: string } | null)?.by === "you")))
+    .map((e) => {
+      const d = (e.data ?? {}) as { text?: unknown; answer?: unknown };
+      return String(d.text ?? d.answer ?? "");
+    });
+  const named = (w: string) => [run.brief, ...theirs].some((t) => words(t).includes(words(w)));
+  // Home needs no naming: putting a task back home is always allowed.
+  if (machine && !named(machine.name) && !named(machine.id))
+    throw new Error(`a task's machine follows the user's own words only: they haven't named ${machine.name} in the brief or this turn's messages`);
+  return machine;
+}
+
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
-const taskLine = (t: Task) => ({
+const taskLine = (t: Task, machines: RunMachines = NO_MACHINES) => ({
   id: t.id,
   title: t.title,
   state: t.state,
@@ -159,6 +181,7 @@ const taskLine = (t: Task) => ({
   ...(t.session && { session: t.session }),
   ...(t.slot && { slot: t.slot }),
   ...(t.branch && { branch: t.branch }),
+  ...(t.machine && { machine: machineLabel(machines, t.machine) }),
 });
 
 const decisionLine = (d: Decision, now: number) => ({
@@ -197,7 +220,9 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       const run = runOf(host, ctx.threadId);
       const settings: RunSettings = store.settings(run.id);
       const [tasks, open, today] = await Promise.all([store.tasks(run.id), store.decisions(run.id, true), host.spentToday().catch(() => null)]);
-      const sessions = host.port.listSessions(run.projectId);
+      // Every machine's: a worker elsewhere has that machine's project id (AM6.4).
+      const sessions = host.port.listSessions();
+      const machines = host.machines ?? NO_MACHINES;
       const busy = tasks.filter((t) => BUSY_STATES.includes(t.state));
       const limits = (await host.limits?.().catch(() => null)) ?? null;
       const line = pastPauseLine(limits, now(), settings.ignoreLimits);
@@ -219,8 +244,11 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
           workerEffort: settings.effort,
           resources: settings.resources,
           target: settings.target,
+          // Home first; a task runs at home unless the user names another (AM6.4).
+          ...(settings.home && { home: settings.home.name }),
+          machines: machinesFor(machines, projectOf(host, run)).map((m) => (m.home ? `${m.name} (home)` : m.name)),
         },
-        board: tasks.map(taskLine),
+        board: tasks.map((t) => taskLine(t, machines)),
         workers: tasks
           .filter((t) => t.session && !FINISHED.has(t.state))
           .map((t) => ({ task: t.id, session: t.session, phase: sessions.find((s) => s.id === t.session)?.phase ?? "gone", shepherd: host.autopilot.get(t.session!)?.state ?? "none" })),
@@ -234,7 +262,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
   const addTask = defineTool({
     name: "add_task",
     description:
-      "Put a task on the board, queued: one unit of work a single worker can do and land on its own. Its body says what to do and what done means; plan_path names a project plan the task follows (its worker's shepherd then runs on it).",
+      "Put a task on the board, queued: one unit of work a single worker can do and land on its own. Its body says what to do and what done means; plan_path names a project plan the task follows (its worker's shepherd then runs on it). machine: only when the user named one of their machines for it (run_state lists them); it runs at home otherwise.",
     schema: z.object({
       title: z.string().min(1).max(200),
       body: z.string().max(8000).optional(),
@@ -246,10 +274,19 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
         ),
       plan_path: z.string().max(400).optional().describe("A plan file in the project, relative to its folder."),
       needs: z.array(z.string().min(1).max(100)).max(20).optional().describe("Exclusive resources it needs (a dev server port, a device)."),
+      machine: z
+        .string()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe("The machine the user named for it, by name; never one they didn't name. Omit for home."),
     }),
     tier: "reversible",
     async run(i, ctx) {
       const run = runOf(host, ctx.threadId);
+      const machine = i.machine ? await machineSaid(host, run, i.machine) : null;
+      const why = machine && cantMove({ state: "queued", title: i.title, machine: null }, machine, host.machines ?? NO_MACHINES, projectOf(host, run));
+      if (why) throw new Error(why);
       const t = await store.putTask({
         runId: run.id,
         title: i.title.trim(),
@@ -257,27 +294,40 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
         source: i.source ?? "brief",
         planPath: i.plan_path?.trim() || null,
         needs: i.needs ?? [],
+        machine: machine?.id ?? null,
         state: "queued",
       });
-      return { id: t.id, title: t.title, state: t.state };
+      return { id: t.id, title: t.title, state: t.state, ...(machine && { machine: machine.name }) };
     },
   });
 
   const updateTask = defineTool({
     name: "update_task",
-    description: "Change a task that hasn't finished: its title, body, plan or the resources it needs. A running worker isn't told; send_to_worker tells it.",
+    description:
+      "Change a task that hasn't finished: its title, body, plan or the resources it needs. A running worker isn't told; send_to_worker tells it. machine moves a task that hasn't started to the machine the user named for it (\"home\" brings it back); only on their words.",
     schema: z.object({
       task_id: taskId,
       title: z.string().min(1).max(200).optional(),
       body: z.string().max(8000).optional(),
       plan_path: z.string().max(400).nullable().optional(),
       needs: z.array(z.string().min(1).max(100)).max(20).optional(),
+      machine: z.string().min(1).max(100).optional().describe("The machine the user named for it, or \"home\"."),
     }),
     tier: "reversible",
     async run(i, ctx) {
       const run = runOf(host, ctx.threadId);
       const t = await taskOf(host, run, i.task_id);
       if (FINISHED.has(t.state)) throw new Error(`"${t.title}" is ${t.state}`);
+      const machines = host.machines ?? NO_MACHINES;
+      let moved: MachineRef | null | undefined;
+      if (i.machine !== undefined) {
+        moved = await machineSaid(host, run, i.machine);
+        if ((moved?.id ?? null) === (t.machine ?? null)) moved = undefined;
+        else {
+          const why = cantMove(t, moved, machines, projectOf(host, run));
+          if (why) throw new Error(why);
+        }
+      }
       const saved = await store.putTask({
         id: t.id,
         runId: run.id,
@@ -286,8 +336,17 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
         ...(i.body !== undefined && { body: i.body.trim() }),
         ...(i.plan_path !== undefined && { planPath: i.plan_path?.trim() || null }),
         ...(i.needs && { needs: i.needs }),
+        ...(moved !== undefined && { machine: moved?.id ?? null }),
       });
-      return taskLine(saved);
+      if (moved !== undefined)
+        await store.post({
+          runId: run.id,
+          taskId: t.id,
+          kind: "moved",
+          author: "orchestrator",
+          body: `Moved "${t.title}" to ${moved ? moved.name : `${machines.home()?.name ?? "this machine"} (home)`}, as you asked.`,
+        });
+      return taskLine(saved, machines);
     },
   });
 

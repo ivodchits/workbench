@@ -522,6 +522,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
     ALTER TABLE auto_tasks ADD COLUMN branch TEXT;
     ALTER TABLE auto_tasks ADD COLUMN needs TEXT NOT NULL DEFAULT '[]';
     "#,
+    // v22 -> v23 (autonomous plan AM6.4): the machine a task runs on, by its fleet
+    // id; empty for the run's home machine.
+    r#"
+    ALTER TABLE auto_tasks ADD COLUMN machine TEXT;
+    "#,
 ];
 
 #[cfg(test)]

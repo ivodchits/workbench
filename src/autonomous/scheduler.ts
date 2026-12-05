@@ -86,7 +86,13 @@ export function chosenMax(settings: Pick<RunSettings, "workers">, limits: RateLi
   return { max: settings.workers, why: null };
 }
 
-/** Why `task` can't start now beside the run's other `tasks`, or null. */
+/** Whether two tasks run on the same machine (home is null): slots and exclusive
+ *  resources are each machine's own (AM6.4). */
+export const sameMachine = (a: Pick<Task, "machine">, b: Pick<Task, "machine">) => (a.machine ?? null) === (b.machine ?? null);
+
+/** Why `task` can't start now beside the run's other `tasks`, or null. The
+ *  ceiling counts every machine's workers. */
+
 export function cantStart(task: Task, tasks: readonly Task[], settings: RunSettings, ctx: StartContext = {}): string | null {
   if (task.state !== "queued") return `it is ${task.state}, not queued`;
   const busy = tasks.filter((t) => t.id !== task.id && BUSY_STATES.includes(t.state));
@@ -101,7 +107,7 @@ export function cantStart(task: Task, tasks: readonly Task[], settings: RunSetti
     if (n >= max) return `work the run chose has at most ${plural(max, "worker")} at once${why ? ` (${why})` : ""}, and ${n} ${n === 1 ? "is" : "are"} busy`;
   }
   for (const need of task.needs) {
-    const holder = tasks.find((t) => t.id !== task.id && ACTIVE_STATES.includes(t.state) && t.needs.includes(need));
+    const holder = tasks.find((t) => t.id !== task.id && ACTIVE_STATES.includes(t.state) && t.needs.includes(need) && sameMachine(t, task));
     if (holder) return `"${need}" is in use by "${holder.title}"`;
   }
   return null;

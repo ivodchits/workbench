@@ -58,7 +58,16 @@ import {
   teardownWorktree,
   type WorktreeUse,
 } from "../state/worktree";
-import { gitOriginUrl, prepareSlot, resolveWorktree, runWorktreeSetup, type WorktreeEntry } from "../ipc/git";
+import {
+  gitBranchBundle,
+  gitFetchBundle,
+  gitOriginUrl,
+  gitRefHeads,
+  prepareSlot,
+  resolveWorktree,
+  runWorktreeSetup,
+  type WorktreeEntry,
+} from "../ipc/git";
 import { getPref } from "../ipc/prefs";
 import { listProjectSessions } from "../ipc/sessions";
 import {
@@ -441,6 +450,10 @@ export const localPort: WorkbenchPort = {
     });
     return { id: i.id, title: i.title, slot: made, message };
   },
+  // A run's branches between machines (AM6.4).
+  gitHeads: async (projectId) => gitRefHeads(localProject(projectId).rootPath),
+  bundleBranch: async (projectId, branch, have) => gitBranchBundle(localProject(projectId).rootPath, branch, have),
+  fetchBundle: async (projectId, bundle, into) => gitFetchBundle(localProject(projectId).rootPath, bundle, into),
   startSession(id) {
     show(instance(id));
   },

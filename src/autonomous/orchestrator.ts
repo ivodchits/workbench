@@ -27,6 +27,7 @@ import { AUTONOMOUS_PURPOSE, createPump, createRunMeter, defaultLater, type Proj
 import { startShepherd } from "./shepherd";
 import type { RunStore } from "./store";
 import { startTaskWorker, taskBranch } from "./workers";
+import { homeBranch, type RunMachines } from "./away";
 
 /** The docs the first turn lists: markdown the project tracks, at most this many. */
 const DOCS_MAX = 150;
@@ -59,6 +60,8 @@ export function workerPrompt(task: Pick<Task, "title" | "body">, branch: string,
 
 export interface OrchestratorDeps {
   store: RunStore;
+  /** The user's other machines (AM6.4): a task the user put on one starts there. */
+  machines?: RunMachines;
   port: WorkbenchPort;
   autopilot: AutopilotManager;
   /** The lander (AM2.3). */
@@ -109,8 +112,15 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     const settings = store.settings(runId);
     const { target, ignoreLimits } = settings;
     // An improvement review's worker only reads, and reports its findings.
-    const prompt = reviewOf(settings, taskId) ? reviewPrompt(before, await guide()) : workerPrompt(before, taskBranch(runId, taskId), target);
-    const task = await startTaskWorker({ store, port, now, ...(deps.limits && { limits: deps.limits }) }, runId, taskId, { prompt });
+    // On another machine it starts from the home target as sent there (AM6.4).
+    const from = before.machine ? `${homeBranch(runId)} (the run's ${target ?? "target"} from its home machine)` : target;
+    const prompt = reviewOf(settings, taskId) ? reviewPrompt(before, await guide()) : workerPrompt(before, taskBranch(runId, taskId), from);
+    const task = await startTaskWorker(
+      { store, port, now, ...(deps.limits && { limits: deps.limits }), ...(deps.machines && { machines: deps.machines }) },
+      runId,
+      taskId,
+      { prompt },
+    );
     // The shepherd comes once the session is up; a failure is the run's to hear.
     void startShepherd({ autopilot, port, now }, task, { steps, ignoreLimits: shepherdLimits(ignoreLimits) }).catch(async (e: unknown) => {
       const why = e instanceof Error ? e.message : String(e);
@@ -137,6 +147,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     grep: deps.grep,
     spentToday: deps.spentToday,
     ...(deps.limits && { limits: deps.limits }),
+    ...(deps.machines && { machines: deps.machines }),
     now,
   };
 
@@ -197,6 +208,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     turn: meter.turn,
     brain: brainOf,
     notebook: (runId) => deps.files.read(runId, NOTEBOOK),
+    ...(deps.machines && { machineName: (id: string) => deps.machines!.name(id) }),
     guide,
     later: deps.later,
     now,

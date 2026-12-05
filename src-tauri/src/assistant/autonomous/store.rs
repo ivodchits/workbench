@@ -69,6 +69,9 @@ pub struct Task {
     /// The exclusive resources it needs (names from the run's settings).
     #[serde(default)]
     pub needs: Vec<String>,
+    /// The machine it runs on, by fleet id; None for the run's home (AM6.4).
+    #[serde(default)]
+    pub machine: Option<String>,
     #[serde(default)]
     pub created: i64,
     #[serde(default)]
@@ -393,7 +396,7 @@ pub fn add_spend(conn: &Connection, id: &str, usd: f64, now: i64) -> Result<Run,
 // ── tasks ──
 
 const TASK_COLS: &str =
-    "id, run_id, title, body, source, plan_path, state, ord, slot, session, model, effort, created, started, ended, updated, branch, needs";
+    "id, run_id, title, body, source, plan_path, state, ord, slot, session, model, effort, created, started, ended, updated, branch, needs, machine";
 
 fn task_row(r: &Row) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -415,6 +418,7 @@ fn task_row(r: &Row) -> rusqlite::Result<Task> {
         updated: r.get(15)?,
         branch: r.get(16)?,
         needs: serde_json::from_str(&r.get::<_, String>(17)?).unwrap_or_default(),
+        machine: r.get(18)?,
     })
 }
 
@@ -432,20 +436,24 @@ pub fn put_task(conn: &Connection, t: &Task, now: i64) -> Result<Task, String> {
         return Err("a task's needs are up to 20 resource names".into());
     }
     let needs = serde_json::to_string(&t.needs).map_err(|e| e.to_string())?;
+    let machine = t.machine.as_deref().map(str::trim).filter(|m| !m.is_empty());
+    if machine.is_some_and(|m| m.len() > 100 || m.chars().any(char::is_control)) {
+        return Err("a task's machine is a fleet id".into());
+    }
     let created = if t.created > 0 { t.created } else { now };
     conn.execute(
         &format!(
-            "INSERT INTO auto_tasks ({TASK_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+            "INSERT INTO auto_tasks ({TASK_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
              ON CONFLICT(id) DO UPDATE SET title = excluded.title, body = excluded.body, source = excluded.source,
                  plan_path = excluded.plan_path, state = excluded.state, ord = excluded.ord, slot = excluded.slot,
                  session = excluded.session, model = excluded.model, effort = excluded.effort,
                  started = excluded.started, ended = excluded.ended, updated = excluded.updated,
-                 branch = excluded.branch, needs = excluded.needs
+                 branch = excluded.branch, needs = excluded.needs, machine = excluded.machine
              WHERE auto_tasks.run_id = excluded.run_id"
         ),
         params![
             t.id, t.run_id, t.title, t.body, t.source, t.plan_path, t.state, t.ord, t.slot, t.session, t.model,
-            t.effort, created, t.started, t.ended, now, t.branch, needs
+            t.effort, created, t.started, t.ended, now, t.branch, needs, machine
         ],
     )
     .map_err(err)?;
@@ -761,6 +769,7 @@ mod tests {
             effort: None,
             branch: None,
             needs: Vec::new(),
+            machine: None,
             created: 0,
             started: None,
             ended: None,
@@ -918,6 +927,14 @@ mod tests {
         let mut bad = t1.clone();
         bad.needs = vec![" ".into()];
         assert!(put_task(&c, &bad, 5).is_err());
+        // A task's machine (AM6.4): kept by its fleet id; blank is home.
+        let mut away = t1.clone();
+        away.machine = Some("laptop-id".into());
+        assert_eq!(put_task(&c, &away, 5).unwrap().machine.as_deref(), Some("laptop-id"));
+        away.machine = Some("  ".into());
+        assert_eq!(put_task(&c, &away, 5).unwrap().machine, None);
+        away.machine = Some("x".repeat(101));
+        assert!(put_task(&c, &away, 5).is_err());
         let order: Vec<String> = tasks(&c, "r").unwrap().into_iter().map(|t| t.id).collect();
         assert_eq!(order, ["t2", "t1"]);
         assert!(put_task(&c, &task("r", "t3", "sleeping"), 5).is_err());

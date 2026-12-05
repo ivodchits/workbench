@@ -70,6 +70,23 @@ function fakePort(projects: ProjectRef[], sessions: SessionRef[]) {
       return { id: "x", title: "x", draftDir: "x" };
     },
     git: async (dir: string) => ({ root: dir }),
+    // A run's task there (AM6.4): its worker, and the branches that travel.
+    async startWorker(opts: { projectId: string; slot: string; branch: string; base: string | null; title: string }) {
+      calls.push(`worker ${opts.projectId} ${opts.slot} from ${opts.base}`);
+      return { id: `w-${opts.projectId}`, title: opts.title, slot: { path: `/s/${opts.slot}`, branch: opts.branch, base: opts.base ?? "main", created: true }, message: null };
+    },
+    async gitHeads(pid: string) {
+      calls.push(`heads ${pid}`);
+      return ["old"];
+    },
+    async bundleBranch(pid: string, branch: string | null, have: string[]) {
+      calls.push(`bundle ${pid} ${branch} ${have.join(",")}`);
+      return { branch: branch ?? "main", sha: "new", data: "Zm9v" };
+    },
+    async fetchBundle(pid: string, b: { sha: string }, into: string) {
+      calls.push(`fetch ${pid} ${b.sha} into ${into}`);
+      return b.sha;
+    },
   };
   return {
     port: port as unknown as WorkbenchPort,
@@ -159,6 +176,21 @@ describe("Duck's hosts across the fleet", () => {
     // A prompt's failure comes back.
     const failed = new Promise<string>((resolve) => void fleet.sendPrompt("sl", "fail", { onFailed: resolve }));
     expect(await failed).toBe("it didn't take");
+  });
+
+  it("starts a run's worker on the laptop, and moves its branches by project (AM6.4)", async () => {
+    const { fleet, laptop, desktop } = pair();
+    await tick();
+    expect(fleet.machines()).toEqual([{ id: "L", name: "laptop", projects: [project("pl", "workbench", "D:/code/workbench")] }]);
+    const b = await fleet.bundleBranch("pd", "main", await fleet.gitHeads("pl"));
+    expect(await fleet.fetchBundle("pl", b, "agent/r-home")).toBe("new");
+    const made = await fleet.startWorker({ projectId: "pl", runId: "r", taskId: "t", title: "shader", slot: "workbench-slot-1", branch: "agent/r-t", base: "agent/r-home", model: "opus", effort: "medium", prompt: "go" });
+    expect(made.id).toBe("w-pl");
+    expect(laptop.calls).toEqual(["heads pl", "fetch pl new into agent/r-home", "worker pl workbench-slot-1 from agent/r-home"]);
+    expect(desktop.calls).toEqual(["bundle pd main old"]);
+    // Its own project's worker starts here.
+    await fleet.startWorker({ projectId: "pd", runId: "r", taskId: "u", title: "level", slot: "w-slot-1", branch: "agent/r-u", base: null, model: "opus", effort: "medium", prompt: "go" });
+    expect(desktop.calls).toContain("worker pd w-slot-1 from null");
   });
 
   it("hears the laptop's phases, and routes git by folder", async () => {

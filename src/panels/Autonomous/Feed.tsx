@@ -22,6 +22,7 @@ import { runSettings } from "../../autonomous/settings";
 import { firstUnread, markSeen, POST_TAG, postsAbout, replyWord, seenOf, unread } from "./feedView";
 import RunComposer from "./RunComposer";
 import RunMedia from "./RunMedia";
+import MachineChip from "./MachineChip";
 
 const AUTHOR_LOOK: Record<Post["author"], { label: string; color: string }> = {
   you: { label: "you", color: "var(--wb-accent)" },
@@ -112,14 +113,17 @@ export default function Feed({
 
   const tagged = (t: Task | undefined, id: string | null) =>
     id && (
-      <button
-        type="button"
-        className="wb-auto-tag wb-auto-tag-task"
-        title={about === id ? "every post" : `only the posts about "${t?.title ?? id}"`}
-        onClick={() => setAbout((a) => (a === id ? null : id))}
-      >
-        {t?.title ?? "a task"}
-      </button>
+      <>
+        <button
+          type="button"
+          className="wb-auto-tag wb-auto-tag-task"
+          title={about === id ? "every post" : `only the posts about "${t?.title ?? id}"`}
+          onClick={() => setAbout((a) => (a === id ? null : id))}
+        >
+          {t?.title ?? "a task"}
+        </button>
+        {t && <MachineChip runId={run.id} task={t} readOnly={readOnly} />}
+      </>
     );
 
   return (

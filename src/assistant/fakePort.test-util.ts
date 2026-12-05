@@ -39,6 +39,9 @@ import type { McpHost } from "./mcp";
 
 export interface FakePortData {
   projects?: ProjectRef[];
+  /** Each project's branches and their commits (AM6.4's bundles); `main` is its
+   *  checkout's branch. */
+  branches?: Record<string, Record<string, string>>;
   sessions?: SessionRef[];
   /** Transcript lines per session id, paged `pageLines` at a time. */
   transcripts?: Record<string, string[]>;
@@ -265,6 +268,9 @@ export function fakePort(data: FakePortData = {}): FakePort {
         return Promise.reject(new Error(`no project with id ${opts.projectId}`));
       record("startWorker", opts);
       const id = `worker-${++made}`;
+      // Its branch is made there, from its base (AM6.4's bundles carry it).
+      const branches = ((data.branches ??= {})[opts.projectId] ??= {});
+      branches[opts.branch] = `${opts.branch}@${branches[opts.base ?? "main"] ?? "base"}`;
       (data.sessions ??= []).push(session({ id, projectId: opts.projectId, title: opts.title, phase: "offline" }));
       return Promise.resolve({
         id,
@@ -272,6 +278,22 @@ export function fakePort(data: FakePortData = {}): FakePort {
         slot: { path: `/slots/${opts.slot}`, branch: opts.branch, base: "main", created: false },
         message: null,
       });
+    },
+    async gitHeads(projectId) {
+      record("gitHeads", projectId);
+      return [...new Set(Object.values(data.branches?.[projectId] ?? {}))];
+    },
+    async bundleBranch(projectId, branch, have) {
+      record("bundleBranch", projectId, branch, have);
+      const name = branch ?? "main";
+      const sha = data.branches?.[projectId]?.[name];
+      if (!sha) throw new Error(`there's no branch ${name} here`);
+      return { branch: name, sha, data: have.includes(sha) ? null : `bundle of ${sha}` };
+    },
+    async fetchBundle(projectId, bundle, into) {
+      record("fetchBundle", projectId, bundle, into);
+      ((data.branches ??= {})[projectId] ??= {})[into] = bundle.sha;
+      return bundle.sha;
     },
     startSession(id) {
       sessionOf(id);

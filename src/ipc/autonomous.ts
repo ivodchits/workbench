@@ -51,6 +51,8 @@ export interface Task {
   branch: string | null;
   /** The exclusive resources it needs (names from the run's settings). */
   needs: string[];
+  /** The machine it runs on, by fleet id; null for the run's home (AM6.4). */
+  machine: string | null;
   created: number;
   started: number | null;
   ended: number | null;

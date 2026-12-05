@@ -37,7 +37,7 @@ import { ensureClaudeMd } from "../../ipc/fs";
 import { openScratchpad } from "../../ipc/os";
 import { flash } from "../../util/flash";
 import RailBadge, { RunWorkersDivider } from "../Autonomous/RailBadge";
-import { openDecisionCount, runWorkersOf, useAutoState } from "../../autonomous/client";
+import { awayWorkersOf, openDecisionCount, runWorkersOf, useAutoState } from "../../autonomous/client";
 import { enterAutoMode } from "../../state/autoMode";
 import { closeDiff, diffIdFor, getOpenDiffs, openDiff } from "../../state/diffs";
 import { closeMcp, getOpenMcps, openMcp } from "../../state/mcp";
@@ -919,6 +919,7 @@ function ProjectNode({
   // A live autonomous run's workers go under the project's own sessions (AM2.1).
   const auto = useAutoState();
   const runWorkers = useMemo(() => runWorkersOf(auto, project.id), [auto, project.id]);
+  const awayWorkers = useMemo(() => awayWorkersOf(auto, project.id), [auto, project.id]);
   const ownInstances = instances.filter((i) => !runWorkers.has(i.id));
   const workerInstances = instances.filter((i) => runWorkers.has(i.id));
   const card = (i: Instance) => (
@@ -1157,11 +1158,12 @@ function ProjectNode({
       {!collapsed && (
         <div style={{ paddingLeft: 8 }}>
           {ownInstances.map(card)}
-          {workerInstances.length > 0 && (
+          {(workerInstances.length > 0 || awayWorkers.length > 0) && (
             <>
               <RunWorkersDivider
                 count={workerInstances.length}
                 blocked={workerInstances.filter((i) => runWorkers.get(i.id)?.state === "blocked").length}
+                away={awayWorkers}
               />
               {workerInstances.map(card)}
             </>

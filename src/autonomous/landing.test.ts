@@ -49,6 +49,10 @@ async function setup(opts: { replies?: Record<string, (string | SessionPhase)[]>
     },
     lastResponse: async (id) => last.get(id) ?? null,
     stopSession: (id) => void stopped.push(id),
+    // Every task here is at home: no branch travels.
+    gitHeads: async () => [],
+    bundleBranch: () => Promise.reject(new Error("no branch travels at home")),
+    fetchBundle: () => Promise.reject(new Error("no branch travels at home")),
   };
   const lander = createLander({
     store,

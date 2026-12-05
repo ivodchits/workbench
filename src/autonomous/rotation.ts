@@ -39,6 +39,7 @@ export async function runRecord(
   store: Pick<RunStore, "posts" | "tasks" | "decisions" | "settings">,
   runId: string,
   notebook: () => Promise<string | null>,
+  machineName?: (id: string) => string | null,
 ): Promise<RunRecord> {
   const [tasks, decisions, posts, text] = await Promise.all([
     store.tasks(runId),
@@ -46,7 +47,9 @@ export async function runRecord(
     allPosts(store, runId),
     notebook().catch(() => null),
   ]);
-  return { tasks, decisions, posts, notebook: text, standing: store.settings(runId).standing };
+  const machines: Record<string, string> = {};
+  for (const t of tasks) if (t.machine) machines[t.machine] = machineName?.(t.machine) ?? `machine ${t.machine}`;
+  return { tasks, decisions, posts, notebook: text, standing: store.settings(runId).standing, machines };
 }
 
 /** A turn that ended at `size` input tokens leaves its thread due for rotation. */

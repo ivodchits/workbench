@@ -88,6 +88,116 @@ pub fn merge_kept(repo: &Path, kept: &str, term: u64) -> Result<bool, String> {
     Ok(true)
 }
 
+// ── a run's branches across machines (autonomous plan AM6.4) ──
+//
+// A task on another machine starts from the home machine's target and lands back
+// on it, with nothing pushed to origin: the target goes there as a bundle of what
+// that machine's repo lacks (`branch_bundle` against its `ref_heads`), fetched
+// into a branch of its own (`fetch_branch_bundle`), and the finished task's branch
+// comes home the same way.
+
+/// The most a branch bundle may weigh.
+pub const BRANCH_BUNDLE_MAX: usize = 64 * 1024 * 1024;
+/// The most commits a repo says it has (its branches' and remote branches' tips).
+const HEADS_MAX: usize = 500;
+
+fn is_sha(s: &str) -> bool {
+    (s.len() == 40 || s.len() == 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn check_branch(repo: &Path, b: &str) -> Result<(), String> {
+    if b.is_empty() || gitqueue::run(repo, &["check-ref-format", "--branch", b]).is_err() {
+        return Err(format!("'{b}' isn't a valid branch name"));
+    }
+    Ok(())
+}
+
+/// The commits `repo`'s branches and remote-tracking branches point at: what a
+/// machine sending it a branch leaves out of the bundle.
+pub fn ref_heads(repo: &Path) -> Result<Vec<String>, String> {
+    let out = gitqueue::run(repo, &["for-each-ref", "--format=%(objectname)", "refs/heads", "refs/remotes"])?;
+    let mut v: Vec<String> = out.lines().map(str::trim).filter(|l| is_sha(l)).map(str::to_string).collect();
+    v.sort();
+    v.dedup();
+    v.truncate(HEADS_MAX);
+    Ok(v)
+}
+
+/// A branch, and the bundle of it for a repo that has the commits `have`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BranchBundle {
+    pub branch: String,
+    pub sha: String,
+    /// None: the other repo has the branch's commit already.
+    pub data: Option<Vec<u8>>,
+}
+
+/// A bundle of `branch` (the checkout's branch when None) holding what a repo with
+/// the commits `have` lacks. `have` may name commits this repo doesn't know.
+pub fn branch_bundle(repo: &Path, branch: Option<&str>, have: &[String], scratch: &Path) -> Result<BranchBundle, String> {
+    let branch = match branch.map(str::trim).filter(|b| !b.is_empty()) {
+        Some(b) => b.to_string(),
+        None => gitqueue::run(repo, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim().to_string(),
+    };
+    if branch == "HEAD" {
+        return Err("the project's checkout isn't on a branch".into());
+    }
+    check_branch(repo, &branch)?;
+    let full = format!("refs/heads/{branch}");
+    let sha = gitqueue::run(repo, &["rev-parse", "--verify", "-q", &format!("{full}^{{commit}}")])
+        .map(|s| s.trim().to_string())
+        .map_err(|_| format!("there's no branch {branch} here"))?;
+    if have.iter().any(|h| h == &sha) {
+        return Ok(BranchBundle { branch, sha, data: None });
+    }
+    let _ = std::fs::remove_file(scratch);
+    let out = scratch.to_string_lossy().into_owned();
+    let mut args: Vec<&str> = vec!["bundle", "create", "-q", &out, &full, "--ignore-missing", "--not"];
+    args.extend(have.iter().filter(|h| is_sha(h)).take(HEADS_MAX).map(String::as_str));
+    let made = gitqueue::run(repo, &args);
+    let bytes = made.and_then(|_| std::fs::read(scratch).map_err(|e| e.to_string()));
+    let _ = std::fs::remove_file(scratch);
+    let bytes = bytes?;
+    if bytes.len() > BRANCH_BUNDLE_MAX {
+        return Err(format!("{branch} is too big to send ({} MB of history the other machine lacks)", bytes.len() / (1024 * 1024)));
+    }
+    Ok(BranchBundle { branch, sha, data: Some(bytes) })
+}
+
+/// Point `into` at `sha`: fetched from `data` (a bundle of `branch`) when given,
+/// else a commit this repo has already. `into` is never a branch checked out in one
+/// of the repo's worktrees (the fetch refuses one). Returns the commit.
+pub fn fetch_branch_bundle(repo: &Path, data: Option<&[u8]>, branch: &str, sha: &str, into: &str, scratch: &Path) -> Result<String, String> {
+    check_branch(repo, branch)?;
+    check_branch(repo, into)?;
+    if !is_sha(sha) {
+        return Err(format!("'{sha}' isn't a commit id"));
+    }
+    let dest = format!("refs/heads/{into}");
+    let worktrees = gitqueue::run(repo, &["worktree", "list", "--porcelain"]).unwrap_or_default();
+    if worktrees.lines().any(|l| l.trim() == format!("branch {dest}")) {
+        return Err(format!("{into} is checked out here: it can't be replaced by a fetch"));
+    }
+    match data {
+        Some(bytes) => {
+            std::fs::write(scratch, bytes).map_err(|e| e.to_string())?;
+            let path = scratch.to_string_lossy().into_owned();
+            let res = gitqueue::run(repo, &["fetch", "-q", "--no-tags", &path, &format!("+refs/heads/{branch}:{dest}")]);
+            let _ = std::fs::remove_file(scratch);
+            res?;
+        }
+        None => {
+            gitqueue::run(repo, &["cat-file", "-e", &format!("{sha}^{{commit}}")]).map_err(|_| format!("this repo doesn't have {sha}"))?;
+            gitqueue::run(repo, &["update-ref", &dest, sha])?;
+        }
+    }
+    let got = gitqueue::run(repo, &["rev-parse", "--verify", "-q", &dest])?.trim().to_string();
+    if got != sha {
+        return Err(format!("{into} came as {got}, not {sha}"));
+    }
+    Ok(got)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

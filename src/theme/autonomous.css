@@ -358,3 +358,23 @@
   color: var(--wb-accent);
   border-color: var(--wb-accent);
 }
+
+/* A task's machine (AM6.4): beside its title, a menu while it hasn't started. */
+.wb-auto-tag-machine {
+  background: transparent;
+  font: 10px var(--wb-mono);
+  color: var(--wb-textFaint);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.wb-auto-tag-machine:disabled {
+  cursor: default;
+}
+.wb-auto-tag-machine:not(:disabled):hover {
+  color: var(--wb-accent);
+  border-color: var(--wb-borderActive);
+}
+.wb-auto-tag-away {
+  color: var(--wb-textDim2);
+  border-style: dashed;
+}

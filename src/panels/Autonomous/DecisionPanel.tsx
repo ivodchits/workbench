@@ -23,6 +23,7 @@ import { useRegistry } from "../../state/registry";
 import { clock, defaultMark, dueWords, KIND_WORD, minutesWords, whoWaits } from "../../autonomous/decisionWords";
 import { ALL_TAB, decisionTabs, RUN_TAB } from "./decisionView";
 import RunMedia from "./RunMedia";
+import MachineChip from "./MachineChip";
 
 /** Re-render every `ms` (the waiting times and countdowns). */
 function useTick(ms: number): number {
@@ -102,6 +103,7 @@ function DecisionCard({ d, run, task, now, readOnly }: { d: Decision; run: Run; 
       <div style={{ display: "flex", gap: 8, alignItems: "baseline", marginBottom: 4, color: "var(--wb-textFaint)", fontSize: 10.5 }}>
         <span className="wb-auto-tag">{KIND_WORD[d.kind]}</span>
         {task && <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{task.title}</span>}
+        {task && <MachineChip runId={run.id} task={task} readOnly={readOnly} />}
         <span style={{ flex: 1 }} />
         <span title={`since ${clock(d.created)}`} style={{ whiteSpace: "nowrap" }}>
           {who} {minutesWords(waiting)}

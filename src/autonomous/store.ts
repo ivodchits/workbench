@@ -162,7 +162,8 @@ const STATE_LINES: Record<string, string> = {
   off: "Turned off.",
 };
 
-export function createRunStore(backend: RunBackend, now: () => number = Date.now): RunStore {
+/** `home`: this machine, recorded on each run it starts (AM6.4). */
+export function createRunStore(backend: RunBackend, now: () => number = Date.now, home?: () => { id: string; name: string } | null): RunStore {
   const runs = new Map<string, Run>();
   const listeners = new Set<(c: RunChange) => void>();
   const emit = (c: RunChange) => {
@@ -222,7 +223,8 @@ export function createRunStore(backend: RunBackend, now: () => number = Date.now
     async start(projectId, brief, stopWhenDone, settings, media = []) {
       const text = brief.trim();
       if (!text) throw new Error("Say what the run should do.");
-      const r = keep(await backend.create(projectId, text, stopWhenDone, runSettings(settings ?? {})));
+      const here = home?.() ?? null;
+      const r = keep(await backend.create(projectId, text, stopWhenDone, runSettings({ ...(settings ?? {}), home: here })));
       await post({ runId: r.id, kind: "brief", author: "you", body: text, media });
       await tell(r.id, "brief", { text, stopWhenDone, media });
       return r;
@@ -336,6 +338,7 @@ export function createRunStore(backend: RunBackend, now: () => number = Date.now
         effort: field("effort", null),
         branch: field("branch", null),
         needs: field("needs", []),
+        machine: field("machine", null)?.trim() || null,
         created: prior?.created ?? 0,
         started: field("started", null),
         ended: field("ended", null),

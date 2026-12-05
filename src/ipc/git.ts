@@ -103,6 +103,35 @@ export function landBranch(repoRoot: string, branch: string, target: string): Pr
   return invoke("land_branch", { repoRoot, branch, target });
 }
 
+/** Fast-forward `target` to `branch`, a task's branch fetched from the machine it
+ *  ran on (AM6.4): not checked out here, so only the fast-forward's rules apply. */
+export function landFetched(repoRoot: string, branch: string, target: string): Promise<LandResult> {
+  return invoke("land_fetched", { repoRoot, branch, target });
+}
+
+/** A branch on its way to another machine (autonomous plan AM6.4). */
+export interface BranchBundle {
+  branch: string;
+  sha: string;
+  /** The git bundle, base64; null when the other repo has the commit already. */
+  data: string | null;
+}
+
+/** The commits the repo's branches and remote branches point at. */
+export function gitRefHeads(repoRoot: string): Promise<string[]> {
+  return invoke("git_ref_heads", { repoRoot });
+}
+
+/** A bundle of `branch` (the checkout's when null) for a repo that has `have`. */
+export function gitBranchBundle(repoRoot: string, branch: string | null, have: string[]): Promise<BranchBundle> {
+  return invoke("git_branch_bundle", { repoRoot, branch, have });
+}
+
+/** Point the repo's branch `into` at a bundle's branch. */
+export function gitFetchBundle(repoRoot: string, bundle: BranchBundle, into: string): Promise<string> {
+  return invoke("git_fetch_bundle", { repoRoot, data: bundle.data, branch: bundle.branch, sha: bundle.sha, into });
+}
+
 /** One line `gitGrep` found. */
 export interface GrepHit {
   path: string;
