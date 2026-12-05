@@ -1,6 +1,6 @@
 # Autonomous mode — Design and Development Plan
 
-> **Status: design agreed (2026-12-05); AM1.1–AM4.2 built (2026-12-05).** The three big
+> **Status: design agreed (2026-12-05); AM1.1–AM5.1 built (2026-12-05).** The three big
 > questions are settled (see "Settled decisions"). The proposed defaults stand unless
 > changed.
 
@@ -1023,6 +1023,54 @@ unless changed.
 - **Done when:** a scripted 2-day run with five rotations still holds every item on the
   must-survive list (your standing instructions, open decisions, task states,
   overrules), checked by a test.
+- **Built (2026-12-05):**
+  - **The briefing** (`autonomous/briefing.ts`, code only) now carries the whole
+    must-survive list, however old:
+    - the brief, verbatim;
+    - your standing instructions, verbatim;
+    - every overrule: the decision it overruled and your words;
+    - your other words, verbatim, newest first up to 30K characters, with the rest
+      counted and left to `search_run`;
+    - the board and the open decisions;
+    - the feed's latest 30 posts (your own shown above, not twice);
+    - the notebook's tail, whose newest entry is the handoff;
+    - the docs index.
+  - **Standing instructions:** the orchestrator keeps one of your posts with
+    `keep_instruction`; only your own posts can be kept. `drop_instruction` drops it
+    when you take it back. The kept post ids are the run's own setting (`standing`,
+    at most 200), and the feed tags those posts "kept for the run".
+  - **`search_run`:** every word of the query, case ignored, across every post (yours
+    among them), the decisions with their answers, the tasks and the notebook. Newest
+    first, 20 hits by default.
+  - **Rotation:**
+    - A turn that ends past the run's `refreshTokens` (350K by default, now at most
+      800K) gets one more turn on the old thread: the handoff, written with `note`.
+      The run is then marked `rotateNext`, and its next turn starts a new thread from
+      the briefing. The mark is on the run, so a restart in between still rotates.
+    - Brain moves (AM3.2) take the same path.
+    - Each move is recorded on the run: the old thread joins `pastThreads`,
+      `rotations` counts them (for AM7.1), and the outbox logs `rotation` (size or
+      brain) and `handoff`.
+    - Compaction of the orchestrator's thread stays as a backstop at 900K.
+    - The engine reports a thread's size (`contextSize`). The subscription brain's
+      thread is the CLI's to size, so rotation by size applies on the API.
+  - **The prompt:** keep lasting wishes with `keep_instruction`, write a handoff when
+    asked, and `search_run` before asking something you may have answered already.
+  - **Checked by tests:**
+    - The Done-when test, in `orchestrator.test.ts`: a scripted run over 35 hours
+      makes five size rotations, each with its handoff. Every briefing holds the
+      standing rule, the overrule, the open decision, every task's state at that
+      moment and the latest handoff, though the rule and the overrule left the
+      feed's window long before. The rotations are recorded (5 past threads, the
+      count, the log).
+    - Only your posts can be kept, and drop works.
+    - `search_run` finds a message 600 posts back, a decision and a task.
+    - Unit tests (`rotation.test.ts`): the budget for your words, nothing repeated,
+      and the settings the run keeps for itself.
+  - **Checked in the dev app,** from seeded data and a window capture: the "kept for
+    the run" tag.
+  - **Live test owed:** a real run long enough to rotate: its handoff, and the new
+    thread carrying on.
 
 ### Step AM5.2 — Keeping busy
 - **Goal:** Work never stops for no reason, and never runs away.
@@ -1218,7 +1266,7 @@ unless changed.
 - [x] AM3.2 The daily cap and the brain switch (live test owed: one switch in a real run, its tools over `/duck/mcp`)
 - [x] AM4.1 The decision panel (live test owed: a real worker's question answered from the panel, a real next-task follow-up, the OS notification)
 - [x] AM4.2 The feed and the composer (live test owed: a real overrule reaching a worker, a real pasted image read by a worker, the unread marks)
-- [ ] AM5.1 The ledger and rotation
+- [x] AM5.1 The ledger and rotation (live test owed: a real run rotating by size)
 - [ ] AM5.2 Keeping busy
 - [ ] AM5.3 Improvement sessions
 - [ ] AM6.1 History

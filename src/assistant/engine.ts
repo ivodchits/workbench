@@ -356,6 +356,9 @@ export interface Engine {
   /** Re-announce parked confirmations (after a reload). */
   pendingRequests(): ConfirmRequest[];
   state(threadId: string): TurnState;
+  /** The input tokens of the thread's latest API request (0 before one, or after a
+   *  compaction): what an autonomous run rotates on (AM5.1). */
+  contextSize(threadId: string): number;
   onEvent(cb: (e: DuckEvent) => void): () => void;
   /** Resolves once the thread has no turn running and nothing queued: idle, or
    *  parked on a confirmation. */
@@ -2032,6 +2035,8 @@ export function createEngine(deps: EngineDeps): Engine {
         turns.get(threadId)?.state ?? (busy(threadId) ? "waiting" : "idle")
       );
     },
+
+    contextSize: (threadId) => sizes.get(threadId) ?? 0,
 
     onEvent(cb) {
       listeners.add(cb);

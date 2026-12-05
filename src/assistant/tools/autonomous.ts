@@ -7,7 +7,9 @@
 //   stop_worker, land_task.
 // - **Reading:** run_state, worker_digest, read_worker_tail, read_project_file,
 //   search_project, git_log.
-// - **You:** ask_user, choose_next_task (AM4.1), post, note.
+// - **You:** ask_user, choose_next_task (AM4.1), post, note, keep_instruction and
+//   drop_instruction (AM5.1).
+// - **The record:** search_run (AM5.1), for what a new thread's briefing left out.
 // - **The run:** finish_run, set_brain (AM3.2: on your words only).
 //
 // They run on the orchestrators' own engine, whose registry holds nothing else,
@@ -20,7 +22,8 @@ import { z } from "zod";
 import { readPlainText } from "../../transcript/plainText";
 import type { GrepHit } from "../../ipc/git";
 import type { Decision, Post, Run, Task } from "../../ipc/autonomous";
-import type { RunSettings } from "../../autonomous/settings";
+import { STANDING_MAX, type RunSettings } from "../../autonomous/settings";
+import { allPosts } from "../../autonomous/rotation";
 import type { RunStore } from "../../autonomous/store";
 import type { PlanStep } from "../generatedPlan";
 import type { AutopilotManager } from "../autopilot";
@@ -659,6 +662,95 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     },
   });
 
+  /** One of your posts in this run, or refused. */
+  async function yourPost(run: Run, postId: number): Promise<Post> {
+    const p = (await store.posts(run.id, postId + 1, 1))[0];
+    if (p?.id !== postId) throw new Error(`no post ${postId} in this run`);
+    if (p.author !== "you") throw new Error(`post ${postId} isn't the user's: only their own words are kept as instructions`);
+    return p;
+  }
+
+  const keepInstruction = defineTool({
+    name: "keep_instruction",
+    description:
+      "Keep one of the user's posts as a standing instruction: something they said that holds for the whole run (\"always run the e2e tests before landing\", \"never touch the save format\"). Every briefing of a new thread carries it verbatim, however old, until drop_instruction. Name the post; its own words are what's kept.",
+    schema: z.object({ post_id: z.number().int().positive().describe("The user's post (its id from the event or the feed).") }),
+    tier: "reversible",
+    async run({ post_id }, ctx) {
+      const run = runOf(host, ctx.threadId);
+      await yourPost(run, post_id);
+      const standing = store.settings(run.id).standing;
+      if (standing.includes(post_id)) return { kept: post_id, already: true };
+      if (standing.length >= STANDING_MAX) throw new Error(`${STANDING_MAX} instructions are kept already: drop one that no longer holds first`);
+      await store.setSettings(run.id, { standing: [...standing, post_id] });
+      return { kept: post_id, standing: standing.length + 1 };
+    },
+  });
+
+  const dropInstruction = defineTool({
+    name: "drop_instruction",
+    description: "Stop keeping a standing instruction, when the user takes it back or replaces it (keep the new one with keep_instruction).",
+    schema: z.object({ post_id: z.number().int().positive() }),
+    tier: "reversible",
+    async run({ post_id }, ctx) {
+      const run = runOf(host, ctx.threadId);
+      const standing = store.settings(run.id).standing;
+      if (!standing.includes(post_id)) throw new Error(`post ${post_id} isn't a kept instruction`);
+      await store.setSettings(run.id, { standing: standing.filter((id) => id !== post_id) });
+      return { dropped: post_id };
+    },
+  });
+
+  const searchRun = defineTool({
+    name: "search_run",
+    description:
+      "Search the run's whole record for what isn't in your context: the feed's posts (the user's words among them), the decisions (with their answers), the tasks, and your notebook. Every word of the query must appear (case ignored). Newest first.",
+    schema: z.object({
+      query: z.string().min(1).max(200),
+      in: z.array(z.enum(["posts", "decisions", "tasks", "notebook"])).min(1).optional().describe("Where to look; everywhere when left out."),
+      limit: z.number().int().min(1).max(50).optional().describe("At most this many hits (20 by default)."),
+    }),
+    tier: "read",
+    async run({ query, in: where, limit }, ctx) {
+      const run = runOf(host, ctx.threadId);
+      const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+      const hit = (text: string) => {
+        const t = text.toLowerCase();
+        return terms.every((w) => t.includes(w));
+      };
+      const look = new Set(where ?? ["posts", "decisions", "tasks", "notebook"]);
+      const stamp = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
+      const hits: { at: number; hit: Record<string, unknown> }[] = [];
+      if (look.has("posts"))
+        for (const p of await allPosts(store, run.id))
+          if (hit(p.body))
+            hits.push({
+              at: p.at,
+              hit: { post: p.id, at: stamp(p.at), by: p.author === "orchestrator" ? "you" : p.author === "you" ? "the user" : "Workbench", kind: p.kind, ...(p.taskId && { task: p.taskId }), ...(p.replyTo && { replyTo: p.replyTo }), text: cut(p.body, 1500) },
+            });
+      if (look.has("decisions"))
+        for (const d of await store.decisions(run.id, false))
+          if (hit([d.question, d.context, d.answer ?? "", ...d.options.map((o) => o.label)].join("\n")))
+            hits.push({
+              at: d.created,
+              hit: { decision: d.id, at: stamp(d.created), kind: d.kind, state: d.state, ...(d.taskId && { task: d.taskId }), question: cut(d.question, 600), ...(d.answer && { answer: cut(d.answer, 600), by: d.answeredBy }) },
+            });
+      if (look.has("tasks"))
+        for (const t of await store.tasks(run.id))
+          if (hit(`${t.title}\n${t.body}`)) hits.push({ at: t.created, hit: { task: t.id, title: t.title, state: t.state, body: cut(t.body, 800) } });
+      if (look.has("notebook")) {
+        const lines = ((await host.files.read(run.id, NOTEBOOK)) ?? "").split("\n");
+        lines.forEach((line, i) => {
+          if (line.trim() && hit(line)) hits.push({ at: i, hit: { notebook: i + 1, text: cut(line, 1000) } });
+        });
+      }
+      // Newest first; the notebook's lines by their order, after the rest.
+      const max = limit ?? 20;
+      const sorted = [...hits.filter((h) => !("notebook" in h.hit)).sort((a, b) => b.at - a.at), ...hits.filter((h) => "notebook" in h.hit).sort((a, b) => b.at - a.at)];
+      return { hits: sorted.slice(0, max).map((h) => h.hit), ...(sorted.length > max && { more: sorted.length - max }) };
+    },
+  });
+
   const finishRun = defineTool({
     name: "finish_run",
     description:
@@ -727,6 +819,9 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     chooseNextTask,
     postTool,
     note,
+    keepInstruction,
+    dropInstruction,
+    searchRun,
     finishRun,
     setBrain,
   ] as ToolDef[];

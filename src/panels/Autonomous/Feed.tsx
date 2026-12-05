@@ -18,6 +18,7 @@ import "../../theme/autonomous.css";
 
 import { loadOlderPosts, sayToRun, type RunSnapshot } from "../../autonomous/client";
 import type { Post, Run, Task } from "../../ipc/autonomous";
+import { runSettings } from "../../autonomous/settings";
 import { firstUnread, markSeen, POST_TAG, postsAbout, replyWord, seenOf, unread } from "./feedView";
 import RunComposer from "./RunComposer";
 import RunMedia from "./RunMedia";
@@ -42,6 +43,7 @@ export default function Feed({ run, snapshot, readOnly }: { run: Run; snapshot: 
   const [about, setAbout] = useState<string | null>(null);
   const shown = postsAbout(posts, about);
   const aboutTask = about ? tasks.find((t) => t.id === about) : undefined;
+  const standing = useMemo(() => new Set(runSettings(run.settings).standing), [run.settings]);
 
   // What you've read: kept per run; the divider stays where it was when you came.
   const [seen, setSeen] = useState(() => seenOf(run.id));
@@ -160,6 +162,7 @@ export default function Feed({ run, snapshot, readOnly }: { run: Run; snapshot: 
                   )}
                   onReply={readOnly ? undefined : () => setReplyTo(p)}
                   replying={replyTo?.id === p.id}
+                  standing={standing.has(p.id)}
                 />
               </div>
             ))}
@@ -218,12 +221,15 @@ function PostRow({
   task,
   onReply,
   replying,
+  standing,
 }: {
   p: Post;
   quoted?: Post;
   task: ReactNode;
   onReply?: () => void;
   replying: boolean;
+  /** Kept by the run as a standing instruction (AM5.1). */
+  standing: boolean;
 }) {
   const look = AUTHOR_LOOK[p.author];
   const tag = POST_TAG[p.kind];
@@ -234,6 +240,11 @@ function PostRow({
         <span style={{ color: look.color, flex: "0 0 auto" }}>{look.label}</span>
         {tag && <span className={`wb-auto-tag${p.kind === "decided" ? " wb-auto-tag-decided" : ""}`}>{tag}</span>}
         {task}
+        {standing && (
+          <span className="wb-auto-tag wb-auto-tag-standing" title="the run keeps this for its whole length: every new thread of its orchestrator is briefed with it, word for word">
+            kept for the run
+          </span>
+        )}
         <span style={{ flex: 1 }} />
         <span style={{ color: "var(--wb-textFaint)", flex: "0 0 auto" }}>{clock(p.at)}</span>
         {onReply && (

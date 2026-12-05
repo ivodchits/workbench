@@ -43,7 +43,8 @@ import type { Decision, Run, RunEvent, Task } from "../ipc/autonomous";
 import type { UsageRecord } from "../ipc/assistant";
 import { promptOrigin } from "./decisions";
 import { briefFilesText, eventFiles, messageText } from "./inbox";
-import { briefingText, BRIEFING_POSTS } from "./rotation";
+import { briefingText } from "./briefing";
+import { handoffText, rotationDue, runRecord, SIZE_WHY } from "./rotation";
 import type { RunStore } from "./store";
 
 export const AUTONOMOUS_PURPOSE = "autonomous";
@@ -73,7 +74,7 @@ export const IMMEDIATE = new Set([
 /** A turn that ends on one of these notices didn't go through. */
 const FAILED = new Set<string>(["error", "cap", "refusal", "max_tokens", "context"]);
 
-export type PumpEngine = Pick<Engine, "send" | "newThread" | "settled" | "onEvent">;
+export type PumpEngine = Pick<Engine, "send" | "newThread" | "settled" | "onEvent" | "contextSize">;
 
 /** What the first turn says about the project. */
 export interface ProjectFacts {
@@ -302,6 +303,21 @@ export function createPump(deps: PumpDeps): Pump {
         .catch(() => {});
   }
 
+  /** The old thread's last turn (its handoff), then the mark that rotates it. */
+  async function handoff(runId: string, threadId: string, size: number, limit: number) {
+    deps.turn?.(runId, true);
+    try {
+      await engine.send({ threadId, text: handoffText(runId, size, limit), source: "event", effort: "medium" });
+      await engine.settled(threadId);
+    } catch (e) {
+      console.warn("autonomous: the handoff turn failed; rotating without it", e);
+    } finally {
+      deps.turn?.(runId, false);
+    }
+    await store.setSettings(runId, { rotateNext: true });
+    await store.log(runId, "handoff", { threadId, size, limit }).catch(() => {});
+  }
+
   async function wake(runId: string, heartbeat = false): Promise<void> {
     if (disposed) return;
     const run = store.run(runId);
@@ -325,21 +341,27 @@ export function createPump(deps: PumpDeps): Pump {
       // A run whose thread predates the brain's record thinks on the API.
       const was = store.settings(runId).brainNow ?? (run.threadId ? "api" : null);
       const moving = was !== null && was !== choice.backend;
-      const { threadId, first } = await threadFor(run, moving);
+      // Its thread grew past the limit and wrote its handoff (AM5.1).
+      const rotating = !moving && store.settings(runId).rotateNext && !!run.threadId;
+      const { threadId, first } = await threadFor(run, moving || rotating);
       if (was !== choice.backend || store.settings(runId).brainNow === null) await store.setSettings(runId, { brainNow: choice.backend });
+      if (moving || rotating) {
+        const why = moving ? "brain" : "size";
+        await store.setSettings(runId, { rotateNext: false, rotations: store.settings(runId).rotations + 1 });
+        await store.log(runId, "rotation", { from: run.threadId, to: threadId, why, ...(moving && { brain: choice.backend }) }).catch(() => {});
+      }
       if (moving || (first && choice.backend === "subscription"))
         await store.post({ runId, kind: "brain", author: "system", body: runSwitchPost(choice, first) }).catch(() => {});
       const [tasks, decisions] = await Promise.all([store.tasks(runId), store.decisions(runId, false)]);
       const parts: string[] = [];
       if (first) parts.push(openingText(run, await deps.project(run).catch(() => null)));
-      else if (moving) {
-        const [project, posts, notebook] = await Promise.all([
+      else if (moving || rotating) {
+        const [project, record] = await Promise.all([
           deps.project(run).catch(() => null),
-          store.posts(runId, null, BRIEFING_POSTS),
-          (deps.notebook?.(runId) ?? Promise.resolve(null)).catch(() => null),
+          runRecord(store, runId, () => deps.notebook?.(runId) ?? Promise.resolve(null)),
         ]);
         const where = choice.backend === "subscription" ? "your thinking moved to the user's Claude subscription" : "your thinking moved back to the API";
-        parts.push(briefingText(run, project, { tasks, decisions, posts, notebook }, `${where} (${choice.why})`));
+        parts.push(briefingText(run, project, record, moving ? `${where} (${choice.why})` : SIZE_WHY));
       }
       for (const e of events) parts.push(eventText(e, tasks, decisions));
       if (!events.length) {
@@ -371,6 +393,11 @@ export function createPump(deps: PumpDeps): Pump {
         await store.log(runId, "turn", { events: events.map((e) => e.id), heartbeat, effort, brain: choice.backend, ...(moving && { moved: true }) }).catch(() => {});
         p.failures = 0;
         p.dirty = false;
+        // Past the size limit: one more turn for the handoff, then a new thread at
+        // the next (AM5.1). The subscription's thread is the CLI's to size.
+        const size = engine.contextSize(threadId);
+        const limit = store.settings(runId).refreshTokens;
+        if (choice.backend === "api" && rotationDue(size, { refreshTokens: limit })) await handoff(runId, threadId, size, limit);
       }
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);

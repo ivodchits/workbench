@@ -980,3 +980,146 @@ describe("the feed and the composer (AM4.2)", () => {
     expect(prompts(port)).toEqual([]);
   });
 });
+
+describe("the ledger and rotation (AM5.1)", () => {
+  /** A reply whose request was this big: past the run's 350K, it rotates. */
+  const big = (m: Msg): Msg => ({ ...m, usage: { ...m.usage, input_tokens: 400_000 } });
+  const HOUR = 3_600_000;
+  const RULE = "Always run the e2e tests before landing, for this whole run.";
+
+  it("survives a 2-day scripted run with five rotations, holding everything that must survive", async () => {
+    let kept = false;
+    let handoffs = 0;
+    const briefings: string[] = [];
+    /** One scripted orchestrator for every turn: keeps the rule, writes handoffs,
+     *  and ends every ordinary turn past the size limit. */
+    const brain = (p: Params): Msg => {
+      const ev = eventOf(p);
+      const afterTool = results(p).length > 0;
+      if (ev.includes("this is its last turn")) return afterTool ? say("Handed off.") : calls(call("note", { text: `handoff ${++handoffs}: the lobby timer waits on the e2e run` }));
+      if (afterTool) return big(say("Done."));
+      if (ev.includes("already under way")) briefings.push(ev);
+      const m = /post="(\d+)">\nAlways run the e2e/.exec(ev);
+      if (m && !kept) {
+        kept = true;
+        return calls(call("keep_instruction", { post_id: Number(m[1]) }));
+      }
+      return big(say("ok"));
+    };
+    const { store, run, backend, files, sent } = await setup(Array.from({ length: 80 }, () => brain), { quiet: true });
+    const id = run!.id;
+    const start = backend.clock.now;
+    const at = (h: number) => void (backend.clock.now = start + h * HOUR);
+    const filler = async (n: number, tag: string) => {
+      for (let i = 0; i < n; i++) await store.post({ runId: id, kind: "news", author: "orchestrator", body: `${tag} news ${i}` });
+    };
+
+    const lobby = await store.putTask({ runId: id, title: "Lobby timer", source: "brief", state: "running", session: "w1", slot: "game-1" });
+    const menu = await store.putTask({ runId: id, title: "Menu fade", source: "brief", state: "queued" });
+    const old = await store.putTask({ runId: id, title: "Old save fix", source: "brief", state: "landed" });
+
+    // Day 1, 09:00: a standing rule. The orchestrator keeps it; its turn ends past the limit.
+    at(0);
+    const rule = await store.say(id, RULE);
+    await flush();
+    expect(store.settings(id).standing).toEqual([rule.id]);
+    expect(store.settings(id).rotateNext).toBe(true);
+    expect(eventOf(lastOf(sent.filter((s) => eventOf(s.params).includes("last turn"))).params)).toContain("Write your handoff now with note");
+    expect(files.get(`${id}/notebook.md`)).toContain("handoff 1");
+
+    // 12:00: the orchestrator decided something on the lobby; the user overrules it.
+    at(3);
+    // An open decision, which must survive every rotation while it's open.
+    const open = await store.ask({ runId: id, kind: "ask", question: "Ship the lobby redesign behind a flag?", options: [{ label: "yes" }, { label: "no" }], defaultOption: "yes" });
+    const decided = await store.post({ runId: id, taskId: lobby.id, kind: "decided", author: "orchestrator", body: "Round length?\n→ 30 s (the docs' default)" });
+    const overrule = await store.say(id, "No: 60 s rounds.", { replyTo: decided.id });
+    await flush();
+
+    // Then two days of the run: news, task changes and a check-in every eight hours.
+    for (let step = 1; step <= 4; step++) {
+      at(3 + step * 8);
+      await filler(35, `step ${step}`);
+      if (step === 2) await store.putTask({ id: menu.id, runId: id, title: "Menu fade", source: "brief", state: "running", session: "w2" });
+      if (step === 3) await store.putTask({ id: lobby.id, runId: id, title: "Lobby timer", source: "brief", state: "landed" });
+      await store.say(id, `check-in ${step}`);
+      await flush();
+    }
+    expect(backend.clock.now - start).toBeGreaterThanOrEqual(35 * HOUR);
+
+    // Five rotations, each recorded on the run.
+    expect(briefings).toHaveLength(5);
+    const r = store.run(id)!;
+    expect(r.pastThreads).toHaveLength(5);
+    expect(store.settings(id).rotations).toBe(5);
+    const logged = backend.data.events.filter((e) => e.runId === id && e.dir === "out" && e.kind === "rotation");
+    expect(logged.map((e) => (e.data as { why: string }).why)).toEqual(["size", "size", "size", "size", "size"]);
+
+    // Every briefing holds the must-survive list, though the rule and the overrule
+    // left the feed's latest posts long ago.
+    for (const [i, b] of briefings.entries()) {
+      expect(b).toContain(`The user's standing instructions`);
+      expect(b).toContain(`post ${rule.id}:\n<user_message post="${rule.id}">\n${RULE}\n</user_message>`);
+      expect(b).toContain(`The user overruled these decisions; their word holds:`);
+      expect(b).toContain(`task "Lobby timer" (${lobby.id}): your decision (post ${decided.id}) "Round length? → 30 s (the docs' default)" was overruled (post ${overrule.id}):\n<user_message post="${overrule.id}">\nNo: 60 s rounds.\n</user_message>`);
+      expect(b).toContain(`- ${open.id} (ask): Ship the lobby redesign behind a flag? Options: yes / no. Default: yes.`);
+      expect(b).toContain(`[landed] "Old save fix" (${old.id}`);
+      expect(b).toContain(`handoff ${i + 1}: the lobby timer waits on the e2e run`);
+    }
+    // The board as it stood at each rotation.
+    expect(briefings[0]).toContain(`[running] "Lobby timer"`);
+    expect(briefings[0]).toContain(`[queued] "Menu fade"`);
+    expect(lastOf(briefings)).toContain(`[landed] "Lobby timer"`);
+    expect(lastOf(briefings)).toContain(`[running] "Menu fade"`);
+    // The rule and the overrule are out of the feed's window, and still there.
+    expect(lastOf(briefings)).not.toContain(`post ${rule.id} · message, the user wrote (above)`);
+    expect(lastOf(briefings)).toContain("check-in 4");
+  });
+
+  it("keeps only the user's own posts as instructions, and drops them on their word", async () => {
+    const { store, run } = await setup(
+      [
+        (p) => {
+          const mine = Number(/post="(\d+)"/.exec(eventOf(p))![1]);
+          return calls(call("keep_instruction", { post_id: mine }), call("keep_instruction", { post_id: mine - 1 }));
+        },
+        (p) => {
+          expect(JSON.stringify(p.messages)).toContain("isn't the user's");
+          return calls(call("drop_instruction", { post_id: Number(/post="(\d+)"/.exec(eventOf(p))![1]) }));
+        },
+        say("Done."),
+      ],
+      { quiet: true },
+    );
+    await store.post({ runId: run!.id, kind: "news", author: "orchestrator", body: "Started." });
+    const rule = await store.say(run!.id, "never touch the save format");
+    await flush();
+    expect(store.settings(run!.id).standing).toEqual([]);
+    expect(rule.id).toBeGreaterThan(1);
+  });
+
+  it("finds what the briefing left out with search_run", async () => {
+    let found: Record<string, unknown> | null = null;
+    const { store, run } = await setup(
+      [
+        calls(call("search_run", { query: "SAVE format" })),
+        (p) => {
+          found = results(p)[0];
+          return say("Found.");
+        },
+      ],
+      { quiet: true },
+    );
+    const id = run!.id;
+    const early = await store.say(id, "Never touch the save format.");
+    await store.handled(id, (await store.inbox(id)).map((e) => e.id));
+    await store.ask({ runId: id, kind: "ask", question: "Can the save format change for the new spells?", options: [{ label: "no" }] });
+    await store.putTask({ runId: id, title: "Spells", body: "Leave the save format alone.", source: "brief" });
+    for (let i = 0; i < 600; i++) await store.post({ runId: id, kind: "news", author: "orchestrator", body: `news ${i}` });
+    await store.say(id, "what did I say about saves?");
+    await flush();
+    const hits = (found as unknown as { hits: Record<string, unknown>[] }).hits;
+    expect(hits.find((h) => h.post === early.id)).toMatchObject({ by: "the user", text: "Never touch the save format." });
+    expect(hits.some((h) => typeof h.decision === "string")).toBe(true);
+    expect(hits.some((h) => h.title === "Spells")).toBe(true);
+  });
+});

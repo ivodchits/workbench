@@ -30,9 +30,9 @@ import { startTaskWorker, taskBranch } from "./workers";
 const DOCS_MAX = 150;
 const DOC_PATHS = ["*.md", "documentation/", "docs/"];
 
-/** The orchestrator compacts like a Duck thread past this, until rotation (AM5.1)
- *  takes over. */
-const COMPACT_AT = 350_000;
+/** A backstop only: the orchestrator's thread rotates (AM5.1) at the run's
+ *  `refreshTokens` (at most 800K), so compaction past this should never happen. */
+const COMPACT_AT = 900_000;
 
 /** How the orchestrator's subscription brain is started: Opus, at the mode's
  *  effort, told who it is. */

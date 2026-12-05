@@ -353,3 +353,8 @@
   color: var(--wb-accent);
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
 }
+/* Your post the run keeps as a standing instruction (AM5.1). */
+.wb-auto-tag-standing {
+  color: var(--wb-accent);
+  border-color: var(--wb-accent);
+}

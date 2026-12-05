@@ -35,10 +35,18 @@ export interface RunSettings {
   /** The brain the orchestrator's current thread thinks on; null before its first
    *  turn. A different pick for the next turn starts a new thread (AM3.2). */
   brainNow: BrainNow | null;
+  /** Your posts the orchestrator keeps as standing instructions (AM5.1): every
+   *  briefing carries them verbatim, however old. */
+  standing: number[];
+  /** The orchestrator's thread grew past `refreshTokens` and wrote its handoff:
+   *  its next turn starts a new thread from the briefing (AM5.1). */
+  rotateNext: boolean;
+  /** How many times its thread was replaced (a size rotation or a brain move). */
+  rotations: number;
 }
 
 /** The settings the run keeps for itself, never set from outside. */
-const OWN: readonly (keyof RunSettings)[] = ["slots", "target", "brainNow"];
+const OWN: readonly (keyof RunSettings)[] = ["slots", "target", "brainNow", "standing", "rotateNext", "rotations"];
 
 /** A change asked for from the view, the phone or the feed: the run's own
  *  bookkeeping left out. */
@@ -61,7 +69,13 @@ export const DEFAULT_SETTINGS: RunSettings = {
   slots: [],
   target: null,
   brainNow: null,
+  standing: [],
+  rotateNext: false,
+  rotations: 0,
 };
+
+/** At most this many standing instructions. */
+export const STANDING_MAX = 200;
 
 /** A list of names: trimmed, non-empty, unique, each and all bounded. */
 function names(raw: unknown, fallback: string[], max = 20): string[] {
@@ -90,10 +104,15 @@ export function runSettings(raw: unknown, base: RunSettings = DEFAULT_SETTINGS):
     ignoreLimits: typeof r.ignoreLimits === "boolean" ? r.ignoreLimits : base.ignoreLimits,
     brain: r.brain === "auto" || r.brain === "api" || r.brain === "subscription" ? r.brain : base.brain,
     dailyCapUsd: clamp(r.dailyCapUsd, 0, 1000, base.dailyCapUsd),
-    refreshTokens: Math.round(clamp(r.refreshTokens, 50_000, 900_000, base.refreshTokens)),
+    refreshTokens: Math.round(clamp(r.refreshTokens, 50_000, 800_000, base.refreshTokens)),
     resources: names(r.resources, base.resources),
     slots: names(r.slots, base.slots, 40),
     target: typeof r.target === "string" && r.target.trim() && r.target.length <= 200 ? r.target.trim() : base.target,
     brainNow: r.brainNow === "api" || r.brainNow === "subscription" ? r.brainNow : r.brainNow === null ? null : base.brainNow,
+    standing: Array.isArray(r.standing)
+      ? [...new Set(r.standing.filter((n): n is number => Number.isInteger(n) && (n as number) > 0))].slice(0, STANDING_MAX)
+      : base.standing,
+    rotateNext: typeof r.rotateNext === "boolean" ? r.rotateNext : base.rotateNext,
+    rotations: Math.round(clamp(r.rotations, 0, 1_000_000, base.rotations)),
   };
 }
