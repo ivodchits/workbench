@@ -1,0 +1,439 @@
+// Keeping an autonomous run busy, and within bounds (autonomous plan AM5.2,
+// "Keeping the work going").
+//
+// The rules (`cantStart`, `nextTask`), checked before any worker starts:
+// - **Your tasks** (the brief's, and those you add later) get as many workers as
+//   are ready, up to the run's ceiling (10 by default).
+// - **Work the run chose** (plans beyond the brief, proposals, improvement) gets
+//   the run's target (3 by default), throttled first: past 70% of the 5-hour
+//   window at most 2 such workers, past 80% at most 1. A run that stops when its
+//   brief is done starts none.
+// - **The pause line:** past 90% of the 5-hour window or 85% of the week (95% of
+//   both when you said to ignore the limits), nothing new starts and the workers'
+//   shepherds wait for the reset.
+// - A worker blocked on your answer counts toward none of these.
+// - **The next task:** the queue's first that can start, your tasks first, then
+//   the plans', then proposals, each in the board's order.
+//
+// The watcher (`startScheduler`), per live run:
+// - **The one-minute rule:** a worker waiting on you for a minute, or no worker
+//   busy for a minute, starts the next task. When nothing is queued and the run
+//   goes past its brief, the orchestrator is told to queue the next work.
+// - **The checkbox:** a run that stops when its brief is done, with every task of
+//   it over, asks the orchestrator for finish_run, and finishes by itself with
+//   its own report 15 minutes later. Turn Off letting the steps finish ends each
+//   shepherd after its step, and turns the run off once none is working.
+// - **The limits:** read every few minutes; crossing the pause line is posted
+//   with the reset time, and so is the run picking up again.
+// - **Stop:** every worker's turn is interrupted (Esc; its conversation is kept)
+//   and its shepherd held. **Continue:** each worker gets its own next message,
+//   the correction the orchestrator drafted for it while stopped, or "carry on".
+// - **Turn Off:** the shepherds stop (the sessions stay), and the report lists
+//   where every unlanded task's work is.
+
+import type { AutopilotManager } from "../assistant/autopilot";
+import type { WorkbenchPort } from "../assistant/port";
+import type { Run, Task, TaskSource, TaskState } from "../ipc/autonomous";
+import type { RateLimits } from "../ipc/usageLimits";
+import { pastPauseLine, shepherdLimits } from "./limits";
+import type { RunSettings } from "./settings";
+import type { RunStore } from "./store";
+
+/** The run folder's report. */
+export const REPORT = "report.md";
+
+/** A task in these states holds its slot and its resources. */
+export const ACTIVE_STATES: readonly TaskState[] = ["running", "blocked", "landing"];
+/** These count toward the numbers: a worker blocked on you counts toward none. */
+export const BUSY_STATES: readonly TaskState[] = ["running", "landing"];
+/** Tasks you set: the brief's, and what you add later. */
+export const YOURS: ReadonlySet<TaskSource> = new Set(["brief", "user"]);
+
+/** How long a worker waits on you, or the run sits idle, before the next task starts. */
+export const ONE_MINUTE = 60_000;
+/** How often a live run's limits are read. */
+export const LIMITS_POLL_MS = 4 * 60_000;
+/** How long the orchestrator has for finish_run once the brief is done. */
+export const FINISH_GRACE_MS = 15 * 60_000;
+/** The chosen work's throttle: past this much of the 5-hour window, at most this many. */
+export const THROTTLE: readonly { at: number; max: number }[] = [
+  { at: 80, max: 1 },
+  { at: 70, max: 2 },
+];
+/** What Continue sends a worker nobody corrected. */
+export const CARRY_ON = "Carry on where you were stopped.";
+
+/** What a start is checked against besides the board and the settings. */
+export interface StartContext {
+  limits?: RateLimits | null;
+  at?: number;
+  /** The run stops when its brief is done: no work beyond it starts. */
+  stopWhenDone?: boolean;
+}
+
+const hhmm = (ms: number) => {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** How many workers the run's chosen work may have now, and why fewer than the target. */
+export function chosenMax(settings: Pick<RunSettings, "workers">, limits: RateLimits | null, at: number): { max: number; why: string | null } {
+  const w = limits?.fiveHour;
+  const used = w && w.resetsAt * 1000 > at ? w.usedPercentage : 0;
+  for (const t of THROTTLE)
+    if (used >= t.at && t.max < settings.workers) return { max: t.max, why: `the 5-hour limit is at ${Math.round(used)}%` };
+  return { max: settings.workers, why: null };
+}
+
+/** Why `task` can't start now beside the run's other `tasks`, or null. */
+export function cantStart(task: Task, tasks: readonly Task[], settings: RunSettings, ctx: StartContext = {}): string | null {
+  if (task.state !== "queued") return `it is ${task.state}, not queued`;
+  const busy = tasks.filter((t) => t.id !== task.id && BUSY_STATES.includes(t.state));
+  if (busy.length >= settings.ceiling) return `the run is at its ceiling of ${settings.ceiling} workers`;
+  const at = ctx.at ?? Date.now();
+  const line = pastPauseLine(ctx.limits ?? null, at, settings.ignoreLimits);
+  if (line) return `the run pauses for the subscription (${line.why}) until ${hhmm(line.until)}`;
+  if (!YOURS.has(task.source)) {
+    if (ctx.stopWhenDone) return "the run stops when its brief is done: only the brief's and the user's tasks start";
+    const { max, why } = chosenMax(settings, ctx.limits ?? null, at);
+    const n = busy.filter((t) => !YOURS.has(t.source)).length;
+    if (n >= max) return `work the run chose has at most ${plural(max, "worker")} at once${why ? ` (${why})` : ""}, and ${n} ${n === 1 ? "is" : "are"} busy`;
+  }
+  for (const need of task.needs) {
+    const holder = tasks.find((t) => t.id !== task.id && ACTIVE_STATES.includes(t.state) && t.needs.includes(need));
+    if (holder) return `"${need}" is in use by "${holder.title}"`;
+  }
+  return null;
+}
+
+/** The queue's order: your tasks, then the plans', then proposals and improvement. */
+const RANK: Record<TaskSource, number> = { brief: 0, user: 0, plan: 1, proposal: 2, improvement: 3 };
+
+/** The next task to start: the first in the queue's order that can start now. */
+export function nextTask(tasks: readonly Task[], settings: RunSettings, ctx: StartContext = {}): Task | null {
+  const queued = tasks.filter((t) => t.state === "queued").sort((a, b) => RANK[a.source] - RANK[b.source] || a.ord - b.ord);
+  return queued.find((t) => cantStart(t, tasks, settings, ctx) === null) ?? null;
+}
+
+/** Where each task that didn't land stands, and where its work is. */
+export function workLeft(tasks: readonly Task[]): string[] {
+  return tasks
+    .filter((t) => t.state !== "landed" && t.state !== "dropped")
+    .map((t) => `- "${t.title}" (${t.state}): ${t.branch && t.slot ? `its work is on ${t.branch} in slot ${t.slot}` : "never started"}.`);
+}
+
+/** The report Workbench writes when the orchestrator didn't. */
+export function finalReport(tasks: readonly Task[], why: string): string {
+  const landed = tasks.filter((t) => t.state === "landed");
+  const dropped = tasks.filter((t) => t.state === "dropped");
+  const left = workLeft(tasks);
+  return [
+    `The run is over: ${why}. Workbench wrote this report.`,
+    landed.length ? `Landed (${landed.length}):\n${landed.map((t) => `- "${t.title}"`).join("\n")}` : "Nothing landed.",
+    ...(left.length ? [`Not landed (${left.length}); nothing was deleted:\n${left.join("\n")}`] : []),
+    ...(dropped.length ? [`Dropped (${dropped.length}):\n${dropped.map((t) => `- "${t.title}"`).join("\n")}`] : []),
+  ].join("\n\n");
+}
+
+export interface SchedulerDeps {
+  store: RunStore;
+  port: Pick<WorkbenchPort, "listSessions" | "interruptSession" | "sendPrompt">;
+  autopilot: Pick<AutopilotManager, "get" | "pause" | "resume" | "stop" | "tune">;
+  /** Start a queued task's worker and its shepherd. */
+  startWorker(runId: string, taskId: string): Promise<unknown>;
+  /** Whether the run's orchestrator is in a turn: it may be starting work itself. */
+  thinking(runId: string): boolean;
+  limits(): Promise<RateLimits | null>;
+  files: {
+    read(runId: string, name: string): Promise<string | null>;
+    write(runId: string, name: string, text: string): Promise<string>;
+  };
+  later(ms: number, fn: () => void): () => void;
+  now(): number;
+}
+
+interface Watch {
+  /** The run's state and limits setting as last seen. */
+  state: Run["state"] | null;
+  ignore: boolean | null;
+  /** Blocked tasks, since when. */
+  blocked: Map<string, number>;
+  /** Blocked tasks another worker was started for already. */
+  covered: Set<string>;
+  /** Since when no worker is busy. */
+  idleSince: number | null;
+  /** The orchestrator was told the run is idle, in this idle spell. */
+  idleTold: boolean;
+  /** When the orchestrator was asked for finish_run. */
+  doneTold: number | null;
+  /** Past the pause line (posted). */
+  paused: { why: string; until: number } | null;
+  timer: (() => void) | null;
+  checking: boolean;
+  again: boolean;
+}
+
+/** Keep the runs busy; returns the stop. */
+export function startScheduler(deps: SchedulerDeps): () => void {
+  const { store, port, autopilot, now } = deps;
+  const watches = new Map<string, Watch>();
+  let disposed = false;
+  const warn = (what: string) => (e: unknown) => console.warn(`autonomous: ${what}`, e);
+  const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+  const watchOf = (runId: string): Watch => {
+    let w = watches.get(runId);
+    if (!w) {
+      w = { state: null, ignore: null, blocked: new Map(), covered: new Set(), idleSince: null, idleTold: false, doneTold: null, paused: null, timer: null, checking: false, again: false };
+      watches.set(runId, w);
+    }
+    return w;
+  };
+  const forget = (runId: string) => {
+    watches.get(runId)?.timer?.();
+    watches.delete(runId);
+  };
+
+  const sessionPhase = (id: string) => port.listSessions().find((s) => s.id === id)?.phase;
+
+  // ── the run's state ──
+
+  /** Stop: every worker's turn interrupted, its shepherd held. */
+  async function stopWorkers(runId: string) {
+    for (const t of await store.tasks(runId)) {
+      if (t.state !== "running" || !t.session) continue;
+      try {
+        if (autopilot.get(t.session)?.state === "running") autopilot.pause(t.session, "the run was stopped");
+        if (sessionPhase(t.session) === "working") port.interruptSession(t.session);
+      } catch (e) {
+        warn(`"${t.title}" wasn't stopped`)(e);
+      }
+    }
+  }
+
+  /** Continue: each worker its correction, or "carry on". A worker waiting on you
+   *  goes on only with a correction; a dropped task's isn't resumed. */
+  async function continueWorkers(runId: string) {
+    const corrections = store.settings(runId).corrections;
+    if (Object.keys(corrections).length) await store.setSettings(runId, { corrections: {} });
+    let carried = 0;
+    const corrected: string[] = [];
+    for (const t of await store.tasks(runId)) {
+      if (!t.session || (t.state !== "running" && t.state !== "blocked")) continue;
+      const text = corrections[t.id]?.trim();
+      if (t.state === "blocked" && !text) continue;
+      const prompt = text || CARRY_ON;
+      try {
+        if (autopilot.get(t.session)?.state === "paused") await autopilot.resume(t.session, { prompt });
+        else await port.sendPrompt(t.session, prompt);
+        if (t.state === "blocked") await store.putTask({ ...t, state: "running" });
+        if (text) corrected.push(t.title);
+        else carried += 1;
+      } catch (e) {
+        await store.post({ runId, taskId: t.id, kind: "problem", author: "system", body: `"${t.title}" didn't go on at Continue: ${why(e)}.` }).catch(() => {});
+      }
+    }
+    if (corrected.length)
+      await store.post({
+        runId,
+        kind: "news",
+        author: "system",
+        body: `Your corrections went to ${corrected.map((t) => `"${t}"`).join(", ")}${carried ? `; ${plural(carried, "other worker")} carried on` : ""}.`,
+      });
+  }
+
+  /** Turn Off letting the steps finish: each shepherd ends after its step. */
+  async function lastSteps(runId: string) {
+    for (const t of await store.tasks(runId)) if (t.session && ACTIVE_STATES.includes(t.state)) autopilot.tune(t.session, { lastStep: true });
+  }
+
+  /** The run is off: its shepherds stop (the sessions stay), and its report is written. */
+  async function turnedOff(runId: string) {
+    const tasks = await store.tasks(runId);
+    for (const t of tasks) {
+      if (!t.session || !ACTIVE_STATES.includes(t.state)) continue;
+      try {
+        if ((autopilot.get(t.session)?.state ?? "stopped") !== "stopped") autopilot.stop(t.session, "the run was turned off");
+        if (t.state === "running" && sessionPhase(t.session) === "working") port.interruptSession(t.session);
+      } catch (e) {
+        warn(`"${t.title}" wasn't stopped at Turn Off`)(e);
+      }
+    }
+    const reason = store.run(runId)?.endReason;
+    await report(runId, tasks, !reason || reason === "you" ? "you turned it off" : reason);
+  }
+
+  /** The report, unless the orchestrator wrote one. */
+  async function report(runId: string, tasks: readonly Task[], reason: string) {
+    if ((await deps.files.read(runId, REPORT).catch(() => null)) !== null) return;
+    const text = finalReport(tasks, reason);
+    await deps.files.write(runId, REPORT, `${text}\n`);
+    await store.post({ runId, kind: "report", author: "system", body: text });
+  }
+
+  async function finish(runId: string, reason: string) {
+    await report(runId, await store.tasks(runId), reason);
+    await store.act(runId, "off", reason);
+  }
+
+  async function runChanged(r: Run) {
+    const w = watchOf(r.id);
+    const was = w.state;
+    w.state = r.state;
+    const ignore = store.settings(r.id).ignoreLimits;
+    const ignoreWas = w.ignore;
+    w.ignore = ignore;
+    // First seen (a restart, or a new run): nothing to carry out.
+    if (was === null) return void check(r.id);
+    if (r.state === "off") {
+      forget(r.id);
+      if (was !== "off") await turnedOff(r.id);
+      return;
+    }
+    if (ignoreWas !== null && ignoreWas !== ignore)
+      for (const t of await store.tasks(r.id)) if (t.session && ACTIVE_STATES.includes(t.state)) autopilot.tune(t.session, { ignoreLimits: shepherdLimits(ignore) });
+    if (was !== r.state) {
+      if (r.state === "paused") await stopWorkers(r.id);
+      else if (was === "paused") await continueWorkers(r.id);
+      if (r.state === "finishing") await lastSteps(r.id);
+    }
+    void check(r.id);
+  }
+
+  // ── keeping busy ──
+
+  function arm(runId: string, ms: number) {
+    const w = watchOf(runId);
+    w.timer?.();
+    w.timer = deps.later(Math.max(0, ms), () => {
+      w.timer = null;
+      void check(runId);
+    });
+  }
+
+  /** Look at the run and do what's due; one look at a time per run. */
+  async function check(runId: string): Promise<void> {
+    if (disposed) return;
+    const w = watchOf(runId);
+    if (w.checking) {
+      w.again = true;
+      return;
+    }
+    w.checking = true;
+    try {
+      await look(runId, w);
+    } catch (e) {
+      warn("a run's scheduler check failed")(e);
+    } finally {
+      w.checking = false;
+    }
+    if (w.again && !disposed && watches.has(runId)) {
+      w.again = false;
+      return check(runId);
+    }
+  }
+
+  async function look(runId: string, w: Watch) {
+    const run = store.run(runId);
+    if (!run || run.state === "off") return forget(runId);
+    const t = now();
+    let tasks = await store.tasks(runId);
+    for (const id of [...w.blocked.keys()])
+      if (!tasks.some((x) => x.id === id && x.state === "blocked")) {
+        w.blocked.delete(id);
+        w.covered.delete(id);
+      }
+    for (const x of tasks) if (x.state === "blocked" && !w.blocked.has(x.id)) w.blocked.set(x.id, t);
+    // Stopped: nothing moves, the minute included.
+    if (run.state === "paused") {
+      w.timer?.();
+      w.timer = null;
+      for (const id of w.blocked.keys()) w.blocked.set(id, t);
+      w.idleSince = null;
+      return;
+    }
+    if (run.state === "finishing") {
+      if (!tasks.some((x) => ACTIVE_STATES.includes(x.state))) await finish(runId, "it was turned off once the running steps finished");
+      return;
+    }
+    const settings = store.settings(runId);
+    const limits = await deps.limits().catch(() => null);
+    const line = pastPauseLine(limits, t, settings.ignoreLimits);
+    if (line && !w.paused)
+      await store.post({ runId, kind: "limits", author: "system", body: `The run pauses for your subscription: ${line.why}. Nothing new starts and the workers wait; it picks up at ${hhmm(line.until)}.` });
+    else if (!line && w.paused) await store.post({ runId, kind: "limits", author: "system", body: "Your subscription's limits are under the line again: the run picks up." });
+    if (!!line !== !!w.paused) await store.tell(runId, "limits", line ? { paused: true, why: line.why, until: line.until } : { paused: false });
+    w.paused = line;
+    if (line) return arm(runId, Math.min(LIMITS_POLL_MS, line.until - t));
+
+    // The checkbox: the brief is done once every task of it is over.
+    const live = tasks.some((x) => ACTIVE_STATES.includes(x.state));
+    if (run.stopWhenDone && tasks.length && !live && !tasks.some((x) => x.state === "queued" && YOURS.has(x.source))) {
+      if (w.doneTold === null) {
+        w.doneTold = t;
+        await store.tell(runId, "brief_done", {});
+      } else if (t - w.doneTold >= FINISH_GRACE_MS && !deps.thinking(runId)) return finish(runId, "its brief is done");
+      return arm(runId, Math.min(LIMITS_POLL_MS, Math.max(0, w.doneTold + FINISH_GRACE_MS - t)));
+    }
+    w.doneTold = null;
+
+    // The one-minute rule.
+    const busy = tasks.filter((x) => BUSY_STATES.includes(x.state)).length;
+    if (busy) {
+      w.idleSince = null;
+      w.idleTold = false;
+    } else w.idleSince ??= t;
+    const waited = [...w.blocked].filter(([id, since]) => !w.covered.has(id) && t - since >= ONE_MINUTE).map(([id]) => tasks.find((x) => x.id === id)!);
+    const idle = busy === 0 && w.idleSince !== null && t - w.idleSince >= ONE_MINUTE;
+    const wanted = waited.length || (idle ? 1 : 0);
+    // The orchestrator may be starting work itself: it goes first.
+    if (wanted && !deps.thinking(runId)) {
+      const ctx = { limits, at: t, stopWhenDone: run.stopWhenDone };
+      let started = 0;
+      for (let i = 0; i < wanted; i++) {
+        const next = nextTask(tasks, settings, ctx);
+        if (!next) break;
+        const blocked = waited[i];
+        const because = blocked ? `"${blocked.title}" has waited on you for a minute` : "no worker was busy for a minute";
+        try {
+          await deps.startWorker(runId, next.id);
+        } catch (e) {
+          await store.post({ runId, taskId: next.id, kind: "problem", author: "system", body: `"${next.title}" didn't start: ${why(e)}.` }).catch(() => {});
+          break;
+        }
+        started += 1;
+        if (blocked) w.covered.add(blocked.id);
+        await store.post({ runId, taskId: next.id, kind: "news", author: "system", body: `${because[0].toUpperCase()}${because.slice(1)}: started "${next.title}", next in the queue.` });
+        await store.tell(runId, "worker_started", { taskId: next.id, why: because });
+        tasks = await store.tasks(runId);
+      }
+      // Nothing to start: past its brief, the orchestrator queues the next work.
+      if (!started && !run.stopWhenDone && !w.idleTold) {
+        w.idleTold = true;
+        await store.tell(runId, "idle", { waiting: waited.map((x) => x.id) });
+      }
+    }
+    // The next look: the next minute that comes due, else the limits' poll.
+    const dues = [...w.blocked].filter(([id]) => !w.covered.has(id)).map(([, since]) => since + ONE_MINUTE);
+    if (busy === 0 && w.idleSince !== null) dues.push(w.idleSince + ONE_MINUTE);
+    const soonest = Math.min(LIMITS_POLL_MS, ...dues.filter((d) => d > t).map((d) => d - t));
+    // Due already but the orchestrator is thinking: look again shortly.
+    arm(runId, wanted && deps.thinking(runId) ? Math.min(soonest, 15_000) : soonest);
+  }
+
+  const off = store.subscribe((c) => {
+    if (disposed) return;
+    if (c.kind === "run") return void runChanged(c.run).catch(warn("a run's change wasn't carried out"));
+    if (c.kind === "task" && watches.has(c.task.runId)) void check(c.task.runId);
+  });
+
+  // Runs going on from before (a restart): seen as they are, then watched.
+  for (const r of store.runs()) if (r.state !== "off") void runChanged(r).catch(warn("a run wasn't watched"));
+
+  return () => {
+    disposed = true;
+    off();
+    for (const id of [...watches.keys()]) forget(id);
+  };
+}

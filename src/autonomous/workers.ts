@@ -5,8 +5,8 @@
 //
 // The rules here are the run's, checked before anything starts:
 // - only a running run starts work (not a stopped one, and not one finishing);
-// - at most `ceiling` workers at once; a worker blocked on your answer counts
-//   toward none;
+// - the run's numbers, its throttle and its pause line (`scheduler.ts`); a worker
+//   blocked on your answer counts toward none;
 // - a slot is never held by two of the run's active tasks;
 // - two active tasks never share an exclusive resource (a dev server port, a
 //   device), so the tasks that need one run one after another.
@@ -16,16 +16,15 @@
 // start fails.
 
 import type { WorkbenchPort } from "../assistant/port";
-import type { Task, TaskState } from "../ipc/autonomous";
+import type { Task } from "../ipc/autonomous";
+import type { RateLimits } from "../ipc/usageLimits";
+import { ACTIVE_STATES, cantStart } from "./scheduler";
 import { runSettings, type RunSettings } from "./settings";
 import type { RunStore } from "./store";
 
-export type WorkerPort = Pick<WorkbenchPort, "startWorker" | "listProjects">;
+export { ACTIVE_STATES, cantStart };
 
-/** A task in these states holds its slot and its resources. */
-export const ACTIVE_STATES: readonly TaskState[] = ["running", "blocked", "landing"];
-/** These count toward the ceiling: a worker blocked on you counts toward none. */
-const BUSY_STATES: readonly TaskState[] = ["running", "landing"];
+export type WorkerPort = Pick<WorkbenchPort, "startWorker" | "listProjects">;
 
 /** The slot `n` of a project: a folder named after the project's own. */
 export function slotName(rootPath: string, n: number): string {
@@ -42,18 +41,6 @@ export function slotName(rootPath: string, n: number): string {
 /** The branch a task works on in its slot. */
 export function taskBranch(runId: string, taskId: string): string {
   return `agent/${runId}-${taskId}`;
-}
-
-/** Why `task` can't start now beside the run's other `tasks`, or null. */
-export function cantStart(task: Task, tasks: Task[], settings: RunSettings): string | null {
-  if (task.state !== "queued") return `it is ${task.state}, not queued`;
-  const busy = tasks.filter((t) => t.id !== task.id && BUSY_STATES.includes(t.state)).length;
-  if (busy >= settings.ceiling) return `the run is at its ceiling of ${settings.ceiling} workers`;
-  for (const need of task.needs) {
-    const holder = tasks.find((t) => t.id !== task.id && ACTIVE_STATES.includes(t.state) && t.needs.includes(need));
-    if (holder) return `"${need}" is in use by "${holder.title}"`;
-  }
-  return null;
 }
 
 /** The lowest-numbered slot none of the run's active tasks holds: the lowest are
@@ -84,6 +71,8 @@ export interface StartOptions {
 export interface WorkerDeps {
   store: RunStore;
   port: WorkerPort;
+  /** The subscription's windows: the chosen work's throttle and the pause line. */
+  limits?: () => Promise<RateLimits | null>;
   now?: () => number;
 }
 
@@ -116,7 +105,8 @@ async function start(deps: WorkerDeps, runId: string, taskId: string, opts: Star
   const tasks = await store.tasks(runId);
   const task = tasks.find((t) => t.id === taskId);
   if (!task) throw new Error(`there is no task ${taskId} in this run`);
-  const why = cantStart(task, tasks, settings);
+  const limits = deps.limits ? await deps.limits().catch(() => null) : null;
+  const why = cantStart(task, tasks, settings, { limits, at: now(), stopWhenDone: run.stopWhenDone });
   if (why) throw new Error(`"${task.title}" can't start: ${why}`);
   let slot = opts.slot;
   if (slot) {

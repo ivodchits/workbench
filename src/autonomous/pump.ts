@@ -69,6 +69,8 @@ export const IMMEDIATE = new Set([
   "task_unlanded",
   "permission",
   "answer_undelivered",
+  "brief_done",
+  "idle",
 ]);
 
 /** A turn that ends on one of these notices didn't go through. */
@@ -154,7 +156,8 @@ export function eventText(e: RunEvent, tasks: readonly Task[], decisions: readon
       return messageText(d, tasks, at);
     case "control": {
       const what: Record<string, string> = {
-        paused: "Stop: the run is stopped. Nothing goes to workers until Continue; what the user says now shapes what Continue sends.",
+        paused:
+          "Stop: the run is stopped, and every worker's turn was interrupted. Nothing goes to workers until Continue: act on what the user says now (the board at once), and send_to_worker drafts the corrections, which Continue sends to their workers alone (the rest carry on).",
         running: "Continue: the run is running again.",
         finishing: "Turn Off, letting the running steps finish: start nothing new.",
         off: "Turn Off: the run is off.",
@@ -206,6 +209,16 @@ export function eventText(e: RunEvent, tasks: readonly Task[], decisions: readon
       return `[${at}] ${task}: landing failed twice (${cut(str(d.why), 600)}); it's a decision for the user now.`;
     case "task_unlanded":
       return `[${at}] ${task}: the user left it unlanded; its work stays on ${str(d.branch)} in slot ${str(d.slot)}.`;
+    case "worker_started":
+      return `[${at}] ${task}: Workbench started its worker, as ${str(d.why)} (the one-minute rule: keep the queue in the order you want).`;
+    case "idle":
+      return `[${at}] No worker is busy${Array.isArray(d.waiting) && d.waiting.length ? " but those waiting on the user" : ""}, and nothing queued can start. Queue the next work: the brief's open tasks, then the project's plans in their order, then your proposals (choose_next_task when the choice is the user's).`;
+    case "brief_done":
+      return `[${at}] Every task of the brief is over (landed, dropped or failed) and the run stops when its brief is done: call finish_run with your report now. If you don't, Workbench turns the run off with its own report in 15 minutes.`;
+    case "limits":
+      return d.paused
+        ? `[${at}] The run pauses for the subscription (${str(d.why)}): nothing new starts and the workers wait, until ${clock(Number(d.until))}.`
+        : `[${at}] The subscription's limits are under the run's line again: the run picks up.`;
     case "permission":
       return `[${at}] ${task}: the worker hit a permission prompt (${str(d.tool)}). It went to the user's decision panel; never answer it.${d.assessment ? report(typeof d.assessment === "string" ? d.assessment : JSON.stringify(d.assessment)) : ""}`;
     default:

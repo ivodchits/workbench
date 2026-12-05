@@ -13,7 +13,7 @@
 //   outlives the session's files, and attaches to the worker's open decision, else
 //   it is posted on its own.
 
-import type { Autopilot, AutopilotManager, Escalation, RunRef, ShepherdSink } from "../assistant/autopilot";
+import type { Autopilot, AutopilotManager, Escalation, IgnoreLimits, RunRef, ShepherdSink } from "../assistant/autopilot";
 import type { WorkbenchPort } from "../assistant/port";
 import { entryLine, headerFor, stamp } from "../assistant/decisionsLog";
 import { generatedPlanText, type PlanStep } from "../assistant/generatedPlan";
@@ -210,7 +210,7 @@ export function whenRunning(port: ShepherdPort, instanceId: string, ms = SESSION
 export async function startShepherd(
   deps: { autopilot: Pick<AutopilotManager, "start">; port: ShepherdPort; now?: () => number },
   task: Task,
-  opts: { steps?: PlanStep[] | null; waitMs?: number } = {},
+  opts: { steps?: PlanStep[] | null; waitMs?: number; ignoreLimits?: IgnoreLimits } = {},
 ): Promise<Autopilot> {
   if (!task.session) throw new Error(`"${task.title}" has no worker`);
   await whenRunning(deps.port, task.session, opts.waitMs);
@@ -222,5 +222,7 @@ export async function startShepherd(
     ...shepherdPlan(task, opts.steps ?? null, title, (deps.now ?? Date.now)()),
     untilDone: true,
     notifyDecisions: false,
+    // The run's pause line (AM5.2): its shepherds wait there for the reset.
+    ...(opts.ignoreLimits && { ignoreLimits: opts.ignoreLimits }),
   });
 }

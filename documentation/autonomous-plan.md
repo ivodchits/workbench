@@ -1,6 +1,6 @@
 # Autonomous mode — Design and Development Plan
 
-> **Status: design agreed (2026-12-05); AM1.1–AM5.1 built (2026-12-05).** The three big
+> **Status: design agreed (2026-12-05); AM1.1–AM5.2 built (2026-12-05).** The three big
 > questions are settled (see "Settled decisions"). The proposed defaults stand unless
 > changed.
 
@@ -1095,6 +1095,74 @@ unless changed.
   - everything pauses at 90%, or at 95% when the limits are ignored
   - the run finishes and turns itself off when the box is ticked
   - a correction given while stopped reaches only its worker, on Continue
+- **Built (2026-12-05):**
+  - **The rules** (`scheduler.ts`: `cantStart`, `nextTask`), checked at every start
+    (`workers.ts` now reads the subscription's limits for them):
+    - Your tasks (source `brief` or `user`) start up to the ceiling. The chosen
+      work (`plan`, `proposal`, `improvement`) gets the target, throttled to 2
+      workers past 70% of the 5-hour window and 1 past 80%. A run that stops when
+      its brief is done starts none of it. A blocked worker counts toward nothing.
+    - Past the pause line nothing starts: 90% of the 5-hour window or 85% of the
+      week, or 95% of both when the limits are ignored. Autopilot has a new limits
+      mode for this, `near` (95% of both), and the run's shepherds start in it or
+      in `none`.
+    - The next task: the first that can start, in this order: your tasks, then plan
+      steps, then proposals, each by the board's order.
+  - **The watcher** (`startScheduler`, one per app, on every live run):
+    - **The one-minute rule:** a worker blocked on you for a minute starts the next
+      task (once per wait). So does a run with no busy worker for a minute. Each
+      start is posted, and the orchestrator hears it with its next batch. While the
+      orchestrator is mid-turn, the watcher waits for it. Past the brief, with
+      nothing queued, the orchestrator gets an `idle` event to queue the plans'
+      next steps or proposals.
+    - **The checkbox:** once every task of the brief is over, the orchestrator gets
+      `brief_done` and calls `finish_run`. If it hasn't after 15 minutes, Workbench
+      turns the run off with its own report. `finish_run` now adds where each
+      unlanded task's work is (branch and slot).
+    - **Turn Off, letting the steps finish:** each shepherd ends after its step
+      (autopilot's new `tune`, `lastStep`). The run turns off once no task is
+      active.
+    - **Turn Off now:** the shepherds stop and working turns are interrupted; the
+      sessions stay. Workbench writes the report when the orchestrator didn't.
+    - **The limits:** read every 4 minutes. Crossing the pause line is posted with
+      the reset time, and so is picking up again.
+    - **"Ignore the limits":** say it in the feed (the new `set_limits`, on your
+      words only, like `set_brain`), or use the run header's new "limits" chip.
+      Live shepherds are retuned at once.
+    - **Stop:** every running worker's turn is interrupted (Esc) and its shepherd
+      paused. While stopped, `send_to_worker` drafts the correction (the run's own
+      `corrections` setting), and nothing is sent.
+    - **Continue:** each worker gets its own correction, or "Carry on where you
+      were stopped." A blocked worker goes on only with a correction. A task
+      dropped meanwhile isn't resumed. The feed says who got corrections.
+  - **Mid-run tasks:** the prompt says when to hand a task to a running worker
+    (`send_to_worker`) and when to add it (source `user`) and start a worker. It
+    also explains the numbers, the one-minute rule (keep the queue in the order
+    you want; give tasks that mustn't overlap a shared `needs` name), Stop and
+    Continue, `set_limits`, `brief_done` and `idle`. `run_state` shows the busy
+    counts, the throttle and the pause.
+  - **Checked by tests:**
+    - Unit tests (`scheduler.test.ts`): five tasks run five and twelve run ten;
+      blocked workers don't count; the throttle at 70% and 80%; the pause at
+      90%/85%, and at 95% when ignored; the queue's order; the report.
+    - With the whole orchestrator and fake clocks and limits
+      (`orchestrator.test.ts`, "keeping busy"):
+      - a blocked worker starts the next task at 60 s, not at 30 s, and only one;
+      - the `idle` event;
+      - the throttle refusing a fourth plan step;
+      - the pause posted with its reset;
+      - `set_limits` retuning the shepherds, and a new one starting at `near`;
+      - the finish by `finish_run` and by Workbench after 15 minutes;
+      - Turn Off letting the steps finish, and Turn Off now;
+      - Stop and Continue with one correction and a dropped task.
+  - **Checked in the dev app,** from seeded data and a window capture: the "limits"
+    chip and the feed's `limits` posts.
+  - **Not built here:** deleting the slots made beyond the usual target when a run
+    ends (the design's "Keeping the work going"). It deletes worktrees, and no step
+    lists it yet.
+  - **Live test owed:** a real run hitting the one-minute rule, a real Stop and
+    Continue with a correction, a real finish when the box is ticked, and the
+    throttle under real limits.
 
 ### Step AM5.3 — Improvement sessions
 - **Goal:** Idle time goes to careful hardening, never to churn.
@@ -1267,7 +1335,7 @@ unless changed.
 - [x] AM4.1 The decision panel (live test owed: a real worker's question answered from the panel, a real next-task follow-up, the OS notification)
 - [x] AM4.2 The feed and the composer (live test owed: a real overrule reaching a worker, a real pasted image read by a worker, the unread marks)
 - [x] AM5.1 The ledger and rotation (live test owed: a real run rotating by size)
-- [ ] AM5.2 Keeping busy
+- [x] AM5.2 Keeping busy (live test owed: the one-minute rule, Stop/Continue with a correction, the finish, the throttle under real limits)
 - [ ] AM5.3 Improvement sessions
 - [ ] AM6.1 History
 - [ ] AM6.2 The phone

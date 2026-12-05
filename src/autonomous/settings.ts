@@ -43,10 +43,13 @@ export interface RunSettings {
   rotateNext: boolean;
   /** How many times its thread was replaced (a size rotation or a brain move). */
   rotations: number;
+  /** What Continue sends each worker, by task, drafted while the run is stopped
+   *  (AM5.2); the rest get "carry on". */
+  corrections: Record<string, string>;
 }
 
 /** The settings the run keeps for itself, never set from outside. */
-const OWN: readonly (keyof RunSettings)[] = ["slots", "target", "brainNow", "standing", "rotateNext", "rotations"];
+const OWN: readonly (keyof RunSettings)[] = ["slots", "target", "brainNow", "standing", "rotateNext", "rotations", "corrections"];
 
 /** A change asked for from the view, the phone or the feed: the run's own
  *  bookkeeping left out. */
@@ -72,7 +75,20 @@ export const DEFAULT_SETTINGS: RunSettings = {
   standing: [],
   rotateNext: false,
   rotations: 0,
+  corrections: {},
 };
+
+/** A correction's most, and the most tasks with one. */
+export const CORRECTION_MAX = 20_000;
+const CORRECTIONS_MAX = 50;
+
+function corrections(raw: unknown, fallback: Record<string, string>): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fallback;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, CORRECTIONS_MAX))
+    if (k.length <= 64 && typeof v === "string" && v.trim()) out[k] = v.slice(0, CORRECTION_MAX);
+  return out;
+}
 
 /** At most this many standing instructions. */
 export const STANDING_MAX = 200;
@@ -114,5 +130,6 @@ export function runSettings(raw: unknown, base: RunSettings = DEFAULT_SETTINGS):
       : base.standing,
     rotateNext: typeof r.rotateNext === "boolean" ? r.rotateNext : base.rotateNext,
     rotations: Math.round(clamp(r.rotations, 0, 1_000_000, base.rotations)),
+    corrections: corrections(r.corrections, base.corrections),
   };
 }

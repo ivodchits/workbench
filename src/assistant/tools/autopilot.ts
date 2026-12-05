@@ -99,7 +99,7 @@ const ignoreLimitsArg = z
   .enum(IGNORE_LIMITS)
   .optional()
   .describe(
-    "Only when the user says so: which of the subscription's limits the run goes past instead of pausing near them (5-hour at 90%, weekly at 85%). `weekly`: it goes on near the weekly limit, still waiting out the 5-hour one; `all`: neither stops it (once a limit is reached, the session's own turns fail); `none` (default) keeps to both.",
+    "Only when the user says so: which of the subscription's limits the run goes past instead of pausing near them (5-hour at 90%, weekly at 85%). `weekly`: it goes on near the weekly limit, still waiting out the 5-hour one; `near`: both lines move to 95%; `all`: neither stops it (once a limit is reached, the session's own turns fail); `none` (default) keeps to both.",
   );
 
 /** Recent commits `autopilot_sources` lists. */

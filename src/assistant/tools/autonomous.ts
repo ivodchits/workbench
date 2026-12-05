@@ -10,7 +10,11 @@
 // - **You:** ask_user, choose_next_task (AM4.1), post, note, keep_instruction and
 //   drop_instruction (AM5.1).
 // - **The record:** search_run (AM5.1), for what a new thread's briefing left out.
-// - **The run:** finish_run, set_brain (AM3.2: on your words only).
+// - **The run:** finish_run, set_brain (AM3.2) and set_limits (AM5.2), on your
+//   words only.
+//
+// While the run is stopped nothing reaches a worker: send_to_worker drafts what
+// Continue sends that worker (AM5.2, `scheduler.ts`).
 //
 // They run on the orchestrators' own engine, whose registry holds nothing else,
 // and find their run by the thread they're called from. Every one runs without a
@@ -22,7 +26,10 @@ import { z } from "zod";
 import { readPlainText } from "../../transcript/plainText";
 import type { GrepHit } from "../../ipc/git";
 import type { Decision, Post, Run, Task } from "../../ipc/autonomous";
-import { STANDING_MAX, type RunSettings } from "../../autonomous/settings";
+import { CORRECTION_MAX, STANDING_MAX, type RunSettings } from "../../autonomous/settings";
+import { BUSY_STATES, chosenMax, REPORT, workLeft, YOURS } from "../../autonomous/scheduler";
+import { pastPauseLine } from "../../autonomous/limits";
+import type { RateLimits } from "../../ipc/usageLimits";
 import { allPosts } from "../../autonomous/rotation";
 import type { RunStore } from "../../autonomous/store";
 import type { PlanStep } from "../generatedPlan";
@@ -64,11 +71,13 @@ export interface RunHost {
   grep(root: string, pattern: string, paths: string[], max: number): Promise<GrepHit[]>;
   /** Today's autonomous API spend, every run's. */
   spentToday(): Promise<number>;
+  /** The subscription's windows (the run's throttle and pause line). */
+  limits?(): Promise<RateLimits | null>;
   now?: () => number;
 }
 
 export const NOTEBOOK = "notebook.md";
-export const REPORT = "report.md";
+export { REPORT };
 
 /** States a task leaves the board's live part in. */
 const FINISHED = new Set<Task["state"]>(["landed", "dropped", "failed"]);
@@ -106,7 +115,22 @@ function sessionOf(t: Task): string {
  *  Continue sends (AM5.2). */
 function liveFor(run: Run, what: string) {
   if (run.state === "paused")
-    throw new Error(`the run is stopped: nothing goes to workers until Continue. Note what ${what} should say (note), and send it after Continue.`);
+    throw new Error(`the run is stopped: nothing goes to workers until Continue. send_to_worker drafts ${what} for its worker, and Continue sends it.`);
+}
+
+/** The user's words, quoted from this turn's events: what set_brain and
+ *  set_limits act on, and nothing else. */
+async function quoted(host: RunHost, run: Run, words: string, what: string) {
+  const flat = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
+  const quote = flat(words);
+  const theirs = (await host.store.inbox(run.id)).filter(
+    (e) => e.dir === "in" && e.handled === null && (e.kind === "message" || e.kind === "brief" || (e.kind === "answer" && (e.data as { by?: string } | null)?.by === "you")),
+  );
+  const said = theirs.some((e) => {
+    const d = (e.data ?? {}) as { text?: unknown; answer?: unknown };
+    return flat(String(d.text ?? d.answer ?? "")).includes(quote);
+  });
+  if (!said) throw new Error(`${what} follows the user's own words only: quote them from their message in this turn's events.`);
 }
 
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -161,13 +185,21 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       const settings: RunSettings = store.settings(run.id);
       const [tasks, open, today] = await Promise.all([store.tasks(run.id), store.decisions(run.id, true), host.spentToday().catch(() => null)]);
       const sessions = host.port.listSessions(run.projectId);
-      const busy = tasks.filter((t) => t.state === "running" || t.state === "landing").length;
+      const busy = tasks.filter((t) => BUSY_STATES.includes(t.state));
+      const limits = (await host.limits?.().catch(() => null)) ?? null;
+      const line = pastPauseLine(limits, now(), settings.ignoreLimits);
+      const chosen = chosenMax(settings, limits, now());
       return {
         run: { id: run.id, state: run.state, brief: run.brief, stopsWhenBriefDone: run.stopWhenDone, project: projectOf(host, run).name },
         settings: {
           workersForChosenWork: settings.workers,
           ceiling: settings.ceiling,
-          busyWorkers: busy,
+          busyWorkers: busy.length,
+          busyOnYourTasks: busy.filter((t) => YOURS.has(t.source)).length,
+          busyOnChosenWork: busy.filter((t) => !YOURS.has(t.source)).length,
+          ...(chosen.why && { chosenWorkThrottled: { max: chosen.max, why: chosen.why } }),
+          ignoreLimits: settings.ignoreLimits,
+          ...(line && { pausedForLimits: { why: line.why, until: new Date(line.until).toISOString() } }),
           workerModel: settings.model,
           workerEffort: settings.effort,
           resources: settings.resources,
@@ -191,7 +223,12 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     schema: z.object({
       title: z.string().min(1).max(200),
       body: z.string().max(8000).optional(),
-      source: z.enum(["brief", "plan", "user", "proposal"]).optional().describe("Where it came from: the brief (default), a project plan, the user's later message, or your own proposal."),
+      source: z
+        .enum(["brief", "plan", "user", "proposal"])
+        .optional()
+        .describe(
+          "Where it came from: the brief (default; plan steps the brief asks for too), the user's later message, a project plan's step beyond the brief, or your own proposal. The user's (brief, user) run up to the ceiling; the rest is the run's chosen work, at its target and throttled first.",
+        ),
       plan_path: z.string().max(400).optional().describe("A plan file in the project, relative to its folder."),
       needs: z.array(z.string().min(1).max(100)).max(20).optional().describe("Exclusive resources it needs (a dev server port, a device)."),
     }),
@@ -303,7 +340,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
   const sendToWorker = defineTool({
     name: "send_to_worker",
     description:
-      "Send a running worker a message: a correction, a follow-up, the user's words about its task. It goes in as its next prompt (after its current turn), or into the turn now with now: true. files: ids of files the user attached to the run (an event lists them): they're copied into the worker's folder and the message ends with their paths, so it reads them itself. Not while the run is stopped.",
+      "Send a running worker a message: a correction, a follow-up, the user's words about its task. It goes in as its next prompt (after its current turn), or into the turn now with now: true. files: ids of files the user attached to the run (an event lists them): they're copied into the worker's folder and the message ends with their paths, so it reads them itself. While the run is stopped it's drafted instead: Continue sends it to this worker alone, as its next message (the others get \"carry on\").",
     schema: z.object({
       task_id: taskId,
       text: z.string().min(1).max(20_000),
@@ -314,9 +351,9 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     timeoutMs: 30_000,
     async run({ task_id, text: words, now: into, files }, ctx) {
       const run = runOf(host, ctx.threadId);
-      liveFor(run, "it");
       const t = await taskOf(host, run, task_id);
       const id = sessionOf(t);
+      if (FINISHED.has(t.state)) throw new Error(`"${t.title}" is ${t.state}: its worker takes nothing more`);
       let text = words;
       let paths: string[] = [];
       if (files?.length) {
@@ -326,6 +363,14 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
         if (!ctx.toSession) throw new Error("files can't be sent to workers here");
         paths = await ctx.toSession(dir, refs);
         text = `${words}\n\n${filesLine(paths)}`;
+      }
+      if (run.state === "paused") {
+        // Stopped: drafted for Continue, after what was drafted for it before.
+        const drafts = store.settings(run.id).corrections;
+        const all = drafts[t.id] ? `${drafts[t.id]}\n\n${text}` : text;
+        if (all.length > CORRECTION_MAX) throw new Error("that's more than Continue can send one worker: shorten it");
+        await store.setSettings(run.id, { corrections: { ...drafts, [t.id]: all } });
+        return { drafted: t.id, note: "the run is stopped: Continue sends this to its worker alone, as its next message", ...(paths.length && { files: paths }) };
       }
       const shepherd = host.autopilot.get(id);
       // A shepherd that paused (on a question, or for interrupt_worker) carries on with it.
@@ -761,8 +806,11 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       const run = runOf(host, ctx.threadId);
       const busy = (await store.tasks(run.id)).filter((t) => t.state === "running" || t.state === "landing" || t.state === "blocked");
       if (busy.length) throw new Error(`workers are still on ${busy.map((t) => `"${t.title}"`).join(", ")}: land, drop or stop them first`);
-      const path = await host.files.write(run.id, REPORT, `${report.trim()}\n`);
-      await store.post({ runId: run.id, kind: "report", author: "orchestrator", body: report.trim() });
+      // Where unlanded work is, always: Workbench's list follows the report.
+      const left = workLeft(await store.tasks(run.id));
+      const text = left.length ? `${report.trim()}\n\nWhere the work that didn't land is (nothing was deleted):\n${left.join("\n")}` : report.trim();
+      const path = await host.files.write(run.id, REPORT, `${text}\n`);
+      await store.post({ runId: run.id, kind: "report", author: "orchestrator", body: text });
       await store.act(run.id, "off", "the orchestrator finished it");
       return { finished: run.id, report: path };
     },
@@ -779,22 +827,39 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     tier: "reversible",
     async run({ brain, user_words }, ctx) {
       const run = runOf(host, ctx.threadId);
-      const flat = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
-      const quote = flat(user_words);
-      const theirs = (await store.inbox(run.id)).filter(
-        (e) => e.dir === "in" && e.handled === null && (e.kind === "message" || e.kind === "brief" || (e.kind === "answer" && (e.data as { by?: string } | null)?.by === "you")),
-      );
-      const said = theirs.some((e) => {
-        const d = (e.data ?? {}) as { text?: unknown; answer?: unknown };
-        return flat(String(d.text ?? d.answer ?? "")).includes(quote);
-      });
-      if (!said) throw new Error("set_brain follows the user's own words only: quote them from their message in this turn's events.");
+      await quoted(host, run, user_words, "set_brain");
       const before = store.settings(run.id).brain;
       if (before === brain) return { brain, changed: false };
       await store.setSettings(run.id, { brain });
       const what = { auto: "the daily cap's rule", api: "the API, past the daily cap too", subscription: "your subscription" }[brain];
       await store.post({ runId: run.id, kind: "brain", author: "system", body: `The orchestrator's brain is set to ${what}, as you asked. It holds until you change it or the run ends; a move happens from its next turn.` });
       return { brain, changed: true, from: before };
+    },
+  });
+
+  const setLimits = defineTool({
+    name: "set_limits",
+    description:
+      "Set how close to the subscription's limits the run goes, only when the user's own message asks for it (\"ignore the limits\", \"keep to the limits again\"). ignore: true moves the run's pause line to 95% of both the 5-hour window and the week (from 90% and 85%); false puts it back. It holds until they change it. Quote their words.",
+    schema: z.object({
+      ignore: z.boolean(),
+      user_words: z.string().min(1).max(500).describe("The user's words asking for it, quoted from their message in this turn."),
+    }),
+    tier: "reversible",
+    async run({ ignore, user_words }, ctx) {
+      const run = runOf(host, ctx.threadId);
+      await quoted(host, run, user_words, "set_limits");
+      if (store.settings(run.id).ignoreLimits === ignore) return { ignoreLimits: ignore, changed: false };
+      await store.setSettings(run.id, { ignoreLimits: ignore });
+      await store.post({
+        runId: run.id,
+        kind: "limits",
+        author: "system",
+        body: ignore
+          ? "The run ignores the usual limits, as you asked: it pauses at 95% of the 5-hour window or the week."
+          : "The run keeps to the usual limits again, as you asked: it pauses at 90% of the 5-hour window or 85% of the week.",
+      });
+      return { ignoreLimits: ignore, changed: true };
     },
   });
 
@@ -824,5 +889,6 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     searchRun,
     finishRun,
     setBrain,
+    setLimits,
   ] as ToolDef[];
 }

@@ -104,10 +104,14 @@ export const generatedChecklist = (text: string) => detectChecklist(text).filter
  *  The 5-hour window resets soon, so a run goes closer to it; the weekly one keeps
  *  room for the user's own week. No API fallback: this is subscription work. */
 export const AUTOPILOT_LIMITS = { fiveHour: 90, sevenDay: 85 };
+/** Both windows' line under `near`. */
+export const NEAR_LINE = 95;
 
 /** Which of those lines a run goes past, when the user says so: `weekly` (the run
- *  still waits out the 5-hour window), or `all`. */
-export const IGNORE_LIMITS = ["none", "weekly", "all"] as const;
+ *  still waits out the 5-hour window), or `all`. `near` moves both lines to
+ *  `NEAR_LINE`: an autonomous run's workers when you said to ignore the limits
+ *  (autonomous plan AM5.2). */
+export const IGNORE_LIMITS = ["none", "weekly", "all", "near"] as const;
 export type IgnoreLimits = (typeof IGNORE_LIMITS)[number];
 
 /** Why the limits stop a run now, and when they reset; null when they don't. A
@@ -121,7 +125,11 @@ export function overLimits(l: RateLimits | null, at: number, ignore: IgnoreLimit
     over.push(`the ${name} limit is at ${Math.round(w.usedPercentage)}%`);
     resets.push(w.resetsAt * 1000);
   };
-  if (ignore !== "all") check(l?.fiveHour ?? null, AUTOPILOT_LIMITS.fiveHour, "5-hour");
+  if (ignore === "near") {
+    check(l?.fiveHour ?? null, NEAR_LINE, "5-hour");
+    check(l?.sevenDay ?? null, NEAR_LINE, "weekly");
+  }
+  if (ignore === "none" || ignore === "weekly") check(l?.fiveHour ?? null, AUTOPILOT_LIMITS.fiveHour, "5-hour");
   if (ignore === "none") check(l?.sevenDay ?? null, AUTOPILOT_LIMITS.sevenDay, "weekly");
   // A minute's margin, so the reset has happened when it's read again.
   return over.length ? { why: over.join(" and "), until: Math.max(...resets) + 60_000 } : null;
@@ -547,6 +555,10 @@ export interface AutopilotManager {
    *  keeps to from here. */
   resume(instanceId: string, opts?: { prompt?: string; steps?: number; ignoreLimits?: IgnoreLimits }): Promise<Autopilot>;
   stop(instanceId: string, why?: string): Autopilot;
+  /** Change a live run's terms without resuming it (autonomous plan AM5.2):
+   *  `ignoreLimits` from here (a run waiting for the limits looks again now), and
+   *  `lastStep` ends it after the step in progress. */
+  tune(instanceId: string, opts: { ignoreLimits?: IgnoreLimits; lastStep?: boolean }): Autopilot | undefined;
   get(instanceId: string): Autopilot | undefined;
   list(): Autopilot[];
   /** The session's title, on whichever machine it runs; its id when it's gone. */
@@ -708,7 +720,13 @@ export function badgeText(a: Autopilot, at = Date.now()): string {
 
 /** A run's limits as its log and its start read them; null when it keeps to them. */
 export function ignoredText(i: IgnoreLimits): string | null {
-  return i === "all" ? "goes past the subscription's limits" : i === "weekly" ? "goes past the weekly limit (not the 5-hour one)" : null;
+  return i === "all"
+    ? "goes past the subscription's limits"
+    : i === "weekly"
+      ? "goes past the weekly limit (not the 5-hour one)"
+      : i === "near"
+        ? `goes on to ${NEAR_LINE}% of both the 5-hour and the weekly limit`
+        : null;
 }
 
 /** The prompt that sends a step back for the checklist items it missed. */
@@ -1525,6 +1543,25 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
       // shows the unreported ones), not news for their return.
       const decisions = all.get(id)!.decisions.map((d) => ({ ...d, reported: true }));
       return update(id, { state: "stopped", why, doing: "working", resumeAt: null, held: null, decisions, toldAt: now() });
+    },
+
+    tune(id, opts) {
+      const a = all.get(id);
+      if (!a || a.state === "stopped") return a;
+      const notes: string[] = [];
+      if (opts.ignoreLimits && opts.ignoreLimits !== a.ignoreLimits) {
+        update(id, { ignoreLimits: opts.ignoreLimits });
+        notes.push(`From here it ${ignoredText(opts.ignoreLimits) ?? "keeps to the subscription's limits"}.`);
+      }
+      if (opts.lastStep && (a.untilDone || a.maxSteps > a.stepsDone + 1)) {
+        update(id, { untilDone: false, maxSteps: a.stepsDone + 1 });
+        notes.push("It ends after the step in progress.");
+      }
+      if (!notes.length) return all.get(id);
+      log(id, { kind: "note", stepId: a.step, summary: notes.join(" "), reason: null, compacted: null, prompt: null });
+      // A wait for the limits is looked at again under the new lines.
+      if (opts.ignoreLimits && a.state === "paused" && a.resumeAt !== null && a.held) void wake(id);
+      return all.get(id);
     },
 
     get: (id) => all.get(id),

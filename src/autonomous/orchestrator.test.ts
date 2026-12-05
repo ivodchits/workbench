@@ -17,6 +17,7 @@ import { fakeRunBackend } from "./fakeBackend.test-util";
 import { DISCARD, KEEP_BOTH, KEEP_STARTED } from "./decisions";
 import { createOrchestrator, workerPrompt } from "./orchestrator";
 import { BATCH_MAX, BATCH_MS, createRunMeter, eventText, HEARTBEAT_MS, RETRY_MS } from "./pump";
+import { CARRY_ON, FINISH_GRACE_MS, LIMITS_POLL_MS } from "./scheduler";
 import { createRunStore } from "./store";
 
 type Msg = Anthropic.Beta.BetaMessage;
@@ -84,9 +85,11 @@ function fakeAutopilot() {
   const pilots = new Map<string, { instanceId: string; state: "running" | "paused" | "stopped" }>();
   const started: StartRequest[] = [];
   const resumed: [string, unknown][] = [];
+  const tuned: [string, unknown][] = [];
   const ap = {
     started,
     resumed,
+    tuned,
     pilots,
     start: async (r: StartRequest) => {
       started.push(r);
@@ -108,6 +111,10 @@ function fakeAutopilot() {
       pilots.get(id)!.state = "stopped";
       return pilots.get(id) as unknown as Autopilot;
     },
+    tune(id: string, o: unknown) {
+      tuned.push([id, o]);
+      return pilots.get(id) as unknown as Autopilot | undefined;
+    },
   };
   return ap;
 }
@@ -121,6 +128,8 @@ interface SetupOptions {
   monthCapped?: () => boolean;
   limits?: () => RateLimits | null;
   attachments?: AttachmentHost;
+  /** The quiet run goes on past its brief (the checkbox off). */
+  beyond?: boolean;
 }
 
 async function setup(replies: Reply[], opts: SetupOptions = {}) {
@@ -164,7 +173,7 @@ async function setup(replies: Reply[], opts: SetupOptions = {}) {
   const files = new Map<string, string>();
   const landed: string[] = [];
   // Runs start before the orchestrator when the brief's turn isn't wanted.
-  const run = opts.quiet ? await store.start("p1", "Fix the lobby timer", true, { target: "main" }) : null;
+  const run = opts.quiet ? await store.start("p1", "Fix the lobby timer", !opts.beyond, { target: "main" }) : null;
   if (run) await store.handled(run.id, (await store.inbox(run.id)).map((e) => e.id));
   const orch = createOrchestrator({
     store,
@@ -337,18 +346,20 @@ describe("your message", () => {
     expect(port.calls.filter((c) => c.name === "sendPrompt").map((c) => c.args)).toEqual([["w1", "The user says: the timer should be 30 s, not 60."]]);
   });
 
-  it("while the run is stopped, goes to no worker", async () => {
+  it("while the run is stopped, goes to no worker: it's drafted for Continue", async () => {
+    let id = "";
     const { store, port, sent, run } = await setup(
-      [(p) => calls(call("send_to_worker", { task_id: /Task "Lobby timer" \((\w+)\)/.exec(eventOf(p))?.[1] ?? "x", text: "hi" })), say("Noted.")],
+      [() => calls(call("send_to_worker", { task_id: id, text: "hi" })), say("Noted.")],
       { quiet: true, sessions: [session({ id: "w1", projectId: "p1", phase: "working" })] },
     );
     const t = await store.putTask({ runId: run!.id, title: "Lobby timer", source: "brief", state: "running", session: "w1" });
+    id = t.id;
     await store.act(run!.id, "stop");
-    await store.tell(run!.id, "task_done", { taskId: t.id, session: "w1", why: "done", summary: "" });
     await flush();
     expect(port.calls.some((c) => c.name === "sendPrompt")).toBe(false);
     const result = sent[1].params.messages[sent[1].params.messages.length - 1];
-    expect(JSON.stringify(result.content)).toContain("the run is stopped");
+    expect(JSON.stringify(result.content)).toContain("Continue sends this to its worker alone");
+    expect(store.settings(run!.id).corrections).toEqual({ [t.id]: "hi" });
   });
 });
 
@@ -808,8 +819,8 @@ describe("the decision panel's far side (AM4.1)", () => {
       ],
       { quiet: true },
     );
-    await s.store.putTask({ runId: s.run!.id, title: "Lobby timer", source: "plan", body: "Reset on rejoin." });
-    await s.store.putTask({ runId: s.run!.id, title: "Menu fade", source: "plan" });
+    await s.store.putTask({ runId: s.run!.id, title: "Lobby timer", source: "brief", body: "Reset on rejoin." });
+    await s.store.putTask({ runId: s.run!.id, title: "Menu fade", source: "brief" });
     await s.store.say(s.run!.id, "what's next?");
     await flush();
     const [d] = await s.store.decisions(s.run!.id, true);
@@ -1121,5 +1132,202 @@ describe("the ledger and rotation (AM5.1)", () => {
     expect(hits.find((h) => h.post === early.id)).toMatchObject({ by: "the user", text: "Never touch the save format." });
     expect(hits.some((h) => typeof h.decision === "string")).toBe(true);
     expect(hits.some((h) => h.title === "Spells")).toBe(true);
+  });
+});
+
+describe("keeping busy (AM5.2)", () => {
+  const taskOf = async (store: Awaited<ReturnType<typeof setup>>["store"], runId: string, id: string) => (await store.tasks(runId)).find((t) => t.id === id)!;
+  /** Move the clock on, then fire the scheduler's minute timers that are live. */
+  const ticker = (s: Awaited<ReturnType<typeof setup>>) => async (ms: number) => {
+    s.backend.clock.now += ms;
+    for (const t of s.timers.filter((x) => x.live && x.ms <= 60_000)) {
+      t.live = false;
+      t.fn();
+    }
+    await flush();
+  };
+  const working = (...ids: string[]) => ids.map((id) => session({ id, projectId: "p1", phase: "working" }));
+  const limitsAt = (fiveHour: () => number): (() => RateLimits) => () => ({
+    fiveHour: { usedPercentage: fiveHour(), resetsAt: 4_000_000_000 },
+    sevenDay: { usedPercentage: 10, resetsAt: 4_000_000_000 },
+    receivedAt: 0,
+  });
+
+  it("starts the next task when a worker has waited on you for a minute, and not before", async () => {
+    const s = await setup([], { quiet: true, sessions: working("w1") });
+    const tick = ticker(s);
+    const runId = s.run!.id;
+    const lobby = await s.store.putTask({ runId, title: "Lobby timer", source: "brief", state: "running", session: "w1", slot: "game-slot-1" });
+    const fade = await s.store.putTask({ runId, title: "Menu fade", source: "brief" });
+    const save = await s.store.putTask({ runId, title: "Save format", source: "brief" });
+    await flush();
+    await s.store.putTask({ ...lobby, state: "blocked" });
+    await flush();
+    await tick(30_000);
+    expect((await taskOf(s.store, runId, fade.id)).state).toBe("queued");
+    await tick(30_000);
+    expect((await taskOf(s.store, runId, fade.id)).state).toBe("running");
+    const posts = await s.store.posts(runId, null, 20);
+    expect(posts.some((p) => p.body === '"Lobby timer" has waited on you for a minute: started "Menu fade", next in the queue.')).toBe(true);
+    expect((await s.store.inbox(runId)).filter((e) => e.kind === "worker_started").map((e) => (e.data as { taskId: string }).taskId)).toEqual([fade.id]);
+    // One worker per wait: the next waits for its own turn.
+    await tick(60_000);
+    await tick(60_000);
+    expect((await taskOf(s.store, runId, save.id)).state).toBe("queued");
+    // No orchestrator turn was needed (the start is news for its next batch).
+    expect(s.sent).toHaveLength(0);
+  });
+
+  it("past its brief, asks the orchestrator for more work when nothing is busy or queued for a minute", async () => {
+    const s = await setup([say("Queuing the plan's next step.")], { quiet: true, beyond: true });
+    const tick = ticker(s);
+    await flush();
+    await tick(30_000);
+    expect(s.sent).toHaveLength(0);
+    await tick(30_000);
+    expect(s.sent).toHaveLength(1);
+    expect(eventOf(s.sent[0].params)).toContain("No worker is busy, and nothing queued can start. Queue the next work");
+    await tick(60_000);
+    expect(s.sent).toHaveLength(1);
+  });
+
+  it("throttles the chosen work, pauses at the pause line and posts its reset, and moves the line when you say to ignore the limits", async () => {
+    let pct = 50;
+    let ids: string[] = [];
+    const s = await setup(
+      [
+        () => calls(...ids.map((id) => call("start_worker", { task_id: id }))),
+        say("Three started."),
+        () => calls(call("set_limits", { ignore: true, user_words: "ignore the limits" })),
+        say("Done."),
+        () => calls(call("start_worker", { task_id: fourth })),
+        say("Started."),
+      ],
+      { quiet: true, beyond: true, limits: limitsAt(() => pct) },
+    );
+    const runId = s.run!.id;
+    for (const title of ["Step 1", "Step 2", "Step 3", "Step 4"]) ids.push((await s.store.putTask({ runId, title, source: "plan" })).id);
+    const fourth = ids[3];
+    await s.store.say(runId, "go on with the plan");
+    await flush();
+    expect((await s.store.tasks(runId)).map((t) => t.state)).toEqual(["running", "running", "running", "queued"]);
+    expect(JSON.stringify(lastOf(s.sent[1].params.messages).content)).toContain("work the run chose has at most 3 workers at once, and 3 are busy");
+    // Past the pause line: posted once, with its reset.
+    pct = 91;
+    await s.fire(LIMITS_POLL_MS);
+    let posts = await s.store.posts(runId, null, 30);
+    expect(posts.filter((p) => p.kind === "limits").map((p) => p.body)).toEqual([expect.stringMatching(/^The run pauses for your subscription: the 5-hour limit is at 91%\. Nothing new starts and the workers wait; it picks up at \d\d:\d\d\.$/)]);
+    // "Ignore the limits": the line moves to 95%, the shepherds keep to it, and the run picks up.
+    ids = [];
+    await s.store.say(runId, "ignore the limits");
+    await flush();
+    expect(s.store.settings(runId).ignoreLimits).toBe(true);
+    const sessions = (await s.store.tasks(runId)).filter((t) => t.session).map((t) => t.session);
+    expect(s.autopilot.tuned).toEqual(sessions.map((id) => [id, { ignoreLimits: "near" }]));
+    posts = await s.store.posts(runId, null, 30);
+    expect(posts.some((p) => p.body === "Your subscription's limits are under the line again: the run picks up.")).toBe(true);
+    // A step lands; the next one's shepherd keeps to the 95% line.
+    pct = 50;
+    await s.store.putTask({ ...(await taskOf(s.store, runId, ids[0] ?? (await s.store.tasks(runId))[0].id)), state: "landed" });
+    await s.store.say(runId, "start the fourth step");
+    await flush();
+    expect((await taskOf(s.store, runId, fourth)).state).toBe("running");
+    expect(s.autopilot.started.map((r) => r.ignoreLimits)).toEqual(["none", "none", "none", "near"]);
+  });
+
+  it("finishes and turns itself off once the brief is done: the orchestrator's report, with where the rest is", async () => {
+    const s = await setup([() => calls(call("finish_run", { report: "The timer landed; the fade failed its tests." })), say("Finished.")], { quiet: true });
+    const runId = s.run!.id;
+    await s.store.putTask({ runId, title: "Menu fade", source: "brief", state: "failed", slot: "game-slot-2", branch: `agent/${runId}-f` });
+    await s.store.putTask({ runId, title: "Lobby timer", source: "brief", state: "landed" });
+    await flush();
+    expect(eventOf(s.sent[0].params)).toContain("Every task of the brief is over");
+    expect(s.store.run(runId)!.state).toBe("off");
+    expect(s.files.get(`${runId}/report.md`)).toBe(`The timer landed; the fade failed its tests.\n\nWhere the work that didn't land is (nothing was deleted):\n- "Menu fade" (failed): its work is on agent/${runId}-f in slot game-slot-2.\n`);
+    // Workbench didn't write one of its own.
+    expect((await s.store.posts(runId, null, 30)).filter((p) => p.kind === "report").map((p) => p.author)).toEqual(["orchestrator"]);
+  });
+
+  it("finishes by itself with its own report when the orchestrator doesn't", async () => {
+    const s = await setup([say("Noted.")], { quiet: true });
+    const runId = s.run!.id;
+    await s.store.putTask({ runId, title: "Lobby timer", source: "brief", state: "landed" });
+    await flush();
+    expect(s.store.run(runId)!.state).toBe("running");
+    s.backend.clock.now += FINISH_GRACE_MS;
+    await s.fire(LIMITS_POLL_MS);
+    expect(s.store.run(runId)!.state).toBe("off");
+    const report = (await s.store.posts(runId, null, 30)).find((p) => p.kind === "report")!;
+    expect(report.author).toBe("system");
+    expect(report.body).toBe('The run is over: its brief is done. Workbench wrote this report.\n\nLanded (1):\n- "Lobby timer"');
+  });
+
+  it("Turn Off letting the steps finish: each shepherd ends after its step, then the run is off", async () => {
+    const s = await setup([say("Ok."), say("Ok.")], { quiet: true, sessions: working("w1") });
+    const runId = s.run!.id;
+    const t = await s.store.putTask({ runId, title: "Lobby timer", source: "brief", state: "running", session: "w1", slot: "game-slot-1", branch: "agent/x" });
+    s.autopilot.pilots.set("w1", { instanceId: "w1", state: "running" });
+    await s.store.act(runId, "finish");
+    await flush();
+    expect(s.autopilot.tuned).toEqual([["w1", { lastStep: true }]]);
+    expect(s.store.run(runId)!.state).toBe("finishing");
+    await s.store.putTask({ ...t, state: "landed" });
+    await flush();
+    expect(s.store.run(runId)!.state).toBe("off");
+    expect(s.files.get(`${runId}/report.md`)).toContain("The run is over: it was turned off once the running steps finished.");
+  });
+
+  it("Stop interrupts every worker; a correction given while stopped reaches only its worker, on Continue", async () => {
+    let lobby = "";
+    let old = "";
+    const s = await setup(
+      [
+        say("Stopped."),
+        () => calls(call("send_to_worker", { task_id: lobby, text: "Make the lobby timer 30 s." }), call("drop_task", { task_id: old, why: "the user dropped it" })),
+        say("Drafted."),
+        say("Going on."),
+      ],
+      { quiet: true, sessions: working("w1", "w2", "w3") },
+    );
+    const runId = s.run!.id;
+    lobby = (await s.store.putTask({ runId, title: "Lobby timer", source: "brief", state: "running", session: "w1" })).id;
+    await s.store.putTask({ runId, title: "Menu fade", source: "brief", state: "running", session: "w2" });
+    old = (await s.store.putTask({ runId, title: "Old idea", source: "brief", state: "running", session: "w3" })).id;
+    for (const id of ["w1", "w2", "w3"]) s.autopilot.pilots.set(id, { instanceId: id, state: "running" });
+    await s.store.act(runId, "stop");
+    await flush();
+    expect(s.port.calls.filter((c) => c.name === "interruptSession").map((c) => c.args[0])).toEqual(["w1", "w2", "w3"]);
+    expect([...s.autopilot.pilots.values()].map((p) => p.state)).toEqual(["paused", "paused", "paused"]);
+    await s.store.say(runId, "the lobby timer should be 30 s, and drop the old idea");
+    await flush();
+    // Nothing went to a worker while stopped.
+    expect(s.port.calls.some((c) => c.name === "sendPrompt")).toBe(false);
+    expect(s.autopilot.resumed).toEqual([]);
+    expect(s.store.settings(runId).corrections).toEqual({ [lobby]: "Make the lobby timer 30 s." });
+    await s.store.act(runId, "continue");
+    await flush();
+    expect(s.autopilot.resumed).toEqual([
+      ["w1", { prompt: "Make the lobby timer 30 s." }],
+      ["w2", { prompt: CARRY_ON }],
+    ]);
+    expect(s.port.calls.some((c) => c.name === "sendPrompt")).toBe(false);
+    expect(s.store.settings(runId).corrections).toEqual({});
+    const posts = await s.store.posts(runId, null, 30);
+    expect(posts.some((p) => p.body === 'Your corrections went to "Lobby timer"; 1 other worker carried on.')).toBe(true);
+  });
+
+  it("Turn Off now: the shepherds stop, the sessions stay, and the report says where the work is", async () => {
+    const s = await setup([say("Ok.")], { quiet: true, sessions: working("w1") });
+    const runId = s.run!.id;
+    await s.store.putTask({ runId, title: "Lobby timer", source: "brief", state: "running", session: "w1", slot: "game-slot-1", branch: "agent/x" });
+    s.autopilot.pilots.set("w1", { instanceId: "w1", state: "running" });
+    await s.store.act(runId, "off");
+    await flush();
+    expect(s.autopilot.pilots.get("w1")!.state).toBe("stopped");
+    expect(s.port.calls.filter((c) => c.name === "interruptSession").map((c) => c.args[0])).toEqual(["w1"]);
+    expect(s.port.calls.some((c) => c.name === "stopSession")).toBe(false);
+    expect(s.files.get(`${runId}/report.md`)).toBe(
+      'The run is over: you turned it off. Workbench wrote this report.\n\nNothing landed.\n\nNot landed (1); nothing was deleted:\n- "Lobby timer" (running): its work is on agent/x in slot game-slot-1.\n',
+    );
   });
 });

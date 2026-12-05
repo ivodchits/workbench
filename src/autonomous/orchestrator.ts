@@ -19,7 +19,8 @@ import { createRegistry } from "../assistant/tools/registry";
 import type { Task } from "../ipc/autonomous";
 import type { UsageRecord } from "../ipc/assistant";
 import type { RateLimits } from "../ipc/usageLimits";
-import { pastPauseLine } from "./limits";
+import { pastPauseLine, shepherdLimits } from "./limits";
+import { startScheduler } from "./scheduler";
 import { startDecisionKeeper } from "./decisions";
 import { AUTONOMOUS_PURPOSE, createPump, createRunMeter, defaultLater, type ProjectFacts, type Pump } from "./pump";
 import { startShepherd } from "./shepherd";
@@ -101,12 +102,12 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
   async function startWorker(runId: string, taskId: string, steps: PlanStep[] | null) {
     const before = (await store.tasks(runId)).find((t) => t.id === taskId);
     if (!before) throw new Error(`no task ${taskId}`);
-    const target = store.settings(runId).target;
-    const task = await startTaskWorker({ store, port, now }, runId, taskId, {
+    const { target, ignoreLimits } = store.settings(runId);
+    const task = await startTaskWorker({ store, port, now, ...(deps.limits && { limits: deps.limits }) }, runId, taskId, {
       prompt: workerPrompt(before, taskBranch(runId, taskId), target),
     });
     // The shepherd comes once the session is up; a failure is the run's to hear.
-    void startShepherd({ autopilot, port, now }, task, { steps }).catch(async (e: unknown) => {
+    void startShepherd({ autopilot, port, now }, task, { steps, ignoreLimits: shepherdLimits(ignoreLimits) }).catch(async (e: unknown) => {
       const why = e instanceof Error ? e.message : String(e);
       await store.post({ runId, taskId, kind: "problem", author: "system", body: `"${task.title}" has no shepherd: ${why}.` }).catch(() => {});
       await store.tell(runId, "worker_stopped", { taskId, session: task.session, why: `its shepherd didn't start: ${why}`, summary: "" }).catch(() => {});
@@ -130,6 +131,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     readFile: deps.readFile,
     grep: deps.grep,
     spentToday: deps.spentToday,
+    ...(deps.limits && { limits: deps.limits }),
     now,
   };
 
@@ -204,10 +206,24 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     now,
   });
 
+  // Keeping the runs busy and within bounds, Stop and Continue on the workers (AM5.2).
+  const offScheduler = startScheduler({
+    store,
+    port,
+    autopilot,
+    startWorker: (runId, taskId) => startWorker(runId, taskId, null),
+    thinking: (runId) => pump.thinking(runId),
+    limits: () => deps.limits?.() ?? Promise.resolve(null),
+    files: deps.files,
+    later: deps.later ?? defaultLater,
+    now,
+  });
+
   return {
     engine,
     pump,
     dispose() {
+      offScheduler();
       offKeeper();
       pump.dispose();
       offUsage();

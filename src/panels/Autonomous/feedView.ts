@@ -16,6 +16,7 @@ export const POST_TAG: Record<string, string> = {
   dropped: "dropped",
   report: "report",
   brain: "brain",
+  limits: "limits",
 };
 
 /** What the reply button says: an overrule for a decision made without you. */

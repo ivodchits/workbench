@@ -18,6 +18,7 @@ import {
   liveRunOf,
   openRun,
   runsOf,
+  setRunSettings,
   startRun,
   useAutoState,
   type RunSnapshot,
@@ -264,8 +265,20 @@ function RunRoom({ run, snapshot, onBack }: { run: Run; snapshot: RunSnapshot | 
         </span>
         <span style={{ color: "var(--wb-textFaint)" }} title={`workers ${settings.workers}, ceiling ${settings.ceiling}, ${settings.model} · ${settings.effort}`}>
           {settings.model} · {settings.effort} · ${run.spentUsd.toFixed(2)}
-          {settings.ignoreLimits ? " · ignoring limits" : ""}
         </span>
+        <button
+          type="button"
+          className="wb-auto-chip"
+          disabled={readOnly}
+          onClick={() => setRunSettings(run.id, { ignoreLimits: !settings.ignoreLimits })}
+          title={
+            settings.ignoreLimits
+              ? "ignoring the usual limits: the run pauses at 95% of the 5-hour window or the week. Click to keep to the usual 90% / 85%."
+              : "the run pauses at 90% of the 5-hour window or 85% of the week. Click to go on to 95% of both."
+          }
+        >
+          {settings.ignoreLimits ? "limits: 95%" : "limits: usual"}
+        </button>
         <BrainChip run={run} settings={settings} readOnly={readOnly} />
         {!readOnly && (
           <>
