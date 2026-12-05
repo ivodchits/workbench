@@ -3,6 +3,8 @@
 // run started by an older build gets today's defaults for what it lacks.
 
 export type Brain = "auto" | "api" | "subscription";
+/** Where the orchestrator's current thread thinks (AM3.2). */
+export type BrainNow = "api" | "subscription";
 export type WorkerEffort = "medium" | "high";
 
 export interface RunSettings {
@@ -30,6 +32,20 @@ export interface RunSettings {
   /** The branch tasks start from and land on: the project checkout's when the
    *  first worker started. */
   target: string | null;
+  /** The brain the orchestrator's current thread thinks on; null before its first
+   *  turn. A different pick for the next turn starts a new thread (AM3.2). */
+  brainNow: BrainNow | null;
+}
+
+/** The settings the run keeps for itself, never set from outside. */
+const OWN: readonly (keyof RunSettings)[] = ["slots", "target", "brainNow"];
+
+/** A change asked for from the view, the phone or the feed: the run's own
+ *  bookkeeping left out. */
+export function settingsPatch(raw: Partial<RunSettings> | null | undefined): Partial<RunSettings> {
+  const out: Partial<RunSettings> = { ...(raw ?? {}) };
+  for (const k of OWN) delete out[k];
+  return out;
 }
 
 export const DEFAULT_SETTINGS: RunSettings = {
@@ -44,6 +60,7 @@ export const DEFAULT_SETTINGS: RunSettings = {
   resources: [],
   slots: [],
   target: null,
+  brainNow: null,
 };
 
 /** A list of names: trimmed, non-empty, unique, each and all bounded. */
@@ -77,5 +94,6 @@ export function runSettings(raw: unknown, base: RunSettings = DEFAULT_SETTINGS):
     resources: names(r.resources, base.resources),
     slots: names(r.slots, base.slots, 40),
     target: typeof r.target === "string" && r.target.trim() && r.target.length <= 200 ? r.target.trim() : base.target,
+    brainNow: r.brainNow === "api" || r.brainNow === "subscription" ? r.brainNow : r.brainNow === null ? null : base.brainNow,
   };
 }

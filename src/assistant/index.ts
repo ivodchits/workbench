@@ -197,6 +197,7 @@ import { voiceMessage } from "./voiceNames";
 import { createSkills, type Skill, type SkillsHost } from "./skills";
 import { allModes, isModeId, modeOf, ORCHESTRATOR_MODE, thinksOnSession } from "./modes";
 import { createOrchestrator } from "../autonomous/orchestrator";
+import { settingsPatch } from "../autonomous/settings";
 import { AUTONOMOUS_PURPOSE } from "../autonomous/pump";
 import { skillsList, skillWrite } from "../ipc/duckSkills";
 import { FLOOR } from "./trust/floor";
@@ -756,13 +757,13 @@ export function endpoint(
         return;
       }
       case "auto.start":
-        await needRuns().start(msg.projectId, msg.brief, msg.stopWhenDone, msg.settings, msg.media);
+        await needRuns().start(msg.projectId, msg.brief, msg.stopWhenDone, settingsPatch(msg.settings), msg.media);
         return;
       case "auto.act":
         await needRuns().act(msg.runId, msg.action);
         return;
       case "auto.settings":
-        await needRuns().setSettings(msg.runId, msg.settings);
+        await needRuns().setSettings(msg.runId, settingsPatch(msg.settings));
         return;
       case "auto.runs":
         answer({ type: "auto.runs", runs: needRuns().runs(msg.projectId), ...(msg.projectId !== undefined && { projectId: msg.projectId }) });
@@ -1938,6 +1939,10 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
     gitFiles,
     spentToday: () => spendToday(AUTONOMOUS_PURPOSE),
     onUsage: (cb) => unlisten(onUsage(cb)),
+    // Past the daily cap, or when you choose it, it thinks on the subscription (AM3.2).
+    brain: createBrainHost(() => workspacePrepare(settings.get().workspace)),
+    monthCapped: () => localPort.spend().then((x) => x.capReached),
+    limits: () => localPort.usageLimits(),
   });
   scope.add(() => orchestrator.dispose());
   await routines.load().catch((e: unknown) => console.error("duck: routines didn't load", e));

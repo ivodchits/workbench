@@ -67,6 +67,8 @@ const MODELS: [&str; 2] = ["sonnet", "opus"];
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// The folder in the workspace the brain runs in.
 const BRAIN_DIR: &str = "brain";
+/// The brains' system prompts, one file a thread, in the app's data folder.
+const PROMPTS_DIR: &str = "duck-brain-prompts";
 const EXIT_POLL: Duration = Duration::from_millis(250);
 const STDERR_KEEP: usize = 20;
 /// A tool call the webview never answers is failed after this long. Tools have
@@ -301,7 +303,12 @@ pub fn brain_spawn(
     std::fs::create_dir_all(&cwd).map_err(|e| format!("cannot create {}: {e}", cwd.display()))?;
     let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
-    let prompt_file = data.join("duck-brain-prompt.md");
+    // One file a process: two brains starting at once (Duck's and a run's
+    // orchestrator) must not read each other's prompt. It goes when the process does.
+    let gen = NEXT_GEN.fetch_add(1, Ordering::Relaxed);
+    let prompts = data.join(PROMPTS_DIR);
+    std::fs::create_dir_all(&prompts).map_err(|e| e.to_string())?;
+    let prompt_file = prompts.join(format!("{id}-{gen}.md"));
     std::fs::write(&prompt_file, prompt).map_err(|e| format!("cannot write the brain's prompt: {e}"))?;
     let port = crate::hooks::port(&app).ok_or("the local server isn't running")?;
     let token = random_token();
@@ -347,7 +354,6 @@ pub fn brain_spawn(
     let stderr = child.stderr.take().ok_or("no stderr")?;
     write_line(&mut stdin, &control_request(json!({ "subtype": "initialize", "hooks": null })))?;
 
-    let gen = NEXT_GEN.fetch_add(1, Ordering::Relaxed);
     let child = Arc::new(Mutex::new(child));
     let tools = Arc::new(tools);
     state.procs.lock().unwrap().insert(
@@ -397,7 +403,7 @@ pub fn brain_spawn(
         }
     });
 
-    watch_exit(app, thread_id, gen, child, tail);
+    watch_exit(app, thread_id, gen, child, tail, prompt_file);
     Ok(BrainSpawned { resumed })
 }
 
@@ -411,7 +417,7 @@ fn record(app: &AppHandle, model: &str, result: &Value) {
     }
 }
 
-fn watch_exit(app: AppHandle, thread_id: String, gen: u64, child: Arc<Mutex<Child>>, tail: Arc<Mutex<Vec<String>>>) {
+fn watch_exit(app: AppHandle, thread_id: String, gen: u64, child: Arc<Mutex<Child>>, tail: Arc<Mutex<Vec<String>>>, prompt_file: PathBuf) {
     thread::spawn(move || loop {
         thread::sleep(EXIT_POLL);
         let status = match child.lock().unwrap().try_wait() {
@@ -422,6 +428,7 @@ fn watch_exit(app: AppHandle, thread_id: String, gen: u64, child: Arc<Mutex<Chil
         let Some(mgr) = app.try_state::<BrainManager>() else { return };
         {
             let mut procs = mgr.procs.lock().unwrap();
+            let _ = std::fs::remove_file(&prompt_file);
             // Killed or replaced: whoever did it has dealt with it.
             if procs.get(&thread_id).map(|p| p.gen) != Some(gen) {
                 return;

@@ -3,17 +3,22 @@
 // only, metered as `autonomous`), the event pump that wakes it, and the run's
 // spend meter. `index.ts` gives it the app; tests give it a scripted stream.
 
+import { pickRunBrain, type RunBrainChoice } from "../assistant/brain/policy";
+import type { BrainHost, BrainSpawnOptions } from "../assistant/brain/subscription";
 import { createEngine, type Engine, type StreamFn } from "../assistant/engine";
 import type { ConfigHost } from "../assistant/config";
 import type { AutopilotManager } from "../assistant/autopilot";
 import type { PlanStep } from "../assistant/generatedPlan";
+import { ORCHESTRATOR_MODE } from "../assistant/modes";
 import type { WorkbenchPort } from "../assistant/port";
 import type { DuckSettings } from "../assistant/settings";
 import type { ThreadStore } from "../assistant/threads";
-import { orchestratorTools, type RunHost } from "../assistant/tools/autonomous";
+import { NOTEBOOK, orchestratorTools, type RunHost } from "../assistant/tools/autonomous";
 import { createRegistry } from "../assistant/tools/registry";
 import type { Task } from "../ipc/autonomous";
 import type { UsageRecord } from "../ipc/assistant";
+import type { RateLimits } from "../ipc/usageLimits";
+import { pastPauseLine } from "./limits";
 import { AUTONOMOUS_PURPOSE, createPump, createRunMeter, type ProjectFacts, type Pump } from "./pump";
 import { startShepherd } from "./shepherd";
 import type { RunStore } from "./store";
@@ -26,6 +31,17 @@ const DOC_PATHS = ["*.md", "documentation/", "docs/"];
 /** The orchestrator compacts like a Duck thread past this, until rotation (AM5.1)
  *  takes over. */
 const COMPACT_AT = 350_000;
+
+/** How the orchestrator's subscription brain is started: Opus, at the mode's
+ *  effort, told who it is. */
+export const ORCHESTRATOR_SPAWN: BrainSpawnOptions = {
+  model: "opus",
+  effort: ORCHESTRATOR_MODE.effort,
+  role: {
+    who: "the orchestrator of this autonomous run",
+    why: "the run's orchestrator thinks here past its daily API cap, or when the user chose it, so its turns cost no API credits.",
+  },
+};
 
 /** A worker's first prompt: its task, and how a run's worker works. */
 export function workerPrompt(task: Pick<Task, "title" | "body">, branch: string, target: string | null): string {
@@ -57,6 +73,12 @@ export interface OrchestratorDeps {
   spentToday: RunHost["spentToday"];
   /** The proxy's metered calls. */
   onUsage(cb: (r: UsageRecord) => void): () => void;
+  /** The subscription brain (AM3.2). Without it the orchestrator stays on the API. */
+  brain?: BrainHost;
+  /** Duck's monthly API budget is spent: the API refuses whatever the setting. */
+  monthCapped?(): Promise<boolean>;
+  /** The subscription's windows, for the run's pause line. */
+  limits?(): Promise<RateLimits | null>;
   later?: (ms: number, fn: () => void) => () => void;
   now?: () => number;
 }
@@ -106,6 +128,21 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     now,
   };
 
+  /** The run a thread is the current thread of. */
+  const runOfThread = (threadId: string) => store.runs().find((r) => r.threadId === threadId);
+
+  /** Where a run's next turn thinks (the pump asks before each turn). */
+  async function brainOf(run: { id: string }): Promise<RunBrainChoice> {
+    const s = store.settings(run.id);
+    if (!deps.brain) return { backend: "api", why: "there's no subscription brain here" };
+    const [spentUsd, monthCapped, limits] = await Promise.all([
+      deps.spentToday().catch(() => 0),
+      (deps.monthCapped?.() ?? Promise.resolve(false)).catch(() => false),
+      (deps.limits?.() ?? Promise.resolve(null)).catch(() => null),
+    ]);
+    return pickRunBrain({ brain: s.brain, spentUsd, capUsd: s.dailyCapUsd, monthCapped, full: pastPauseLine(limits, now(), s.ignoreLimits) });
+  }
+
   const engine = createEngine({
     stream: deps.stream,
     registry: createRegistry(orchestratorTools(host)),
@@ -116,6 +153,14 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     settings: () => ({ ...deps.settings(), compactAt: COMPACT_AT }),
     config: deps.config,
     purpose: AUTONOMOUS_PURPOSE,
+    brain: deps.brain,
+    // The pump picked the brain before the turn and recorded it on the run.
+    backendFor: async (threadId) => {
+      const run = runOfThread(threadId);
+      return run && store.settings(run.id).brainNow === "subscription"
+        ? { backend: "subscription", why: "the run's brain", spawn: ORCHESTRATOR_SPAWN }
+        : { backend: "api", why: "" };
+    },
   });
 
   const meter = createRunMeter(store);
@@ -132,7 +177,16 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     return { name: p.name, root: p.rootPath, docs };
   }
 
-  const pump = createPump({ store, engine, project, turn: meter.turn, later: deps.later, now });
+  const pump = createPump({
+    store,
+    engine,
+    project,
+    turn: meter.turn,
+    brain: brainOf,
+    notebook: (runId) => deps.files.read(runId, NOTEBOOK),
+    later: deps.later,
+    now,
+  });
 
   return {
     engine,

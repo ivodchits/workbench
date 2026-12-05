@@ -54,12 +54,19 @@ const WHY_CREDITS = "Duck's API credits are low or spent, so this thread runs he
 /** A mode set to think here (step D3). */
 const WHY_CHOSEN = "this thread's mode is set to think here, so a long conversation costs no API credits.";
 
+/** Who a brain is, when not Duck (an autonomous run's orchestrator, AM3.2), and
+ *  why it's on the subscription. */
+export interface BrainRole {
+  who: string;
+  why: string;
+}
+
 /** Duck's prompt (the thread's, step L3), and what's different about running
  *  inside Claude Code. `chosen`: the thread's mode thinks here (step D3). */
-export const brainPrompt = (system: string, chosen = false) => `${system}
+export const brainPrompt = (system: string, chosen = false, role?: BrainRole) => `${system}
 
 [Running on the subscription brain]
-You are answering inside Claude Code, headless, on the user's Claude subscription: ${chosen ? WHY_CHOSEN : WHY_CREDITS} You are still Duck, with the same tools, named mcp__duck__<name> (this prompt names them without the prefix). They are all loaded: there is no tool search, so skip that step. Claude Code's own tools are off.
+You are answering inside Claude Code, headless, on the user's Claude subscription: ${role ? role.why : chosen ? WHY_CHOSEN : WHY_CREDITS} You are still ${role ? role.who : "Duck"}, with the same tools, named mcp__duck__<name> (this prompt names them without the prefix). They are all loaded: there is no tool search, so skip that step. Claude Code's own tools are off.
 A call that needs the user's OK comes back at once saying a card is waiting for them: it has not run. Don't call it again; tell the user it's waiting for their OK and end your turn. Its result arrives later as a Workbench event.`;
 
 export const BRAIN_PROMPT = brainPrompt(SYSTEM_PROMPT);
@@ -74,6 +81,8 @@ export interface BrainSpawnOptions {
   effort?: Effort;
   /** The thread is here by its mode's choice, not for want of credits. */
   chosen?: boolean;
+  /** Not Duck: who it is and why it's here (AM3.2). */
+  role?: BrainRole;
 }
 
 export interface BrainHost {
@@ -104,7 +113,7 @@ export function createBrainHost(workspace: () => Promise<string>): BrainHost {
       brainSpawn(
         threadId,
         await workspace(),
-        system ? brainPrompt(system, opts.chosen) : BRAIN_PROMPT,
+        system ? brainPrompt(system, opts.chosen, opts.role) : BRAIN_PROMPT,
         tools,
         opts.effort ?? BRAIN_EFFORT,
         opts.model,

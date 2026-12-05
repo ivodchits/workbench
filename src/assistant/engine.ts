@@ -272,6 +272,10 @@ export interface EngineDeps {
   brain?: BrainHost;
   /** The subscription's usage windows, for the brain policy. */
   limits?: () => Promise<RateLimits | null>;
+  /** The brain a thread's turn runs on, when its owner picks it (an autonomous
+   *  run's orchestrator, AM3.2), with how a subscription brain is started for it;
+   *  null leaves the thread to Duck's policy. */
+  backendFor?: (threadId: string) => Promise<(BackendChoice & { spawn?: BrainSpawnOptions }) | null>;
   /** Its threads' calls' `x-wb-purpose` (the orchestrators' engine's is
    *  `autonomous`, AM3.1); the thread's when absent. */
   purpose?: string;
@@ -846,6 +850,8 @@ export function createEngine(deps: EngineDeps): Engine {
   /** The subscription brains running, and the turns listening to them. */
   const live = new Map<string, LiveBrain>();
   const brainRuns = new Map<string, BrainRun>();
+  /** How the brain of a thread whose owner picks its brain is started (AM3.2). */
+  const spawnFor = new Map<string, BrainSpawnOptions>();
   let disposed = false;
   const offBrain: (() => void)[] = [];
   const brainOff = (off: (() => void) | undefined) => {
@@ -920,6 +926,13 @@ export function createEngine(deps: EngineDeps): Engine {
   /** Which brain a turn runs on (step M3). A model named outright is the API's. */
   async function chooseBackend(threadId: string, input: Pick<SendInput, "brain">, degraded: boolean): Promise<BackendChoice> {
     if (!deps.brain || input.brain) return { backend: "api", why: "" };
+    const own = await (deps.backendFor?.(threadId) ?? Promise.resolve(null)).catch(() => null);
+    if (own) {
+      const { spawn, ...choice } = own;
+      if (spawn) spawnFor.set(threadId, spawn);
+      else spawnFor.delete(threadId);
+      return choice;
+    }
     const limits = await (deps.limits?.() ?? Promise.resolve(null)).catch(() => null);
     return pickBackend({
       policy: settings().brainPolicy,
@@ -1498,9 +1511,8 @@ export function createEngine(deps: EngineDeps): Engine {
     // A mode that thinks here (step D3) runs on its model and effort, and its
     // prompt says it's here by choice, not for want of credits.
     const chosen = sessionMode(threadId);
-    const opts: BrainSpawnOptions = chosen
-      ? { model: settings().sessionModel, effort: modeFor(threadId).effort, chosen: true }
-      : {};
+    const opts: BrainSpawnOptions =
+      spawnFor.get(threadId) ?? (chosen ? { model: settings().sessionModel, effort: modeFor(threadId).effort, chosen: true } : {});
     const spec = JSON.stringify(opts);
     let b = live.get(threadId);
     if (b && b.spec !== spec) {
@@ -1634,6 +1646,8 @@ export function createEngine(deps: EngineDeps): Engine {
    *  on a card (the brain hears it's waiting). Answered either way. */
   async function brainCall(c: BrainToolCall) {
     const host = deps.brain!;
+    // Another engine's brain (Duck's, or a run's orchestrator): its engine answers.
+    if (!live.has(c.threadId)) return;
     const id = c.toolUseId ?? `toolu_${c.callId.replace(/[^A-Za-z0-9_-]/g, "")}`;
     const use = { type: "tool_use", id, name: c.name, input: c.input } as ToolUse;
     let r: ToolResult;

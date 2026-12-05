@@ -19,15 +19,25 @@
 //   any turn with your words asking for hard thought.
 // - A turn that fails is tried again after 1, then 5, then 15 minutes, with a
 //   post the first time.
+// - **Its brain is picked per turn** (AM3.2, `pickRunBrain`): the API under the
+//   daily cap, the subscription past it, or wherever you held it. When the pick
+//   differs from the brain its thread thinks on, the turn starts a new thread on
+//   the other brain from a briefing of the run's record (`rotation.ts`), with a
+//   post. The turn in progress always finishes where it began. When the
+//   subscription is the brain but past the run's pause line, the turn waits for it
+//   (a post, once), its events kept.
 //
 // Spend: `turn` tells the meter which runs are thinking (`createRunMeter`).
 
+import type { RunBrainChoice } from "../assistant/brain/policy";
+import { runSwitchPost } from "../assistant/brain/policy";
 import type { Engine } from "../assistant/engine";
 import { ORCHESTRATOR_MODE } from "../assistant/modes";
 import type { Notice } from "../assistant/protocol";
 import { asksHard } from "../assistant/routing";
 import type { Decision, Run, RunEvent, Task } from "../ipc/autonomous";
 import type { UsageRecord } from "../ipc/assistant";
+import { briefingText, BRIEFING_POSTS } from "./rotation";
 import type { RunStore } from "./store";
 
 export const AUTONOMOUS_PURPOSE = "autonomous";
@@ -72,6 +82,10 @@ export interface PumpDeps {
   project(run: Run): Promise<ProjectFacts | null>;
   /** A turn of `runId`'s started or ended (the spend meter). */
   turn?(runId: string, thinking: boolean): void;
+  /** Where the run's next turn thinks (AM3.2); always the API when absent. */
+  brain?(run: Run): Promise<RunBrainChoice>;
+  /** The run's notebook, for a new thread's briefing. */
+  notebook?(runId: string): Promise<string | null>;
   later?: (ms: number, fn: () => void) => () => void;
   now?: () => number;
 }
@@ -95,6 +109,8 @@ interface RunPump {
   /** The board, decisions or feed changed since the last turn. */
   dirty: boolean;
   failures: number;
+  /** Waiting for the subscription's limits (posted once). */
+  waiting: boolean;
 }
 
 const defaultLater = (ms: number, fn: () => void) => {
@@ -204,7 +220,7 @@ export function createPump(deps: PumpDeps): Pump {
   const pumpOf = (runId: string): RunPump => {
     let p = pumps.get(runId);
     if (!p) {
-      p = { turning: false, again: false, batched: 0, batch: null, heartbeat: null, retry: null, dirty: false, failures: 0 };
+      p = { turning: false, again: false, batched: 0, batch: null, heartbeat: null, retry: null, dirty: false, failures: 0, waiting: false };
       pumps.set(runId, p);
       const beat = () => {
         if (disposed || !pumps.has(runId)) return;
@@ -225,11 +241,32 @@ export function createPump(deps: PumpDeps): Pump {
     pumps.delete(runId);
   };
 
-  async function threadFor(run: Run): Promise<{ threadId: string; first: boolean }> {
-    if (run.threadId) return { threadId: run.threadId, first: false };
+  /** The run's thread: a new one for its first turn, or to move it to another brain. */
+  async function threadFor(run: Run, fresh: boolean): Promise<{ threadId: string; first: boolean }> {
+    if (run.threadId && !fresh) return { threadId: run.threadId, first: false };
     const t = await engine.newThread(ORCHESTRATOR_MODE.id, `Run: ${cut(run.brief.replace(/\s+/g, " "), 60)}`);
     await store.setThread(run.id, t.id);
-    return { threadId: t.id, first: true };
+    return { threadId: t.id, first: !run.threadId };
+  }
+
+  /** The subscription is the brain but past the pause line: wake when it resets. */
+  async function waitFor(runId: string, c: RunBrainChoice & { wait: { why: string; until: number } }) {
+    const p = pumpOf(runId);
+    p.retry?.();
+    p.retry = later(Math.max(60_000, c.wait.until - now()), () => {
+      p.retry = null;
+      void wake(runId);
+    });
+    if (p.waiting) return;
+    p.waiting = true;
+    await store
+      .post({
+        runId,
+        kind: "brain",
+        author: "system",
+        body: `The orchestrator waits for your subscription (${c.wait.why}): it thinks there because ${c.why}. It picks up at ${clock(c.wait.until)}; nothing is lost.`,
+      })
+      .catch(() => {});
   }
 
   async function failed(runId: string, why: string) {
@@ -264,10 +301,28 @@ export function createPump(deps: PumpDeps): Pump {
     try {
       const events = (await store.inbox(runId)).filter((e) => e.dir === "in" && e.handled === null);
       if (!events.length && !heartbeat) return;
-      const { threadId, first } = await threadFor(run);
+      const choice: RunBrainChoice = deps.brain ? await deps.brain(run) : { backend: "api", why: "" };
+      if (choice.wait) return await waitFor(runId, { ...choice, wait: choice.wait });
+      p.waiting = false;
+      // A run whose thread predates the brain's record thinks on the API.
+      const was = store.settings(runId).brainNow ?? (run.threadId ? "api" : null);
+      const moving = was !== null && was !== choice.backend;
+      const { threadId, first } = await threadFor(run, moving);
+      if (was !== choice.backend || store.settings(runId).brainNow === null) await store.setSettings(runId, { brainNow: choice.backend });
+      if (moving || (first && choice.backend === "subscription"))
+        await store.post({ runId, kind: "brain", author: "system", body: runSwitchPost(choice, first) }).catch(() => {});
       const [tasks, decisions] = await Promise.all([store.tasks(runId), store.decisions(runId, false)]);
       const parts: string[] = [];
       if (first) parts.push(openingText(run, await deps.project(run).catch(() => null)));
+      else if (moving) {
+        const [project, posts, notebook] = await Promise.all([
+          deps.project(run).catch(() => null),
+          store.posts(runId, null, BRIEFING_POSTS),
+          (deps.notebook?.(runId) ?? Promise.resolve(null)).catch(() => null),
+        ]);
+        const where = choice.backend === "subscription" ? "your thinking moved to the user's Claude subscription" : "your thinking moved back to the API";
+        parts.push(briefingText(run, project, { tasks, decisions, posts, notebook }, `${where} (${choice.why})`));
+      }
       for (const e of events) parts.push(eventText(e, tasks, decisions));
       if (!events.length) {
         const live = tasks.filter((t) => t.state === "running" || t.state === "blocked" || t.state === "landing").length;
@@ -292,7 +347,7 @@ export function createPump(deps: PumpDeps): Pump {
       }
       if (error === null) {
         if (events.length) await store.handled(runId, events.map((e) => e.id));
-        await store.log(runId, "turn", { events: events.map((e) => e.id), heartbeat, effort }).catch(() => {});
+        await store.log(runId, "turn", { events: events.map((e) => e.id), heartbeat, effort, brain: choice.backend, ...(moving && { moved: true }) }).catch(() => {});
         p.failures = 0;
         p.dirty = false;
       }

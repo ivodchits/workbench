@@ -28,6 +28,7 @@ import {
 import { DEFAULT_SETTINGS, runSettings, type RunSettings } from "../../autonomous/settings";
 import { leaveAutoMode } from "../../state/autoMode";
 import { flash } from "../../util/flash";
+import BrainChip from "./BrainChip";
 import RunComposer from "./RunComposer";
 
 interface Props {
@@ -266,6 +267,7 @@ function RunRoom({ run, snapshot, onBack }: { run: Run; snapshot: RunSnapshot | 
           {settings.model} · {settings.effort} · ${run.spentUsd.toFixed(2)}
           {settings.ignoreLimits ? " · ignoring limits" : ""}
         </span>
+        <BrainChip run={run} settings={settings} readOnly={readOnly} />
         {!readOnly && (
           <>
             {run.state === "paused" ? (

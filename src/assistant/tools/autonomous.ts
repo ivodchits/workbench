@@ -8,7 +8,7 @@
 // - **Reading:** run_state, worker_digest, read_worker_tail, read_project_file,
 //   search_project, git_log.
 // - **You:** ask_user, post, note.
-// - **The run:** finish_run.
+// - **The run:** finish_run, set_brain (AM3.2: on your words only).
 //
 // They run on the orchestrators' own engine, whose registry holds nothing else,
 // and find their run by the thread they're called from. Every one runs without a
@@ -174,6 +174,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
           .map((t) => ({ task: t.id, session: t.session, phase: sessions.find((s) => s.id === t.session)?.phase ?? "gone", shepherd: host.autopilot.get(t.session!)?.state ?? "none" })),
         openDecisions: open.map((d) => decisionLine(d, now())),
         spend: { run: Math.round(run.spentUsd * 100) / 100, today: today === null ? null : Math.round(today * 100) / 100, dailyCap: settings.dailyCapUsd },
+        brain: { setting: settings.brain, thinkingOn: settings.brainNow ?? "api" },
       };
     },
   });
@@ -599,6 +600,36 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     },
   });
 
+  const setBrain = defineTool({
+    name: "set_brain",
+    description:
+      "Set where you think, only when the user's own message asks for it (\"keep using the API\", \"switch to the subscription\", \"back to the usual\"). api: stay on the API past the daily cap (Duck's monthly budget still ends it). subscription: move to the user's Claude subscription now, under the cap too. auto: the daily cap's rule (API until the cap, then the subscription until midnight). It holds until they change it or the run ends, and takes effect from your next turn, in a new thread briefed from the run's record. Quote their words.",
+    schema: z.object({
+      brain: z.enum(["auto", "api", "subscription"]),
+      user_words: z.string().min(1).max(500).describe("The user's words asking for it, quoted from their message in this turn."),
+    }),
+    tier: "reversible",
+    async run({ brain, user_words }, ctx) {
+      const run = runOf(host, ctx.threadId);
+      const flat = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
+      const quote = flat(user_words);
+      const theirs = (await store.inbox(run.id)).filter(
+        (e) => e.dir === "in" && e.handled === null && (e.kind === "message" || e.kind === "brief" || (e.kind === "answer" && (e.data as { by?: string } | null)?.by === "you")),
+      );
+      const said = theirs.some((e) => {
+        const d = (e.data ?? {}) as { text?: unknown; answer?: unknown };
+        return flat(String(d.text ?? d.answer ?? "")).includes(quote);
+      });
+      if (!said) throw new Error("set_brain follows the user's own words only: quote them from their message in this turn's events.");
+      const before = store.settings(run.id).brain;
+      if (before === brain) return { brain, changed: false };
+      await store.setSettings(run.id, { brain });
+      const what = { auto: "the daily cap's rule", api: "the API, past the daily cap too", subscription: "your subscription" }[brain];
+      await store.post({ runId: run.id, kind: "brain", author: "system", body: `The orchestrator's brain is set to ${what}, as you asked. It holds until you change it or the run ends; a move happens from its next turn.` });
+      return { brain, changed: true, from: before };
+    },
+  });
+
   return [
     runState,
     addTask,
@@ -620,5 +651,6 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     postTool,
     note,
     finishRun,
+    setBrain,
   ] as ToolDef[];
 }

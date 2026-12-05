@@ -70,3 +70,55 @@ export function creditsGone(e: unknown): boolean {
   const msg = e instanceof Error ? e.message : String(e);
   return /credit balance is too low/i.test(msg);
 }
+
+// ── an autonomous run's orchestrator (AM3.2) ────────────────────────────────
+
+/** An autonomous run's brain setting: the daily cap's rule, or held on one. */
+export type RunBrainSetting = "auto" | "api" | "subscription";
+
+export interface RunBrainChoice extends BackendChoice {
+  /** The subscription is the brain but it's past the run's pause line: the
+   *  orchestrator waits until `until` (ms), saying why. */
+  wait?: { why: string; until: number };
+}
+
+const usd = (n: number) => `$${n.toFixed(2)}`;
+const usd0 = (n: number) => (Number.isInteger(n) ? `$${n}` : usd(n));
+
+/**
+ * Where a run's orchestrator thinks its next turn (autonomous plan, "The daily
+ * cap"). `auto`: the API until the day's autonomous spend reaches the cap, then
+ * the subscription until local midnight (the ledger's day). `api` stays past the
+ * cap and `subscription` goes now, until you change it or the run ends. Duck's
+ * monthly cap is the hard stop for the API whatever the setting: the proxy
+ * refuses, so the subscription takes it.
+ */
+export function pickRunBrain(i: {
+  brain: RunBrainSetting;
+  /** Today's autonomous spend, every run's. */
+  spentUsd: number;
+  capUsd: number;
+  /** Duck's monthly budget is spent. */
+  monthCapped: boolean;
+  /** The subscription is past the run's pause line (null: it has room). */
+  full: { why: string; until: number } | null;
+}): RunBrainChoice {
+  let c: BackendChoice;
+  if (i.monthCapped && i.brain !== "subscription")
+    c = { backend: "subscription", why: "Duck's monthly API budget is spent" };
+  else if (i.brain === "api") c = { backend: "api", why: "you set it to stay on the API" };
+  else if (i.brain === "subscription") c = { backend: "subscription", why: "you set it to think on your subscription" };
+  else if (i.spentUsd >= i.capUsd)
+    c = { backend: "subscription", why: `today's autonomous spend (${usd(i.spentUsd)}) reached the ${usd0(i.capUsd)} daily cap` };
+  else c = { backend: "api", why: `today's autonomous spend (${usd(i.spentUsd)}) is under the ${usd0(i.capUsd)} daily cap` };
+  if (c.backend === "subscription" && i.full) return { ...c, wait: i.full };
+  return c;
+}
+
+/** The feed's post when the orchestrator moves between brains. */
+export function runSwitchPost(c: BackendChoice, first: boolean): string {
+  if (first) return c.backend === "subscription" ? `The orchestrator starts on your subscription: ${c.why}.` : `The orchestrator starts on the API: ${c.why}.`;
+  return c.backend === "subscription"
+    ? `The orchestrator moved to your subscription: ${c.why}. It picked up from the run's record.`
+    : `The orchestrator is back on the API: ${c.why}. It picked up from the run's record.`;
+}

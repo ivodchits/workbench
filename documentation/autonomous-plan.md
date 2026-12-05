@@ -1,6 +1,6 @@
 # Autonomous mode — Design and Development Plan
 
-> **Status: design agreed (2026-12-05); AM1.1–AM3.1 built (2026-12-05).** The three big
+> **Status: design agreed (2026-12-05); AM1.1–AM3.2 built (2026-12-05).** The three big
 > questions are settled (see "Settled decisions"). The proposed defaults stand unless
 > changed.
 
@@ -743,6 +743,46 @@ unless changed.
     midnight
 
   Live: one switch in a real run, with its tools working over `/duck/mcp`.
+- **Built (2026-12-05):**
+  - **The pick** (`pickRunBrain` in `brain/policy.ts`), before every turn: `auto` is
+    the API while the day's autonomous spend (the ledger's, every run's) is under
+    the run's cap, and the subscription from the cap until local midnight; `api`
+    and `subscription` hold. Duck's monthly cap (the proxy's `capReached`) sends
+    any setting but `subscription` to the subscription. Where the current thread
+    thinks is kept on the run (`brainNow`, a setting only the run sets: the view,
+    the phone and the feed can't).
+  - **The switch** (`pump.ts`, `rotation.ts`): a pick unlike the thread's brain
+    starts a new thread (the old one goes to `pastThreads`), whose first message
+    is a briefing built by code from the record (the brief verbatim, the terms,
+    the board with where each task's work is, the open decisions, the feed's
+    latest 30 posts with your words fenced, the notebook, the docs index), then
+    the events. The turn in progress always ends where it began. Each switch is a
+    `brain` post saying why, as is a first turn on the subscription. AM5.1 adds
+    the refresh at the threshold, the handoff note and `search_run` to this path.
+  - **The subscription brain:** the orchestrators' engine gets its own brain host
+    and an engine hook (`backendFor`) that puts a thread on the brain its run
+    recorded, started as Opus at the mode's effort with a prompt that says it's
+    the run's orchestrator (`BrainRole`). Each engine now answers only its own
+    brains' tool calls (two were listening). Each brain process gets its own
+    prompt file (`duck-brain-prompts/<thread>-<gen>.md`, removed when it exits):
+    two brains starting at once used to share one.
+  - **Its limits:** past the run's pause line (90% of the 5-hour window or 85% of
+    the week; 95% of either when the limits are ignored, `limits.ts`) the
+    subscription brain waits: one post with the reset time, events kept, woken
+    when the window resets. The run-wide pause at that line comes with AM5.2.
+  - **The override:** `set_brain` (only when the quote is from your message in
+    that turn's events; a post says it's set) and the header's brain chip ("API
+    · $3.20 of $7" or "subscription", held or not, with a menu). `run_state`
+    shows the setting and where it thinks.
+  - Checked: with a fake ledger, crossing the cap moves the next turn to a
+    subscription thread with the briefing, whose `post` call runs over the fake
+    MCP; midnight moves it back; "keep using the API" holds past the cap until
+    Duck's month is spent; "switch to the subscription" holds past midnight;
+    `set_brain` refuses words that aren't yours; the pause line waits and picks
+    up at the reset. Unit tests for the pick, the briefing, the pause line and the
+    run's own settings. The dev app boots with Duck's core and both brain hosts.
+  - **Live test owed:** one switch in a real run (M3's first real run in the app),
+    its tools over `/duck/mcp`.
 
 ## Phase AM4 — Your half
 
@@ -902,7 +942,7 @@ unless changed.
 - [x] AM2.2 Shepherds
 - [x] AM2.3 Landing (live test owed: real workers, with AM3.1)
 - [x] AM3.1 The orchestrator thread (live test owed: a real run on a scratch repo, with AM2.1's and AM2.3's)
-- [ ] AM3.2 The daily cap and the brain switch
+- [x] AM3.2 The daily cap and the brain switch (live test owed: one switch in a real run, its tools over `/duck/mcp`)
 - [ ] AM4.1 The decision panel
 - [ ] AM4.2 The feed and the composer
 - [ ] AM5.1 The ledger and rotation
