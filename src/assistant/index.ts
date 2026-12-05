@@ -126,6 +126,8 @@ import { createShepherdSink, routeWorkerMedia } from "../autonomous/shepherd";
 import { createLander } from "../autonomous/landing";
 import { autoFileAppend, autoFileList, autoFileRead, autoFileWrite } from "../ipc/autonomous";
 import { recordTranscripts, runHistory, type RunHistory } from "../autonomous/history";
+import { decisionPush, pushDecisions } from "../autonomous/phone";
+import { remotePushRun } from "../ipc/remote";
 import { mediaInfo, onMediaShown } from "../ipc/media";
 import { createConfig, ipcConfigStore } from "./config";
 import { createMemoryHost, type TidyReport } from "./memory";
@@ -1918,6 +1920,13 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
   scope.add(startPermissionAnswers(runStore, localPort));
   // Each worker's transcript is kept on its run, for its history (AM6.1).
   scope.add(recordTranscripts(runStore, (id) => localPort.listSessions().find((x) => x.id === id)?.transcript ?? null));
+  // Every new decision is pushed to the phones (AM6.2, settled decision 6).
+  scope.add(
+    pushDecisions(runStore, (d, run) => {
+      const { title, body } = decisionPush(d, localPort.listProjects().find((p) => p.id === run.projectId)?.name ?? null);
+      void remotePushRun(run.projectId, d.id, title, body).catch(() => {});
+    }),
+  );
   // What a run's worker shows goes to its run (AM2.2).
   const offMedia = onMediaShown((instanceId, ids) => {
     void mediaInfo(ids)

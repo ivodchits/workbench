@@ -269,6 +269,17 @@ pub fn remote_push_send(app: AppHandle, instance_id: String, title: String, body
     send_all(&app, json!({ "title": title, "body": body, "instanceId": instance_id, "tag": instance_id }));
 }
 
+/// Push a decision an autonomous run waits on (autonomous plan AM6.2, settled
+/// decision 6). Tapping it opens that project's run screen; a tag per decision.
+#[tauri::command]
+pub fn remote_push_run(app: AppHandle, project_id: String, decision_id: String, title: String, body: String) {
+    send_all(&app, run_payload(&project_id, &decision_id, &title, &body));
+}
+
+fn run_payload(project_id: &str, decision_id: &str, title: &str, body: &str) -> serde_json::Value {
+    json!({ "title": title, "body": body, "projectId": project_id, "tag": format!("auto-{decision_id}") })
+}
+
 /// How many devices would get a push (the desktop menu's line).
 #[tauri::command]
 pub fn remote_push_count(app: AppHandle) -> usize {
@@ -458,6 +469,15 @@ mod tests {
 
     fn b64(s: &str) -> Vec<u8> {
         B64.decode(s).unwrap()
+    }
+
+    #[test]
+    fn a_run_decision_push_opens_its_project_and_is_tagged_by_decision() {
+        let p = run_payload("p1", "d42", "● needs you · Workbench run", "Keep the old format?");
+        assert_eq!(p["projectId"], "p1");
+        assert_eq!(p["tag"], "auto-d42");
+        assert_eq!(p["body"], "Keep the old format?");
+        assert!(p.get("instanceId").is_none() && p.get("threadId").is_none());
     }
 
     /// RFC 8291 appendix A: the worked example, byte for byte.

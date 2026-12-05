@@ -20,18 +20,9 @@ import "../../theme/transcript.css";
 import { answerDecision } from "../../autonomous/client";
 import type { Decision, Run, Task } from "../../ipc/autonomous";
 import { useRegistry } from "../../state/registry";
-import { ALL_TAB, decisionTabs, minutesWords, RUN_TAB } from "./decisionView";
+import { clock, defaultMark, dueWords, KIND_WORD, minutesWords, whoWaits } from "../../autonomous/decisionWords";
+import { ALL_TAB, decisionTabs, RUN_TAB } from "./decisionView";
 import RunMedia from "./RunMedia";
-
-
-const KIND_WORD: Record<Decision["kind"], string> = {
-  worker_question: "a worker asks",
-  ask: "the orchestrator asks",
-  next_task: "the next task",
-  overrule_followup: "the started work",
-  permission: "permission",
-  landing: "landing",
-};
 
 /** Re-render every `ms` (the waiting times and countdowns). */
 function useTick(ms: number): number {
@@ -42,8 +33,6 @@ function useTick(ms: number): number {
   }, [ms]);
   return t;
 }
-
-const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
 export default function DecisionPanel({ run, decisions, tasks, readOnly }: { run: Run; decisions: Decision[]; tasks: Task[]; readOnly: boolean }) {
   const [tab, setTab] = useState(ALL_TAB);
@@ -104,17 +93,9 @@ function DecisionCard({ d, run, task, now, readOnly }: { d: Decision; run: Run; 
     return () => clearTimeout(t);
   }, [sent]);
 
-  const started = d.kind === "next_task";
   const waiting = now - d.created;
-  const who = d.kind === "worker_question" || d.kind === "permission" ? (worker ? `${worker.title} waits` : "the worker waits") : "waiting";
-  const due =
-    d.due !== null && d.defaultOption
-      ? run.state === "paused"
-        ? `"${d.defaultOption}" by itself once the run continues`
-        : d.due > now
-          ? `"${d.defaultOption}" by itself at ${clock(d.due)}, in ${minutesWords(d.due - now)}`
-          : `"${d.defaultOption}" by itself now`
-      : null;
+  const who = whoWaits(d, worker?.title);
+  const due = dueWords(d, run.state, now);
 
   return (
     <div className="wb-auto-card">
@@ -140,7 +121,7 @@ function DecisionCard({ d, run, task, now, readOnly }: { d: Decision; run: Run; 
             title={o.description}
           >
             {o.label}
-            {d.defaultOption === o.label && <span style={{ color: "var(--wb-textFaint)" }}>{started ? " · started" : " · default"}</span>}
+            {d.defaultOption === o.label && <span style={{ color: "var(--wb-textFaint)" }}>{` · ${defaultMark(d)}`}</span>}
           </button>
         ))}
       </div>

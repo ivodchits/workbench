@@ -462,6 +462,7 @@ pub fn run() {
             remote::remote_set_public,
             remote::remote_qr_svg,
             remote::push::remote_push_send,
+            remote::push::remote_push_run,
             remote::push::remote_push_count,
             remote::assistant::assistant_remote_emit,
             remote::assistant::assistant_remote_conns,

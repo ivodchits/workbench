@@ -9,13 +9,7 @@ import type { MediaRef } from "../../transcript/media";
 export const RUN_TAB = "run";
 export const ALL_TAB = "all";
 
-export function minutesWords(ms: number): string {
-  const m = Math.max(0, Math.round(ms / 60_000));
-  if (m < 1) return "under a minute";
-  if (m < 60) return `${m} min`;
-  const h = Math.floor(m / 60);
-  return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
-}
+export { minutesWords } from "../../autonomous/decisionWords";
 
 /** The tabs, in the board's order: all, the tasks with open decisions, the run. */
 export function decisionTabs(decisions: readonly Decision[], tasks: readonly Task[]): { id: string; label: string; count: number }[] {

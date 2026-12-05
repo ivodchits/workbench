@@ -160,6 +160,12 @@ export function remotePushSend(instanceId: string, title: string, body: string):
   return invoke("remote_push_send", { instanceId, title, body });
 }
 
+/** Push a decision an autonomous run waits on (AM6.2): tapping it opens the
+ *  project's run screen. */
+export function remotePushRun(projectId: string, decisionId: string, title: string, body: string): Promise<void> {
+  return invoke("remote_push_run", { projectId, decisionId, title, body });
+}
+
 /** How many phones get pushes. */
 export function remotePushCount(): Promise<number> {
   return invoke("remote_push_count");

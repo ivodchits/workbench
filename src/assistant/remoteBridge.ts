@@ -10,7 +10,9 @@
 //   with sockets already open (the webview reloaded) asks the server for them.
 // - What a phone may not do, over an address that may be public: change Duck's
 //   settings, loosen trust (rules, modes, the floor, resuming after a pause), run
-//   the replay, or delete a thread. It can pause trust.
+//   the replay, or delete a thread. It can pause trust. Of an autonomous run
+//   (AM6.2) it can read the screen, answer, post, Stop and Continue; starting a
+//   run, its settings and turning it off stay on the desktop.
 // - Its messages are stored as `phone`, or `phone-voice` when dictated: the names
 //   are fixed as for the desktop's voice, the reply is written to be heard, and
 //   the desktop doesn't speak it.
@@ -128,6 +130,18 @@ const Message = z.discriminatedUnion("type", [
   z.object({ type: z.literal("dnd"), until: z.number().int().positive().nullable() }),
   z.object({ type: z.literal("drawing.get"), drawingId: id }),
   z.object({ type: z.literal("canvas"), drawingId: id.nullable() }),
+  // A run's screen (autonomous plan AM6.2).
+  z.object({ type: z.literal("auto.open"), runId: id }),
+  z.object({ type: z.literal("auto.posts"), runId: id, before: z.number().int().positive(), limit: z.number().int().min(1).max(200) }),
+  z.object({
+    type: z.literal("auto.say"),
+    runId: id,
+    text: z.string().trim().max(TEXT_MAX),
+    replyTo: z.number().int().positive().nullable().optional(),
+    attachments: z.array(id).max(MAX_ATTACHMENTS).optional(),
+  }),
+  z.object({ type: z.literal("auto.answer"), decisionId: id, answer: z.string().trim().min(1).max(TEXT_MAX) }),
+  z.object({ type: z.literal("auto.act"), runId: id, action: z.enum(["stop", "continue"]) }),
 ]);
 
 /** What the office may not send: it's no host, and it uploads nothing. */
@@ -197,6 +211,19 @@ export function parseRemote(
       return { type: "trust.pause", paused: true };
     case "canvas":
       return { type: "canvas", surface: office ? "desktop" : "phone", drawingId: m.drawingId };
+    case "auto.say": {
+      // Only files uploaded here, with the desktop's own record of each.
+      const files = (m.attachments ?? []).map(file);
+      if (!m.text && !files.length) return "an empty message";
+      if (files.some((f) => !f?.path)) return "a file in this message wasn't uploaded here: attach it again";
+      return {
+        type: "auto.say",
+        runId: m.runId,
+        text: m.text,
+        replyTo: m.replyTo ?? null,
+        ...(files.length && { media: files.map((f) => ({ ...f!, path: f!.path! })) }),
+      };
+    }
     default:
       return m;
   }

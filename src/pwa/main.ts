@@ -16,6 +16,7 @@
 import "@xterm/xterm/css/xterm.css";
 import "./style.css";
 
+import { initAutonomous, openRun, takeLaunchRun } from "./autonomous";
 import { initConsole, openConsole, updateConsole } from "./console";
 import { initDashboard } from "./dashboard";
 import { $ } from "./dom";
@@ -124,6 +125,10 @@ async function showApp(): Promise<void> {
   const notes = initNotes();
   initPush((id) => openConsole(id));
   initDuck({ console: (id) => openConsole(id), refused: lostAccess });
+  const runs = initAutonomous({ refused: lostAccess });
+  // Opened by tapping a decision's push (AM6.2): that project's run screen.
+  const runLaunch = takeLaunchRun();
+  if (runLaunch) openRun(runLaunch);
   // Opened by tapping a push about a card Duck waits on (step R2), by an app
   // shortcut or a share (R3), or plainly with Duck as the start view.
   const duckThread = takeLaunchThread();
@@ -137,6 +142,7 @@ async function showApp(): Promise<void> {
     dashboard(snap);
     newSession(snap);
     notes.snapshot(snap);
+    runs(snap);
     // Another machine's snapshot has its own Duck's threads, not the main's.
     if (showsDuck()) noteDuckThreads(snap.duckThreads);
     updateConsole();

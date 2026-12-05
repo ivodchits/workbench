@@ -53,6 +53,37 @@ describe("parseRemote", () => {
     expect(parseRemote({ type: "turn.files", threadId: "t1", attachments: ["b".repeat(32)] }, fix, file)).toMatch(/wasn't uploaded here/);
     expect(typeof parseRemote({ type: "turn.files", threadId: "t1", attachments: [] }, fix, file)).toBe("string");
   });
+
+  it("lets a phone read a run, answer, post with its files, Stop and Continue, and nothing more (AM6.2)", () => {
+    const ref = { id: "a".repeat(32), name: "shot.png", mime: "image/png", size: 3, path: "C:/att/shot.png" };
+    const file = (id: string) => (id === ref.id ? ref : undefined);
+    expect(parseRemote({ type: "auto.open", runId: "r1" }, fix)).toEqual({ type: "auto.open", runId: "r1" });
+    expect(parseRemote({ type: "auto.posts", runId: "r1", before: 40, limit: 100 }, fix)).toEqual({ type: "auto.posts", runId: "r1", before: 40, limit: 100 });
+    expect(parseRemote({ type: "auto.answer", decisionId: "d1", answer: " no " }, fix)).toEqual({ type: "auto.answer", decisionId: "d1", answer: "no" });
+    expect(parseRemote({ type: "auto.say", runId: "r1", text: " not that way ", replyTo: 7, attachments: [ref.id] }, fix, file)).toEqual({
+      type: "auto.say",
+      runId: "r1",
+      text: "not that way",
+      replyTo: 7,
+      media: [ref],
+    });
+    expect(parseRemote({ type: "auto.say", runId: "r1", text: "hi" }, fix)).toEqual({ type: "auto.say", runId: "r1", text: "hi", replyTo: null });
+    // A file that wasn't uploaded here, or nothing at all, is refused.
+    expect(parseRemote({ type: "auto.say", runId: "r1", text: "", attachments: ["b".repeat(32)] }, fix, file)).toMatch(/wasn't uploaded here/);
+    expect(parseRemote({ type: "auto.say", runId: "r1", text: "  " }, fix)).toBe("an empty message");
+    expect(parseRemote({ type: "auto.answer", decisionId: "d1", answer: "  " }, fix)).toMatch(/can't be sent from the phone/);
+    expect(parseRemote({ type: "auto.act", runId: "r1", action: "stop" }, fix)).toEqual({ type: "auto.act", runId: "r1", action: "stop" });
+    expect(parseRemote({ type: "auto.act", runId: "r1", action: "continue" }, fix)).toEqual({ type: "auto.act", runId: "r1", action: "continue" });
+    // Starting a run, its settings and turning it off stay on the desktop.
+    for (const m of [
+      { type: "auto.act", runId: "r1", action: "off" },
+      { type: "auto.act", runId: "r1", action: "finish" },
+      { type: "auto.start", projectId: "p1", brief: "x", stopWhenDone: true },
+      { type: "auto.settings", runId: "r1", settings: { brain: "api" } },
+      { type: "auto.history", runId: "r1" },
+    ])
+      expect(parseRemote(m, fix)).toMatch(/can't be sent from the phone/);
+  });
 });
 
 function harness(over: Partial<BridgeDeps> = {}) {

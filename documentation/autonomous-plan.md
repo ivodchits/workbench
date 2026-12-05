@@ -1,6 +1,6 @@
 # Autonomous mode — Design and Development Plan
 
-> **Status: design agreed (2026-12-05); AM1.1–AM6.1 built (2026-12-05).** The three big
+> **Status: design agreed (2026-12-05); AM1.1–AM6.2 built (2026-12-05).** The three big
 > questions are settled (see "Settled decisions"). The proposed defaults stand unless
 > changed.
 
@@ -1305,6 +1305,70 @@ unless changed.
   - A queued task is moved to another machine from the phone, and the run's board
     shows it.
   - Live test owed: the phone.
+- **Built (2026-12-05):**
+  - **The screen** (`src/pwa/autonomous.ts`): a full-screen overlay with Decide or
+    Feed, one at a time, and a switch whose buttons carry the open decisions and
+    the posts you haven't read.
+    - **Decide:** the desktop's cards. Each has:
+      - its kind and task, and who waits and for how long;
+      - the question and its context, and what the worker showed (tap to view, or
+        to save);
+      - the options with the default marked ("started" for a next task), and the
+        options' descriptions;
+      - when the default applies by itself;
+      - your own answer.
+
+      An answered card holds until the run closes it, here or anywhere; after 5 s
+      without that it's live again.
+    - **Feed:** the posts, with their tags, tasks and times; replies quote their
+      post; older posts come a page at a time. Each post has reply, or overrule for
+      a decision the run made. The composer sends to the run's inbox, with files (📎)
+      uploaded first as Duck's are.
+    - **Header:** the run's state, Stop or Continue, and the link.
+  - **The way in:**
+    - the dashboard's runs bar: one line per live run, with its project, state,
+      decisions, tasks and new posts;
+    - a tapped decision push (`#auto=<project>`, or the service worker's
+      `open-auto`).
+  - **Changed from the plan:** the plan reached the screen from the dashboard's
+    project label. The dashboard has no project labels, only session cards, so the
+    runs bar stands in for them.
+  - **The link:** the screen opens its own Duck socket while it's on and the page
+    is in front, and speaks `auto.open`, `auto.posts`, `auto.say`, `auto.answer` and
+    `auto.act`.
+    - `remoteBridge.ts` lets those through, with Stop and Continue only.
+    - Starting a run, its settings, Turn Off and history stay on the desktop.
+    - A post's files must be ones uploaded on that socket.
+  - **The snapshot's run summary:** `runs` (`RemoteRun`, from `autonomous/phone.ts`
+    in `RemoteMirror`): each live run's state, title, open decisions, tasks working,
+    waiting and landed, and its newest post.
+  - **A push for every new decision** (settled decision 6): `pushDecisions` on the
+    run store, once per decision as it's put. It's titled
+    "● needs you · <project> run", the body is the question, and it's tagged by
+    decision (`remote_push_run`).
+  - **Shared with the desktop:** the cards' words (`autonomous/decisionWords.ts`:
+    the kind, who waits, when the default applies, the default's mark), so the
+    phone says what the panel says.
+  - **Moved to AM6.4:** each task's machine on the phone, and the machine menu.
+    Tasks have no machine until AM6.4. Its "Setting it" bullet covers the phone too.
+  - **Checked by tests:**
+    - the screen on the page's own markup over a fake socket: opened from the runs
+      bar; a decision answered once, its card held, then gone when the run closes
+      it; the run's decision overruled from the feed with the quote; your post
+      coming back; Stop; a refusal said; closing drops the socket; and the push's
+      `#auto=` way in;
+    - the screen's state from Duck's frames: snapshot, decisions leaving, posts
+      once, older pages, other runs' events left alone;
+    - the summary, and the push: once per decision, not after it closes, and not
+      once stopped;
+    - the bridge: what a phone may and may not send of a run, and files only if
+      uploaded there;
+    - the push's payload (Rust).
+  - **Seen:** the built page in headless Edge at phone size, with a fake desktop
+    behind it: the runs bar, Decide and Feed.
+  - **Live test owed:** on the phone (or the emulator) against a real run: answer
+    a decision, post a reply with a picture, Stop and Continue, and a decision's
+    push opening the run.
 
 ### Step AM6.3 — Duck knows
 - **Goal:** Duck can tell you about a run and pass things into it.
@@ -1359,6 +1423,9 @@ unless changed.
     machine.
   - **Shown:** `@machine` beside a task's title (feed, cards, rail divider), the
     machine in its start post, and "waits for the laptop" while it waits.
+  - **The phone (from AM6.2):** each task's machine on the phone's cards and posts,
+    and the machine menu there for a task that hasn't started. On the phone, move
+    a queued task to another machine; the run's board shows it.
   - **History (from AM6.1):** each task's machine on the history board, and the
     machine of each unlanded task in the final report (`workLeft`) and the board's
     "its work is on …" line.
@@ -1442,7 +1509,7 @@ unless changed.
 - [x] AM5.2 Keeping busy (live test owed: the one-minute rule, Stop/Continue with a correction, the finish, the throttle under real limits)
 - [x] AM5.3 Improvement sessions (live test owed: a real review judged, and a passing fix built and landed)
 - [x] AM6.1 History (live test owed: a finished run opened after a restart, a closed worker's transcript, a deleted picture; the machine column moved to AM6.4)
-- [ ] AM6.2 The phone
+- [x] AM6.2 The phone (live test owed: the phone against a real run; the machine menu moved to AM6.4)
 - [ ] AM6.3 Duck knows
 - [ ] AM6.4 Tasks on other machines (default: the machine where the mode was turned on)
 - [ ] AM7.1 A first run on a small project

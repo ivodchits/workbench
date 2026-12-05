@@ -140,6 +140,24 @@ export interface RemoteCreated {
   message: string | null;
 }
 
+/** A project's live autonomous run, as the phone's dashboard shows it (autonomous
+ *  plan AM6.2): enough to say how it stands and open its screen. */
+export interface RemoteRun {
+  id: string;
+  projectId: string;
+  state: "running" | "paused" | "finishing";
+  /** The brief's first line, cut short. */
+  title: string;
+  /** Decisions waiting on you. */
+  decisions: number;
+  /** Tasks being worked on (running, blocked or landing), waiting, and landed. */
+  working: number;
+  queued: number;
+  landed: number;
+  /** The newest post's id, for the phone's unread count; 0 before any. */
+  lastPost: number;
+}
+
 /** The whole state pushed to the phone on connect and on every change. */
 export interface RemoteSnapshot {
   /** Epoch seconds. */
@@ -154,6 +172,8 @@ export interface RemoteSnapshot {
    *  dot on its Duck button while Duck's own socket is closed; absent from older
    *  desktops. */
   duckThreads?: { id: string; updated: number; seen?: number; news?: number }[];
+  /** The live autonomous runs (AM6.2); absent from older desktops. */
+  runs?: RemoteRun[];
 }
 
 /** The action set a remote client can drive (design §11 "Expose:"). */
@@ -322,7 +342,20 @@ export type RemoteDuckMessage =
    *  `GET /api/assistant/image/{id}/{name}`. */
   | { type: "drawing.get"; drawingId: string }
   /** The drawing the phone's viewer shows (null: closed): its worker stays warm. */
-  | { type: "canvas"; drawingId: string | null };
+  | { type: "canvas"; drawingId: string | null }
+  // Autonomous mode (AM6.2): a run's screen. Settings, starting a run and turning
+  // one off stay on the desktop.
+  /** A run's board, open decisions and newest posts; answered with `auto.snapshot`. */
+  | { type: "auto.open"; runId: string }
+  /** Older posts, before post `before`; answered with `auto.posts`. */
+  | { type: "auto.posts"; runId: string; before: number; limit: number }
+  /** Your message to a run, or your reply to one of its posts; files uploaded
+   *  first (`attach.chunk`), by the ids `attached` gave. */
+  | { type: "auto.say"; runId: string; text: string; replyTo?: number | null; attachments?: string[] }
+  /** Your answer to a decision: an option's label or your own words. */
+  | { type: "auto.answer"; decisionId: string; answer: string }
+  /** Stop or Continue. */
+  | { type: "auto.act"; runId: string; action: "stop" | "continue" };
 
 /** What a phone host sends besides Duck messages (steps H1, H5): its `hello` and
  *  results, and Done or Snooze tapped on a reminder its app rang; H7: what its

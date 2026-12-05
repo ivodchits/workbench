@@ -73,6 +73,11 @@
       <div id="filter" class="hidden">
         <button id="filterBtn" type="button">show only needs-you</button>
       </div>
+      <!-- Live autonomous runs (AM6.2): each opens its screen. -->
+      <div id="runs" class="hidden">
+        <div class="muted">autonomous</div>
+        <div id="runs-list"></div>
+      </div>
       <div id="list"></div>
       <!-- Projects with no session yet: start one there. -->
       <div id="unused" class="hidden">
@@ -91,6 +96,46 @@
         <button id="pushTestBtn" class="hidden" type="button">send a test notification</button>
         <button id="unpair">forget this device</button>
       </footer>
+    </div>
+
+    <!-- An autonomous run (AM6.2): Decide or Feed, one at a time. -->
+    <div id="auto-overlay" class="hidden">
+      <div id="auto-head">
+        <span id="auto-title" class="title">run</span>
+        <span id="auto-state"></span>
+        <span id="auto-conn"></span>
+        <button id="auto-act" class="hidden" type="button">stop</button>
+        <button id="auto-close" type="button" aria-label="close">✕</button>
+      </div>
+      <div id="auto-switch" role="tablist">
+        <button id="auto-show-decide" type="button" role="tab">decide</button>
+        <button id="auto-show-feed" type="button" role="tab">feed</button>
+      </div>
+      <div id="auto-status" role="status" aria-live="polite"></div>
+      <div id="auto-decide">
+        <div id="auto-decide-empty" class="muted hidden">nothing to decide right now</div>
+        <div id="auto-decide-list"></div>
+      </div>
+      <div id="auto-feed" class="hidden">
+        <div id="auto-feed-scroll">
+          <button id="auto-earlier" class="hidden" type="button">↑ earlier</button>
+          <div id="auto-feed-empty" class="muted hidden">nothing posted yet</div>
+          <div id="auto-feed-list"></div>
+        </div>
+      </div>
+      <div id="auto-dock" class="hidden">
+        <div id="auto-replybar" class="hidden">
+          <span id="auto-replyto"></span>
+          <button id="auto-reply-cancel" type="button" aria-label="cancel the reply">✕</button>
+        </div>
+        <div id="auto-staged" class="duck-files hidden"></div>
+        <div id="auto-compose">
+          <button id="auto-attach" type="button" aria-label="attach a file">📎</button>
+          <input id="auto-file" type="file" multiple hidden />
+          <textarea id="auto-text" rows="2" placeholder="message the run"></textarea>
+          <button id="auto-send" type="button">send</button>
+        </div>
+      </div>
     </div>
 
     <!-- One session's console, opened from its card: the transcript with a composer

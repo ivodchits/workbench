@@ -9,7 +9,8 @@
 // consoles (is it running?), account usage limits, the phone's own `create`
 // requests (step R7) and pending prompts (step R5) — and re-push on any
 // change. The office (office plan O0.3) adds each session's activity, Duck's
-// state and each project's latest commit time. Pushes are debounced to coalesce
+// state and each project's latest commit time, and AM6.2 the live autonomous
+// runs. Pushes are debounced to coalesce
 // the ~2 s token ticks; gated on the server actually running so we don't do
 // needless IPC while remote access is off (the default). Mounted once from
 // `App.tsx` (main window only).
@@ -44,6 +45,8 @@ import { useRemoteServer } from "../state/remoteServer";
 import { useCreated } from "../state/remoteCreate";
 import { useAlerts, useNotificationConfig } from "../state/notifications";
 import { contextWindowTokens } from "../util/format";
+import { useAutoState } from "../autonomous/client";
+import { runSummaries } from "../autonomous/phone";
 
 /** One push per this window, to coalesce bursts of token/status updates. */
 const PUSH_DEBOUNCE_MS = 250;
@@ -183,6 +186,10 @@ export default function RemoteMirror(): null {
   const duckThreadsKey = JSON.stringify(
     duckStore.threads.map((t) => ({ id: t.id, updated: t.updated, seen: t.seen, news: t.news })),
   );
+  // The live autonomous runs (AM6.2), as a string: a run's posts change often,
+  // its line on the phone seldom.
+  const auto = useAutoState();
+  const runsKey = JSON.stringify(runSummaries(auto.runs, auto.snapshots));
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The projects' git remotes (fleet plan F9.1), as their lookups finish.
   const remotesVersion = useGitRemotesVersion();
@@ -256,6 +263,7 @@ export default function RemoteMirror(): null {
         duck: JSON.parse(duckKey) as RemoteDuck,
         duckThreads: JSON.parse(duckThreadsKey) as { id: string; updated: number; seen?: number; news?: number }[],
         created: [...created],
+        runs: JSON.parse(runsKey) as RemoteSnapshot["runs"],
       };
       void remotePushSnapshot(JSON.stringify(snapshot)).catch(() => {});
     }, PUSH_DEBOUNCE_MS);
@@ -265,7 +273,7 @@ export default function RemoteMirror(): null {
         timer.current = null;
       }
     };
-  }, [running, registry, consoles, statuses, limits, alerts, notif, created, choices, commits, latest, duckKey, duckThreadsKey, remotesVersion]);
+  }, [running, registry, consoles, statuses, limits, alerts, notif, created, choices, commits, latest, duckKey, duckThreadsKey, remotesVersion, runsKey]);
 
   return null;
 }

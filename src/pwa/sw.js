@@ -117,6 +117,7 @@ async function takeShare(req) {
 // The desktop pushes on needs-you and escalation: { title, body, instanceId, tag }.
 // A tag per instance makes a newer push about the same card replace the older one.
 // Duck pushes when it waits for a yes or no (step R1): { title, body, threadId, tag }.
+// An autonomous run's decision (AM6.2): { title, body, projectId, tag }.
 // A reminder (step H4) adds `reminder: { id, token }`: Done and Snooze buttons,
 // which post the token back (the worker can't sign in; the token is the key).
 self.addEventListener("push", (event) => {
@@ -140,13 +141,18 @@ self.addEventListener("push", (event) => {
         ],
         requireInteraction: true,
       }),
-      data: { instanceId: data.instanceId || null, threadId: data.threadId || null, reminder: data.reminder || null },
+      data: {
+        instanceId: data.instanceId || null,
+        threadId: data.threadId || null,
+        projectId: data.projectId || null,
+        reminder: data.reminder || null,
+      },
     }),
   );
 });
 
-// Tapping a notification opens (or focuses) the dashboard on that instance, or Duck
-// on that thread.
+// Tapping a notification opens (or focuses) the dashboard on that instance, Duck on
+// that thread, or that project's run screen.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const data = event.notification.data || {};
@@ -156,16 +162,24 @@ self.addEventListener("notificationclick", (event) => {
   }
   const id = data.instanceId;
   const thread = data.threadId;
+  const project = data.projectId;
   const target = thread
     ? `/#duck=${encodeURIComponent(thread)}`
-    : id
-      ? `/#instance=${encodeURIComponent(id)}`
-      : "/";
+    : project
+      ? `/#auto=${encodeURIComponent(project)}`
+      : id
+        ? `/#instance=${encodeURIComponent(id)}`
+        : "/";
+  const message = thread
+    ? { type: "open-duck", threadId: thread }
+    : project
+      ? { type: "open-auto", projectId: project }
+      : { type: "open-instance", instanceId: id };
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((wins) => {
       for (const w of wins) {
         if (new URL(w.url).origin !== self.location.origin) continue;
-        w.postMessage(thread ? { type: "open-duck", threadId: thread } : { type: "open-instance", instanceId: id });
+        w.postMessage(message);
         return w.focus();
       }
       return self.clients.openWindow(target);
