@@ -64,6 +64,30 @@ export interface WorktreeEntry {
 }
 
 /** Every worktree of the project at `repoRoot`, its own folder first. */
+/** A run's worker slot made ready for a task (autonomous plan AM2.1). */
+export interface SlotResult {
+  path: string;
+  /** The task's branch, now checked out there. */
+  branch: string;
+  /** What the branch was reset to. */
+  base: string;
+  /** The worktree was made just now: the project's setup is still owed. */
+  created: boolean;
+}
+
+/** Make the slot `name` (a folder under `baseDir`, else the default worktree area)
+ *  ready for a task: `branch` checked out there, reset to `base` (the project
+ *  checkout's branch when omitted). Made when missing; refused when it has
+ *  uncommitted changes. Ignored files (builds, dependencies) stay. */
+export function prepareSlot(
+  repoRoot: string,
+  name: string,
+  branch: string,
+  opts: { baseDir?: string; base?: string } = {},
+): Promise<SlotResult> {
+  return invoke("prepare_slot", { repoRoot, baseDir: opts.baseDir ?? null, name, branch, base: opts.base ?? null });
+}
+
 export function listWorktrees(repoRoot: string): Promise<WorktreeEntry[]> {
   return invoke("list_worktrees", { repoRoot });
 }

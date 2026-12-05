@@ -22,6 +22,10 @@
 //
 // Questions and plans are T3's (`delegate.ts`); their needs-you waits on its hold
 // (`holdOther`).
+//
+// A prompt from an autonomous run's worker (autonomous plan AM2.1) is never
+// answered here, whatever the policy or the setting says: it is read for an
+// assessment, its menu is let show, and it goes to the run as a decision for you.
 
 import type { DecisionRow } from "../../ipc/assistant";
 import type { ChoiceRef, SessionContext, SessionRef, WorkbenchPort } from "../port";
@@ -57,6 +61,12 @@ export interface WatcherDeps {
   answering?: () => boolean;
   /** The hold for a question's or a plan's needs-you (T3's delegate watcher). */
   holdOther?: (instanceId: string) => Promise<boolean>;
+  /** Autonomous runs (AM2.1): which session is a run's worker, and where its
+   *  prompts go instead of being answered. */
+  runs?: {
+    workerOf(instanceId: string): Promise<{ task: string } | null>;
+    route(instanceId: string, choice: ChoiceRef, assessment: Decision | null): Promise<unknown>;
+  };
   now?: () => number;
   optionsWaitMs?: number;
   promptWaitMs?: number;
@@ -184,6 +194,23 @@ export function startTrustWatcher(deps: WatcherDeps): () => void {
     }
   }
 
+  /** A run's worker's prompt: assessed, never answered, put to the run. The menu
+   *  shows meanwhile, so the worker waits on it. */
+  async function toRun(s: SessionRef, choice: ChoiceRef, req: PromptRequest, ctx: SessionContext, task: string): Promise<boolean> {
+    release(s, choice);
+    const first = decidePrompt(req, trust.config());
+    let assessment: Decision | null = null;
+    if (first)
+      assessment =
+        first.outcome === "judge" ? await judged(req, s, { ...ctx, mandate: ctx.mandate ?? task }, true) : { ...first, shadow: true };
+    const what = code(callLine(choice.toolName, choice.input).replace(/^Bash: /, ""));
+    const why = assessment ? `would ${assessment.outcome}: ${assessment.reason}` : "trust doesn't apply";
+    log(s, choice, { outcome: "ask", layer: "run", reason: `a run's worker; put to you in the run (${why})`, shadow: false });
+    port.noteSession(s.id, { text: `put to you in its run: ${what}`, acted: false });
+    await deps.runs!.route(s.id, choice, assessment).catch((e: unknown) => console.warn("duck: a worker's prompt didn't reach its run", e));
+    return true;
+  }
+
   async function decideOne(s: SessionRef, choice: ChoiceRef): Promise<boolean> {
     const ctx = await port.sessionContext(s.id).catch(() => EMPTY_CONTEXT);
     const req: PromptRequest = {
@@ -194,6 +221,8 @@ export function startTrustWatcher(deps: WatcherDeps): () => void {
       root: s.workingDir,
       home: ctx.home ?? undefined,
     };
+    const worker = deps.runs ? await deps.runs.workerOf(s.id).catch(() => null) : null;
+    if (worker) return toRun(s, choice, req, ctx, worker.task);
     const first = decidePrompt(req, trust.config());
     if (!first) return true;
     const shadow = first.shadow || !(deps.answering?.() ?? true);

@@ -211,3 +211,35 @@
   border: 1px solid currentColor;
   letter-spacing: 0.06em;
 }
+
+/* The rail's divider over a run's workers (AM2.1), as the fleet's machine divider. */
+.wb-auto-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 12px 4px 13px;
+  font: 10px var(--wb-mono);
+  letter-spacing: 0.06em;
+  color: var(--wb-textDim2);
+}
+.wb-auto-divider-rule {
+  flex: 1;
+  border-top: 1px solid var(--wb-border);
+}
+
+/* A one-line field in the settings line (AM2.1's exclusive resources). */
+.wb-auto-input {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--wb-border);
+  color: var(--wb-text);
+  font: inherit;
+  padding: 1px 2px;
+  outline: none;
+}
+.wb-auto-input:focus {
+  border-bottom-color: var(--wb-borderActive);
+}
+.wb-auto-input::placeholder {
+  color: var(--wb-textFaint);
+}

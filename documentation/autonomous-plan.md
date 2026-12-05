@@ -1,6 +1,6 @@
 # Autonomous mode — Design and Development Plan
 
-> **Status: design agreed (2026-12-05); AM1.1 and AM1.2 built (2026-12-05).** The three big
+> **Status: design agreed (2026-12-05); AM1.1, AM1.2 and AM2.1 built (2026-12-05).** The three big
 > questions are settled (see "Settled decisions"). The proposed defaults stand unless
 > changed.
 
@@ -498,6 +498,45 @@ unless changed.
   - Three workers run at once in three slots on a scratch repo.
   - A second task in a slot starts from fresh main with the build cache intact.
   - Worker sessions show in the regular view.
+- **Built (2026-12-05):**
+  - **Slots** (`git::prepare_slot`): `<project folder>-slot-<n>` in the worktree area,
+    made with `git worktree add -B` and the project's setup command the first time;
+    after that, a clean check (`git status --porcelain`) and `git checkout -B
+    agent/<run>-<task> <target>`. Ignored files (dependencies, builds) stay warm. A
+    dirty slot is refused, never cleaned: it may hold a task's unlanded work, and
+    the earlier task's branch keeps its commits. The lowest free slot is taken
+    first (the warmest). A worker blocked on you keeps its slot, so a run can hold
+    more slots than its ceiling. The run's settings list the slots it used.
+  - **Effort:** `instances.effort` (workbench.db v24), passed as `--effort` by
+    `session_args` unless a Duck worker's own flags carry one; picked on the
+    session card beside the model and the permission mode.
+  - **Port:** `port.startWorker` makes the slot ready and opens an ordinary session
+    there (the existing-worktree path, so the slot isn't removed with it) in auto
+    mode, in the background, with the task as its first prompt. It runs on the
+    project's own machine only. `autonomous/workers.ts` (`startTaskWorker`) holds
+    the run's rules: a running run only, the ceiling (blocked workers don't count),
+    one active task per slot, and starts serialised per run. The task records its
+    slot, branch, session, model and effort; the start is posted.
+  - **Tagging:** the task's `session` is the tag. The rail lists a live run's
+    workers under the project's own sessions, behind a "run workers" line.
+  - **Permissions:** the trust watcher never answers a run worker's prompt, even
+    with a rule or Duck's answering on. It assesses it (rule or judge, in shadow),
+    lets its menu show, and puts it to the run as a `permission` decision with no
+    default; the task is blocked and the orchestrator's inbox told
+    (`autonomous/permissions.ts`). "allow once" presses the prompt's Yes; anything
+    else refuses it. A prompt closed some other way (the terminal, a restart)
+    withdraws its decision. Until AM3.1 the decision goes straight to you; the
+    orchestrator adds the task's context then. Without the trust store (it failed
+    to load) prompts stay ordinary needs-you.
+  - **Resources:** the run setting "one at a time" (names, comma-separated) and a
+    task's `needs` (duck.db v22, with its `branch`): two active tasks never share a
+    resource. The orchestrator also takes names from the docs (AM3.1).
+  - Checked: the slot tests on a scratch repo in `cargo test` (made once, a second
+    task from fresh main with an ignored build cache kept, a dirty slot refused);
+    the dev app boots with both migrations applied.
+  - **Live test owed:** three real workers at once in three slots on a scratch
+    repo, seen in the regular view. Nothing starts a worker from the UI yet: it
+    comes with AM3.1's `start_worker`.
 
 ### Step AM2.2 — Shepherds
 - **Goal:** Each worker is driven by today's autopilot and reports to the run, not to
@@ -746,7 +785,7 @@ unless changed.
 - [x] AM0 Design sign-off
 - [x] AM1.1 Runs: records and lifecycle
 - [x] AM1.2 The view and the switch (live test owed: the click-through)
-- [ ] AM2.1 Slots and workers
+- [x] AM2.1 Slots and workers (live test owed: three real workers, with AM3.1)
 - [ ] AM2.2 Shepherds
 - [ ] AM2.3 Landing
 - [ ] AM3.1 The orchestrator thread

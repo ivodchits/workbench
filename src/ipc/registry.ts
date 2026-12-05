@@ -78,6 +78,9 @@ export interface Instance {
   /** The permission mode this session launches and resumes in (step M4); null
    *  inherits the project's `defaultPermissionMode`. */
   permissionMode: string | null;
+  /** The effort this session launches and resumes at (`claude --effort`, AM2.1);
+   *  null leaves Claude Code's own. */
+  effort: string | null;
   /** Whether Workbench made this session's worktree (and so may remove it); false
    *  for a worktree that already existed and was opened as is. Only meaningful
    *  while `worktreeOn`. */
@@ -140,6 +143,8 @@ export interface NewInstance {
   model?: string | null;
   /** The permission mode to start in (step M4); omit to inherit the project's. */
   permissionMode?: string | null;
+  /** The effort to run at (AM2.1); omit for Claude Code's own. */
+  effort?: string | null;
 }
 
 export interface InstancePatch {
@@ -168,6 +173,9 @@ export interface InstancePatch {
   /** Set the session's permission mode, or null to inherit the project's (step
    *  M4). Takes effect at its next launch or resume. */
   permissionMode?: string | null;
+  /** Set the session's effort, or null for Claude Code's own (AM2.1). Takes effect
+   *  at its next launch or resume. */
+  effort?: string | null;
   /** Whether Workbench made the session's worktree (see `Instance.worktreeOwned`). */
   worktreeOwned?: boolean;
 }

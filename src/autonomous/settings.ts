@@ -21,6 +21,12 @@ export interface RunSettings {
   dailyCapUsd: number;
   /** The orchestrator starts a fresh thread from the briefing past this many input tokens. */
   refreshTokens: number;
+  /** Exclusive resources (one dev server port, one device): two running tasks
+   *  never share one. The project's docs may name more. */
+  resources: string[];
+  /** The slots (worktree folders) the run's workers have used, for the report
+   *  and for reclaiming the extra ones when it ends. */
+  slots: string[];
 }
 
 export const DEFAULT_SETTINGS: RunSettings = {
@@ -32,7 +38,21 @@ export const DEFAULT_SETTINGS: RunSettings = {
   brain: "auto",
   dailyCapUsd: 7,
   refreshTokens: 350_000,
+  resources: [],
+  slots: [],
 };
+
+/** A list of names: trimmed, non-empty, unique, each and all bounded. */
+function names(raw: unknown, fallback: string[], max = 20): string[] {
+  if (!Array.isArray(raw)) return fallback;
+  const out: string[] = [];
+  for (const v of raw) {
+    if (typeof v !== "string") continue;
+    const n = v.trim().slice(0, 100);
+    if (n && !out.includes(n)) out.push(n);
+  }
+  return out.slice(0, max);
+}
 
 const clamp = (n: unknown, lo: number, hi: number, fallback: number): number =>
   typeof n === "number" && Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
@@ -50,5 +70,7 @@ export function runSettings(raw: unknown, base: RunSettings = DEFAULT_SETTINGS):
     brain: r.brain === "auto" || r.brain === "api" || r.brain === "subscription" ? r.brain : base.brain,
     dailyCapUsd: clamp(r.dailyCapUsd, 0, 1000, base.dailyCapUsd),
     refreshTokens: Math.round(clamp(r.refreshTokens, 50_000, 900_000, base.refreshTokens)),
+    resources: names(r.resources, base.resources),
+    slots: names(r.slots, base.slots, 40),
   };
 }

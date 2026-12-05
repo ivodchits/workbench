@@ -36,7 +36,8 @@ import { closeEditor, getOpenEditors, openEditor, openProjectFile } from "../../
 import { ensureClaudeMd } from "../../ipc/fs";
 import { openScratchpad } from "../../ipc/os";
 import { flash } from "../../util/flash";
-import RailBadge from "../Autonomous/RailBadge";
+import RailBadge, { RunWorkersDivider } from "../Autonomous/RailBadge";
+import { runWorkersOf, useAutoState } from "../../autonomous/client";
 import { enterAutoMode } from "../../state/autoMode";
 import { closeDiff, diffIdFor, getOpenDiffs, openDiff } from "../../state/diffs";
 import { closeMcp, getOpenMcps, openMcp } from "../../state/mcp";
@@ -913,6 +914,29 @@ function ProjectNode({
   const doneAll = done + remoteInstances.filter((i) => remoteStatus(i).done).length;
   const onlineTargets = remoteTargets.filter((t) => t.online);
 
+  // A live autonomous run's workers go under the project's own sessions (AM2.1).
+  const auto = useAutoState();
+  const runWorkers = useMemo(() => runWorkersOf(auto, project.id), [auto, project.id]);
+  const ownInstances = instances.filter((i) => !runWorkers.has(i.id));
+  const workerInstances = instances.filter((i) => runWorkers.has(i.id));
+  const card = (i: Instance) => (
+    <InstanceCard
+      key={i.id}
+      instance={i}
+      consoleStatus={consoleStatusById.get(i.id) ?? null}
+      live={liveStatuses.get(i.id) ?? null}
+      shared={sharedInstanceIds.has(i.id)}
+      isRemote={isRemote}
+      remoteDest={project.remoteSshDest}
+      projectModel={project.defaultModel}
+      projectPermissionMode={project.defaultPermissionMode}
+      onActivate={() => onActivate(i)}
+      onToggleWorktree={() => onToggleWorktree(i)}
+      onReview={() => onReview(i)}
+      onKill={() => onKill(i)}
+    />
+  );
+
   // Rail single-keys for a focused project tile: Enter opens (selects + expands),
   // Left/Right collapse/expand. Everything else (j/k nav, n, p, Esc) bubbles to
   // the rail container.
@@ -1130,23 +1154,16 @@ function ProjectNode({
 
       {!collapsed && (
         <div style={{ paddingLeft: 8 }}>
-          {instances.map((i) => (
-            <InstanceCard
-              key={i.id}
-              instance={i}
-              consoleStatus={consoleStatusById.get(i.id) ?? null}
-              live={liveStatuses.get(i.id) ?? null}
-              shared={sharedInstanceIds.has(i.id)}
-              isRemote={isRemote}
-              remoteDest={project.remoteSshDest}
-              projectModel={project.defaultModel}
-              projectPermissionMode={project.defaultPermissionMode}
-              onActivate={() => onActivate(i)}
-              onToggleWorktree={() => onToggleWorktree(i)}
-              onReview={() => onReview(i)}
-              onKill={() => onKill(i)}
-            />
-          ))}
+          {ownInstances.map(card)}
+          {workerInstances.length > 0 && (
+            <>
+              <RunWorkersDivider
+                count={workerInstances.length}
+                blocked={workerInstances.filter((i) => runWorkers.get(i.id)?.state === "blocked").length}
+              />
+              {workerInstances.map(card)}
+            </>
+          )}
           {others.map((m) => {
             const why = whyOffline(m.machine);
             const online = remoteTargets.find((t) => t.machine === m.machine)?.online ?? false;

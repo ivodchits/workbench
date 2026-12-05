@@ -58,7 +58,8 @@ import {
   teardownWorktree,
   type WorktreeUse,
 } from "../state/worktree";
-import { gitOriginUrl, resolveWorktree, type WorktreeEntry } from "../ipc/git";
+import { gitOriginUrl, prepareSlot, resolveWorktree, runWorktreeSetup, type WorktreeEntry } from "../ipc/git";
+import { getPref } from "../ipc/prefs";
 import { listProjectSessions } from "../ipc/sessions";
 import {
   closeConsole,
@@ -405,6 +406,39 @@ export const localPort: WorkbenchPort = {
     });
     if (mandate?.text.trim()) rememberMandate(i.id, mandate);
     return { id: i.id, title: i.title, message };
+  },
+  async startWorker({ projectId, title, slot, branch, model, effort, prompt }) {
+    const project = getRegistry().projects.find((p) => p.id === projectId);
+    if (!project) throw new Error(`no project with id ${projectId}`);
+    if (project.remoteSshDest) throw new Error("A run's workers work on this machine's projects only.");
+    if (!prompt.trim()) throw new Error("A worker needs its task.");
+    const baseDir = (await getPref("worktreeBasePath", "")).trim() || undefined;
+    const made = await prepareSlot(project.rootPath, slot, branch, { baseDir });
+    let message: string | null = null;
+    // A slot made just now gets the project's setup once; a reused one is warm.
+    const command = (project.worktreeSetupCommand ?? "").trim();
+    if (made.created && (command || project.worktreeCopyEnv)) {
+      const setup = await runWorktreeSetup(project.rootPath, made.path, command || null, project.worktreeCopyEnv);
+      if (setup.failed)
+        message = `The slot's setup command failed${setup.exitCode !== null ? ` (exit ${setup.exitCode})` : ""}: ${setup.output.slice(-600)}`;
+    }
+    const { instance: i } = await startNewSession(project, {
+      title,
+      existingWorktree: made.path,
+      model,
+      effort,
+      permissionMode: "auto",
+      beforeLaunch: async (inst) => {
+        void deliverPrompt(
+          { instanceId: inst.id, running: () => false, launch: () => {}, typedOnly: false },
+          prompt.trim(),
+        ).done.then((o) => {
+          if (!o.ok) console.warn(`autonomous: the task of "${inst.title}" wasn't taken: ${o.why}`);
+        });
+      },
+      background: true,
+    });
+    return { id: i.id, title: i.title, slot: made, message };
   },
   startSession(id) {
     show(instance(id));

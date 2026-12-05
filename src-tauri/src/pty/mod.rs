@@ -877,8 +877,8 @@ pub fn pty_spawn(
 }
 
 /// The arguments a local Claude Code session of `instance_id` launches with after
-/// its session flag: its model, its permission mode, and a draft's or a worker's
-/// own flags. Shared by the terminal ([`pty_spawn`]) and a headless worker (step D4).
+/// its session flag: its model, its effort, its permission mode, and a draft's or a
+/// worker's own flags. Shared by the terminal ([`pty_spawn`]) and a headless worker (step D4).
 pub(crate) fn session_args(
     app: &AppHandle,
     db: &crate::db::Db,
@@ -893,17 +893,22 @@ pub(crate) fn session_args(
     // A session Duck started to draft a toolbar (W5) gets its skill, its draft
     // folder and the allow rule for it, at every launch and resume; a worker (D1) its
     // effort, mode, allow list and MCP flags.
-    let extra = match db.conn.lock() {
+    let (extra, effort) = match db.conn.lock() {
         Ok(conn) => {
             let draft = crate::plugins::draft::launch_args(app, &conn, instance_id);
-            if draft.is_empty() {
+            let extra = if draft.is_empty() {
                 crate::assistant::workspace::launch_args(app, &conn, instance_id)
             } else {
                 draft
-            }
+            };
+            (extra, crate::registry::launch_effort(&conn, instance_id))
         }
-        Err(_) => Vec::new(),
+        Err(_) => (Vec::new(), None),
     };
+    // The session's own effort (AM2.1), unless a worker's flags carry one.
+    if let Some(e) = effort.filter(|_| !extra.iter().any(|a| a == "--effort")) {
+        args.extend(["--effort".into(), e]);
+    }
     // Their own mode (`default` for a draft, `dontAsk` for a worker in Duck's
     // workspace) wins over a picked one: the allow rules are only a fence in that
     // mode.

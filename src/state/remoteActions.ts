@@ -302,6 +302,8 @@ export async function startNewSession(
     resume?: boolean;
     model?: string | null;
     permissionMode?: string | null;
+    /** The effort it runs at (`claude --effort`, AM2.1); Claude Code's own when absent. */
+    effort?: string | null;
     /** Awaited after the instance exists and before its console opens (so before
      *  its first launch): Duck's drafting session registers itself here (W5). A
      *  throw deletes the instance. */
@@ -322,6 +324,7 @@ export async function startNewSession(
       title,
       model: opts.model ?? null,
       permissionMode: opts.permissionMode ?? null,
+      effort: opts.effort ?? null,
     });
   } catch (e) {
     throw new Error(`Could not create the session: ${errorText(e)}`);

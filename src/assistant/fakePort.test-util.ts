@@ -260,6 +260,19 @@ export function fakePort(data: FakePortData = {}): FakePort {
         (data.sessions ??= []).push(session({ id, projectId: opts.projectId, title: opts.title ?? id, phase: "offline" }));
       return Promise.resolve({ id, title: opts.title ?? "1", message: null });
     },
+    startWorker(opts) {
+      if (!data.projects?.some((p) => p.id === opts.projectId))
+        return Promise.reject(new Error(`no project with id ${opts.projectId}`));
+      record("startWorker", opts);
+      const id = `worker-${++made}`;
+      (data.sessions ??= []).push(session({ id, projectId: opts.projectId, title: opts.title, phase: "offline" }));
+      return Promise.resolve({
+        id,
+        title: opts.title,
+        slot: { path: `/slots/${opts.slot}`, branch: opts.branch, base: "main", created: false },
+        message: null,
+      });
+    },
     startSession(id) {
       sessionOf(id);
       record("startSession", id);

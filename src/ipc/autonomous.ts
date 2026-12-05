@@ -47,6 +47,10 @@ export interface Task {
   session: string | null;
   model: string | null;
   effort: string | null;
+  /** The branch its worker works on in the slot (`agent/<run>-<task>`). */
+  branch: string | null;
+  /** The exclusive resources it needs (names from the run's settings). */
+  needs: string[];
   created: number;
   started: number | null;
   ended: number | null;

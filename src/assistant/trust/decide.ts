@@ -32,7 +32,9 @@ export type Layer =
   /** A Claude Code prompt: the judge read it (T2). */
   | "judge"
   /** A Claude Code prompt answered (or gone) before the decision landed. */
-  | "superseded";
+  | "superseded"
+  /** A run's worker's prompt: put to you in the run, never answered here (AM2.1). */
+  | "run";
 
 /** What a tool says about one of its calls, for the rules and the floor. */
 export interface TrustFacts {

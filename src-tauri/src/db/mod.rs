@@ -325,6 +325,11 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX idx_session_media_instance ON session_media(instance_id, shown_at);
     "#,
+    // v23 -> v24: the effort a session runs at (autonomous plan AM2.1), passed to
+    // `claude --effort` at every launch and resume. NULL leaves Claude Code's own.
+    r#"
+    ALTER TABLE instances ADD COLUMN effort TEXT;
+    "#,
 ];
 
 /// Apply any migrations the database hasn't seen yet, advancing

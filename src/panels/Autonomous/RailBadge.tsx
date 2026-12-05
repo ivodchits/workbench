@@ -25,3 +25,18 @@ export default function RailBadge({ projectId }: { projectId: string }) {
     </span>
   );
 }
+
+/** The rail's line over a project's run workers (AM2.1), which are grouped under
+ *  the project's own sessions. */
+export function RunWorkersDivider({ count, blocked }: { count: number; blocked: number }) {
+  return (
+    <div className="wb-auto-divider" title="sessions the project's autonomous run started">
+      <span className="wb-auto-divider-rule" />
+      <span>
+        ⇄ run workers · {count}
+        {blocked > 0 && <span style={{ color: "var(--wb-needs)" }}> · {blocked} waiting on you</span>}
+      </span>
+      <span className="wb-auto-divider-rule" />
+    </div>
+  );
+}

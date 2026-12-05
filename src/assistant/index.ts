@@ -121,6 +121,7 @@ import { createHousekeeping, type GitLane, type Housekeeping } from "./housekeep
 import { backupCreate, backupPush, backupStatus, branchReview, housekeep, routineDelete, routineList, routinePut } from "../ipc/routines";
 import { createCoreHost } from "./core";
 import { createRunStore, ipcRunBackend, type RunStore } from "../autonomous/store";
+import { routePermission, startPermissionAnswers, workerOf } from "../autonomous/permissions";
 import { createConfig, ipcConfigStore } from "./config";
 import { createMemoryHost, type TidyReport } from "./memory";
 import { Consolidation, createConsolidator, type Consolidator } from "./consolidate";
@@ -1697,6 +1698,15 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
         answering: () => settings.get().answerSessionPrompts,
         holdOther: delegate ? (id) => delegate.hold(id) : undefined,
         notice: trustNotice,
+        // A run's worker's prompts go to its run, never answered here (AM2.1).
+        runs: {
+          workerOf: (id) => workerOf(runStore, id),
+          route: async (id, choice, assessment) => {
+            const worker = await workerOf(runStore, id);
+            const session = localPort.listSessions().find((x) => x.id === id);
+            if (worker && session) await routePermission(runStore, worker, session, choice, assessment);
+          },
+        },
       }),
     );
   // The trust layer's decisions on a session on autopilot, or one handed to Duck
@@ -1865,6 +1875,8 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
   await drawings.load().catch((e: unknown) => console.error("duck: drawings didn't load", e));
   await autopilot.load().catch((e: unknown) => console.error("duck: autopilots didn't load", e));
   await runStore.load().catch((e: unknown) => console.error("duck: autonomous runs didn't load", e));
+  // Your answers to run workers' permission prompts reach the prompts (AM2.1).
+  scope.add(startPermissionAnswers(runStore, localPort));
   await routines.load().catch((e: unknown) => console.error("duck: routines didn't load", e));
   void housekeeping.check().catch(() => {});
   // The first check soon after start: a routine missed while the app was closed

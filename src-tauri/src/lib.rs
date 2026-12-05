@@ -466,6 +466,7 @@ pub fn run() {
             statusline::usage_limits_profiles,
             git::detect_repo,
             git::provision_worktree,
+            git::prepare_slot,
             git::run_worktree_setup,
             git::worktree_teardown_info,
             git::integrate_worktree,

@@ -158,7 +158,44 @@ function SettingsLine({ settings, onChange }: { settings: RunSettings; onChange(
         <input type="checkbox" checked={settings.ignoreLimits} onChange={(e) => patch({ ignoreLimits: e.target.checked })} />
         ignore the limits
       </label>
+      <ResourcesField value={settings.resources} onChange={(resources) => patch({ resources })} />
     </div>
+  );
+}
+
+/** The exclusive resources (AM2.1): names, comma-separated; the tasks that need one
+ *  run one after another. Committed when the field is left or ↵ is pressed. */
+function ResourcesField({ value, onChange }: { value: string[]; onChange(v: string[]): void }) {
+  const [text, setText] = useState(value.join(", "));
+  const [editing, setEditing] = useState(false);
+  const shown = editing ? text : value.join(", ");
+  const commit = () => {
+    setEditing(false);
+    onChange(text.split(",").map((s) => s.trim()).filter(Boolean));
+  };
+  return (
+    <label
+      style={{ display: "inline-flex", alignItems: "center", gap: 5, flex: "1 1 220px", minWidth: 180 }}
+      title="things only one worker may use at a time (a dev server's port, a device), comma-separated; the tasks that need one run one after another"
+    >
+      one at a time
+      <input
+        className="wb-auto-input"
+        value={shown}
+        placeholder="e.g. dev server :1420, android device"
+        spellCheck={false}
+        onFocus={() => {
+          setText(value.join(", "));
+          setEditing(true);
+        }}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        }}
+        style={{ flex: 1, minWidth: 0 }}
+      />
+    </label>
   );
 }
 

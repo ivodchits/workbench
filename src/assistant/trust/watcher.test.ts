@@ -57,6 +57,7 @@ async function setup(
     answering?: boolean;
     heldOk?: boolean;
     holdOther?: (id: string) => Promise<boolean>;
+    runs?: Parameters<typeof startTrustWatcher>[0]["runs"];
   } = {},
 ): Promise<Setup> {
   const { backend, log } = memoryTrust();
@@ -84,6 +85,7 @@ async function setup(
     notice: (threadId, text) => notices.push({ threadId, text }),
     answering: () => opts.answering ?? true,
     holdOther: opts.holdOther,
+    runs: opts.runs,
     optionsWaitMs: opts.optionsWaitMs ?? 200,
     promptWaitMs: 50,
   });
@@ -162,6 +164,40 @@ describe("trust watcher, held prompts (T4)", () => {
     t.port.setChoice("s1", held({ command: "npm test" }));
     expect(await t.port.hold!("s1")).toBe(true);
     expect(heldAnswers(t.port)).toEqual([null]);
+  });
+});
+
+describe("trust watcher, a run's worker (AM2.1)", () => {
+  it("never answers its prompt: it's assessed, shown, and put to the run", async () => {
+    const routed: { id: string; tool: string; outcome: string | null }[] = [];
+    const t = await setup({
+      rules: [["allow", "Bash(npm test:*)"]],
+      runs: {
+        workerOf: async (id) => (id === "s1" ? { task: "ship the fix" } : null),
+        route: async (id, choice, a) => void routed.push({ id, tool: choice.toolName, outcome: a?.outcome ?? null }),
+      },
+    });
+    t.port.setChoice("s1", held({ command: "npm test -- auth" }));
+    expect(await t.port.hold!("s1")).toBe(true);
+    // The rule would allow it; the run's worker waits for you all the same.
+    expect(heldAnswers(t.port)).toEqual([null]);
+    expect(answers(t.port)).toEqual([]);
+    expect(routed).toEqual([{ id: "s1", tool: "Bash", outcome: "allow" }]);
+    expect(t.log[0]).toMatchObject({ decision: "ask", layer: "run", shadow: false });
+    expect(t.port.lines.slice(-1)[0]).toMatchObject({ text: "put to you in its run: `npm test -- auth`", acted: false });
+  });
+
+  it("routes it even when Duck answers no prompts", async () => {
+    const routed: string[] = [];
+    const t = await setup({
+      answering: false,
+      verdicts: [{ decision: "allow", risk: "low", reason: "runs the tests" }],
+      runs: { workerOf: async () => ({ task: "ship" }), route: async (id) => void routed.push(id) },
+    });
+    t.port.setChoice("s1", held({ command: "npx vitest run" }));
+    expect(await t.port.hold!("s1")).toBe(true);
+    expect(routed).toEqual(["s1"]);
+    expect(t.judged).toHaveLength(1);
   });
 });
 

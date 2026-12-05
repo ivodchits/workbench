@@ -118,6 +118,11 @@ export function createFleetPort(
       return (r ? r.sendPrompt(id, text, opts) : local.sendPrompt(id, text, opts)) as never;
     },
     createSession: (opts) => route(byProject(opts.projectId), "createSession", [opts], () => local.createSession(opts)) as never,
+    // A run lives on its project's machine (AM2.1): its workers are this one's.
+    startWorker: (opts) =>
+      byProject(opts.projectId)
+        ? Promise.reject(new Error("A run's workers start on its project's own machine."))
+        : local.startWorker(opts),
     startSession: (id) => fire(bySession(id), "startSession", [id], () => local.startSession(id)),
     resumeSession: (id, sid) => route(bySession(id), "resumeSession", [id, sid], () => local.resumeSession(id, sid)) as never,
     answerChoice(id, choiceId, answer) {

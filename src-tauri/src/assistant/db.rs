@@ -515,6 +515,13 @@ pub(super) const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX idx_auto_events_run ON auto_events(run_id, dir, handled);
     "#,
+    // v21 -> v22 (autonomous plan AM2.1): a task's branch in its slot, and the
+    // exclusive resources it needs (a JSON list of names from the run's settings:
+    // two running tasks never share one).
+    r#"
+    ALTER TABLE auto_tasks ADD COLUMN branch TEXT;
+    ALTER TABLE auto_tasks ADD COLUMN needs TEXT NOT NULL DEFAULT '[]';
+    "#,
 ];
 
 #[cfg(test)]

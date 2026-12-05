@@ -182,6 +182,16 @@ export function liveRunOf(s: AutoState, projectId: string): Run | undefined {
   return s.runs.find((r) => r.projectId === projectId && r.state !== "off");
 }
 
+/** The live run's workers in `projectId`, by session id (AM2.1): the sessions of
+ *  its tasks that are running, blocked on you or landing. */
+export function runWorkersOf(s: AutoState, projectId: string): Map<string, Task> {
+  const live = liveRunOf(s, projectId);
+  const out = new Map<string, Task>();
+  for (const t of (live && s.snapshots[live.id]?.tasks) || [])
+    if (t.session && (t.state === "running" || t.state === "blocked" || t.state === "landing")) out.set(t.session, t);
+  return out;
+}
+
 export function runsOf(s: AutoState, projectId: string): Run[] {
   return s.runs.filter((r) => r.projectId === projectId);
 }

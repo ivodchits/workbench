@@ -11,7 +11,7 @@
 
 import type { Spend, WorkerSpec } from "../ipc/assistant";
 import type { PermissionDecision } from "../ipc/hooks";
-import type { Branches, Commit, StatusEntry } from "../ipc/git";
+import type { Branches, Commit, SlotResult, StatusEntry } from "../ipc/git";
 import type { Note, NoteMeta } from "../ipc/notes";
 import type { PluginsDraft, PluginsText, PluginsView, Problem } from "../ipc/plugins";
 import type { TranscriptPage } from "../ipc/transcript";
@@ -120,6 +120,22 @@ export type PhaseListener = (
   prev: SessionPhase | null,
 ) => void;
 
+/** A task put into a worker session in its slot (autonomous plan AM2.1). */
+export interface WorkerStart {
+  projectId: string;
+  runId: string;
+  taskId: string;
+  title: string;
+  /** The slot's name: its worktree's folder, reused task after task. */
+  slot: string;
+  /** The task's branch in the slot (`agent/<run>-<task>`). */
+  branch: string;
+  model: string;
+  effort: string;
+  /** The task, as the worker's first prompt. */
+  prompt: string;
+}
+
 export interface WorkbenchPort {
   listProjects(): ProjectRef[];
   listSessions(projectId?: string): SessionRef[];
@@ -182,6 +198,13 @@ export interface WorkbenchPort {
     /** Run it headless (step D4): `claude -p` over stream-json, no terminal. */
     headless?: boolean;
   }): Promise<{ id: string; title: string; message: string | null }>;
+  /** A run's worker (AM2.1): the slot made ready (made with the project's setup
+   *  command the first time, else reset to the target branch), then an ordinary
+   *  session there in auto permission mode, at the given model and effort,
+   *  started in the background with the task as its first prompt. `message` says
+   *  what went wrong on the way without stopping it (a failed setup command).
+   *  Refused for a slot with uncommitted changes or another running session. */
+  startWorker(opts: WorkerStart): Promise<{ id: string; title: string; slot: SlotResult; message: string | null }>;
   /** Open (or focus) a session's console, starting a fresh Claude Code session if
    *  none is running. */
   startSession(instanceId: string): void;

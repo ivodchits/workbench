@@ -36,7 +36,7 @@ import { askForAutopilot, controlAutopilot, showDuckThread } from "../Assistant/
 import { openQueueDialog } from "../queueDialogControl";
 import { mergeStatus, relativeTime } from "./status";
 import { contextWindowTokens, formatTokens, tokenBreakdown } from "../../util/format";
-import { SESSION_MODELS } from "../../util/models";
+import { EFFORTS, SESSION_MODELS } from "../../util/models";
 import { usePermissionModes } from "../../util/permissionModes";
 import InlineEdit from "./InlineEdit";
 
@@ -314,12 +314,12 @@ function InstanceCard({
               </RowAction>
             )}
             <RowAction
-              label="model and permission mode"
+              label="model, effort and permission mode"
               onClick={() => {
                 setPickingAccent(false);
                 setPickingModel((v) => !v);
               }}
-              active={instance.model != null || instance.permissionMode != null}
+              active={instance.model != null || instance.permissionMode != null || instance.effort != null}
             >
               ◇
             </RowAction>
@@ -369,6 +369,7 @@ function InstanceCard({
           projectModel={projectModel}
           permissionMode={instance.permissionMode}
           projectPermissionMode={projectPermissionMode}
+          effort={instance.effort}
           onPick={(patch) => void updateInstance(instance.id, patch)}
           onClose={() => setPickingModel(false)}
         />
@@ -551,6 +552,11 @@ function InstanceCard({
             {model}
           </span>
         )}
+        {instance.effort && (
+          <span style={{ flex: "0 0 auto", color: "var(--wb-textDim2)" }} title={`runs at ${instance.effort} effort`}>
+            {instance.effort}
+          </span>
+        )}
         {permissionMode && (
           <span
             style={{
@@ -714,8 +720,8 @@ function AccentPicker({
 }
 
 /** The launch popover: a row for the model (step M1), the project's default or
- *  one of Claude Code's aliases, and a row for the permission mode (step M4), from
- *  the modes the installed Claude Code lists. A change applies at the session's
+ *  one of Claude Code's aliases, a row for the effort (AM2.1), and a row for the
+ *  permission mode (step M4), from the modes the installed Claude Code lists. A change applies at the session's
  *  next launch or resume; a running session keeps both until then (or switches
  *  with `/model` and Shift+Tab). */
 function LaunchPicker({
@@ -723,6 +729,7 @@ function LaunchPicker({
   projectModel,
   permissionMode,
   projectPermissionMode,
+  effort,
   onPick,
   onClose,
 }: {
@@ -730,7 +737,10 @@ function LaunchPicker({
   projectModel: string | null;
   permissionMode: string | null;
   projectPermissionMode: string | null;
-  onPick: (patch: { model: string | null } | { permissionMode: string | null }) => void;
+  effort: string | null;
+  onPick: (
+    patch: { model: string | null } | { permissionMode: string | null } | { effort: string | null },
+  ) => void;
   onClose: () => void;
 }) {
   const models: { value: string | null; label: string }[] = [
@@ -778,6 +788,11 @@ function LaunchPicker({
           choices={models}
           current={model}
           onPick={(value) => onPick({ model: value })}
+        />
+        <PickerRow
+          choices={[{ value: null, label: "default effort" }, ...EFFORTS.map((e) => ({ value: e, label: e }))]}
+          current={effort}
+          onPick={(value) => onPick({ effort: value })}
         />
         <PickerRow
           choices={modes}

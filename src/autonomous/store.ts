@@ -325,6 +325,8 @@ export function createRunStore(backend: RunBackend, now: () => number = Date.now
         session: field("session", null),
         model: field("model", null),
         effort: field("effort", null),
+        branch: field("branch", null),
+        needs: field("needs", []),
         created: prior?.created ?? 0,
         started: field("started", null),
         ended: field("ended", null),

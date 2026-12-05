@@ -277,6 +277,94 @@ fn ensure_excluded(root: &Path, base: &Path) {
 }
 
 // ---------------------------------------------------------------------------
+// Worker slots (autonomous plan AM2.1): a run's long-lived worktrees, reused task
+// after task so their builds stay warm.
+// ---------------------------------------------------------------------------
+
+/// A slot made ready for a task.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlotResult {
+    pub path: String,
+    /// The task's branch, now checked out there.
+    pub branch: String,
+    /// What the branch was reset to (the target branch's name).
+    pub base: String,
+    /// The worktree was made just now: the project's setup command is still owed.
+    pub created: bool,
+}
+
+/// Make the slot `name` ready for a task: check `branch` out there, reset to
+/// `base` (the main checkout's branch when omitted). A slot that doesn't exist yet
+/// is made (`git worktree add -B`); one that does must be one of this repo's linked
+/// worktrees and clean (`git status --porcelain` empty), and is switched with
+/// `git checkout -B`, so ignored files (dependencies, build output) stay warm. A
+/// dirty slot is refused rather than cleaned: what's there may be a task's
+/// unlanded work.
+#[tauri::command]
+pub fn prepare_slot(
+    repo_root: String,
+    base_dir: Option<String>,
+    name: String,
+    branch: String,
+    base: Option<String>,
+) -> Result<SlotResult, String> {
+    let root = Path::new(&repo_root);
+    if !root.join(".git").is_dir() {
+        return Err(format!("not a git repository's main folder: {repo_root}"));
+    }
+    if name.is_empty()
+        || name.len() > 80
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(format!("'{name}' isn't a slot name"));
+    }
+    let branch = branch.trim().to_owned();
+    if git_run(root, &["check-ref-format", "--branch", &branch]).is_err() {
+        return Err(format!("'{branch}' isn't a valid branch name"));
+    }
+    let base = match base.map(|b| b.trim().to_owned()).filter(|b| !b.is_empty()) {
+        Some(b) => b,
+        None => git_output(root, &["rev-parse", "--abbrev-ref", "HEAD"])
+            .filter(|b| b != "HEAD")
+            .or_else(|| detect_default_branch(root))
+            .ok_or("the project's checkout has no branch to start from")?,
+    };
+    if git_output(root, &["rev-parse", "--verify", "--quiet", &format!("{base}^{{commit}}")]).is_none() {
+        return Err(format!("'{base}' isn't a branch or commit of this repo"));
+    }
+    let dir = match base_dir.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+        Some(b) => PathBuf::from(b),
+        None => default_worktree_base(root),
+    };
+    let path = dir.join(&name);
+    let path_str = path.to_string_lossy().into_owned();
+
+    if path.exists() {
+        let key = path_key(&path_str);
+        let known = worktrees_of(root)?.into_iter().find(|w| path_key(&w.path) == key);
+        match known {
+            Some(w) if !w.is_main && !w.missing => {}
+            _ => return Err(format!("{path_str} exists and isn't a worktree of this repo")),
+        }
+        let dirty = git_stdout(&path, &["status", "--porcelain"]).ok_or("couldn't read the slot's status")?;
+        if !dirty.trim().is_empty() {
+            let files: Vec<&str> = dirty.lines().take(5).collect();
+            return Err(format!("slot {name} has uncommitted changes: {}", files.join("; ")));
+        }
+        git_run(&path, &["checkout", "-q", "-B", &branch, &base])?;
+        return Ok(SlotResult { path: path_str, branch, base, created: false });
+    }
+
+    // A record of a folder that's gone would make `worktree add` refuse the path.
+    let _ = git_run(root, &["worktree", "prune"]);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+    git_run(root, &["worktree", "add", "-B", &branch, &path_str, &base])?;
+    ensure_excluded(root, &dir);
+    Ok(SlotResult { path: path_str, branch, base, created: true })
+}
+
+// ---------------------------------------------------------------------------
 // Existing worktrees: opening a session in a worktree that's already there (one a
 // killed session left behind, or one made outside Workbench) instead of a new one.
 // ---------------------------------------------------------------------------
@@ -3221,6 +3309,68 @@ mod tests {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
         assert!(commits_since(&dir, now - 3600).is_some_and(|n| n >= 1));
         assert_eq!(commits_since(&dir, now + 3600), Some(0));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_slot_is_made_once_and_reset_per_task() {
+        let dir = temp_dir("slot");
+        if !init_repo(&dir) {
+            std::fs::remove_dir_all(&dir).ok();
+            return;
+        }
+        let root = dir.to_string_lossy().into_owned();
+        let base = Some(dir.join("slots").to_string_lossy().into_owned());
+        let main = git_output(&dir, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap();
+        let prep = |b: &str| prepare_slot(root.clone(), base.clone(), "proj-slot-1".into(), b.into(), None);
+
+        let first = prep("agent/r1-t1").unwrap();
+        assert!(first.created);
+        assert_eq!((first.branch.as_str(), first.base.as_str()), ("agent/r1-t1", main.as_str()));
+        let slot = PathBuf::from(&first.path);
+        // The task commits there, and leaves an ignored build cache behind.
+        std::fs::write(slot.join(".gitignore"), "target/\n").unwrap();
+        git_run(&slot, &["add", "."]).unwrap();
+        git_run(&slot, &["commit", "-q", "-m", "task one"]).unwrap();
+        std::fs::create_dir_all(slot.join("target")).unwrap();
+        std::fs::write(slot.join("target").join("cache"), "warm").unwrap();
+        // Main moves on meanwhile.
+        git_run(&dir, &["commit", "--allow-empty", "-q", "-m", "on main"]).unwrap();
+
+        let second = prep("agent/r1-t2").unwrap();
+        assert!(!second.created);
+        assert_eq!(second.path, first.path);
+        let head = git_output(&slot, &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(head, git_output(&dir, &["rev-parse", &main]).unwrap(), "the next task starts from fresh main");
+        assert_eq!(git_output(&slot, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap(), "agent/r1-t2");
+        // Main has no .gitignore, so the cache shows as untracked: that's a dirty slot.
+        assert!(prep("agent/r1-t3").unwrap_err().contains("uncommitted"));
+        std::fs::remove_dir_all(slot.join("target")).unwrap();
+        // The first task's branch keeps its unlanded commit.
+        assert!(git_output(&dir, &["log", "-1", "--format=%s", "agent/r1-t1"]).unwrap().contains("task one"));
+        assert!(prep("agent/r1-t3").is_ok());
+        assert!(prepare_slot(root.clone(), base.clone(), "../x".into(), "agent/x".into(), None).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_slot_keeps_ignored_files() {
+        let dir = temp_dir("slotwarm");
+        if !init_repo(&dir) {
+            std::fs::remove_dir_all(&dir).ok();
+            return;
+        }
+        std::fs::write(dir.join(".gitignore"), "target/\n").unwrap();
+        git_run(&dir, &["add", "."]).unwrap();
+        git_run(&dir, &["commit", "-q", "-m", "ignore target"]).unwrap();
+        let root = dir.to_string_lossy().into_owned();
+        let base = Some(dir.join("slots").to_string_lossy().into_owned());
+        let first = prepare_slot(root.clone(), base.clone(), "s1".into(), "agent/a".into(), None).unwrap();
+        let cache = PathBuf::from(&first.path).join("target").join("cache");
+        std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        std::fs::write(&cache, "warm").unwrap();
+        prepare_slot(root, base, "s1".into(), "agent/b".into(), None).unwrap();
+        assert_eq!(std::fs::read_to_string(&cache).unwrap(), "warm");
         std::fs::remove_dir_all(&dir).ok();
     }
 

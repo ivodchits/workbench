@@ -140,6 +140,9 @@ pub struct Instance {
     /// (`claude --permission-mode`, step M4); `None` inherits the project's
     /// `default_permission_mode`.
     pub permission_mode: Option<String>,
+    /// The effort this session launches and resumes at (`claude --effort`,
+    /// autonomous plan AM2.1); `None` leaves Claude Code's own.
+    pub effort: Option<String>,
     /// Whether Workbench made this session's worktree (and so may remove it). False
     /// for a worktree that existed before and was opened as is: removing a session
     /// never removes such a worktree. Meaningless while `worktree_on` is false.
@@ -217,6 +220,9 @@ pub struct NewInstance {
     /// The permission mode to start in (step M4); omit to inherit the project's.
     #[serde(default)]
     pub permission_mode: Option<String>,
+    /// The effort to run at (AM2.1); omit for Claude Code's own.
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -247,6 +253,8 @@ pub struct InstancePatch {
     pub model: Option<Option<String>>,
     /// The session's permission mode (step M4), likewise.
     pub permission_mode: Option<Option<String>>,
+    /// The session's effort (AM2.1), likewise; `Some(None)` clears it.
+    pub effort: Option<Option<String>>,
     /// Whether Workbench made the session's worktree (see `Instance::worktree_owned`).
     pub worktree_owned: Option<bool>,
 }
@@ -304,6 +312,19 @@ fn clean_permission_mode(m: Option<String>) -> rusqlite::Result<Option<String>> 
     match m.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
         Some(v) if !valid_permission_mode(&v) => Err(rusqlite::Error::ToSqlConversionFailure(
             format!("not a permission mode: {v:?}").into(),
+        )),
+        m => Ok(m),
+    }
+}
+
+/// Claude Code's `--effort` levels.
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// Normalize an effort field like [`clean_model`]: one of [`EFFORTS`].
+fn clean_effort(m: Option<String>) -> rusqlite::Result<Option<String>> {
+    match m.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+        Some(v) if !EFFORTS.contains(&v.as_str()) => Err(rusqlite::Error::ToSqlConversionFailure(
+            format!("not an effort level: {v:?}").into(),
         )),
         m => Ok(m),
     }
@@ -574,6 +595,7 @@ fn row_to_instance(r: &Row) -> rusqlite::Result<Instance> {
         model: r.get(20)?,
         permission_mode: r.get(21)?,
         worktree_owned: r.get(22)?,
+        effort: r.get(23)?,
     })
 }
 
@@ -581,7 +603,7 @@ const INSTANCE_COLS: &str = "id, project_id, title, task_note, worktree_on, bran
     last_session_id, working_dir, status, input_tokens, output_tokens, \
     cache_creation_tokens, cache_read_tokens, cost_usd, sort_order, created_at, \
     last_activity_at, task_note_auto, accent, remote_tmux_session, model, permission_mode, \
-    worktree_owned";
+    worktree_owned, effort";
 
 pub fn insert_instance(conn: &Connection, input: NewInstance) -> rusqlite::Result<Instance> {
     // Resolve the parent project once: its root path is the default working dir,
@@ -630,6 +652,7 @@ pub fn insert_instance(conn: &Connection, input: NewInstance) -> rusqlite::Resul
         remote_tmux_session,
         model: clean_model(input.model)?,
         permission_mode: clean_permission_mode(input.permission_mode)?,
+        effort: clean_effort(input.effort)?,
         worktree_owned: true,
     };
     conn.execute(
@@ -637,8 +660,8 @@ pub fn insert_instance(conn: &Connection, input: NewInstance) -> rusqlite::Resul
             last_session_id, working_dir, status, input_tokens, output_tokens,
             cache_creation_tokens, cache_read_tokens, cost_usd, sort_order, created_at,
             last_activity_at, task_note_auto, accent, remote_tmux_session, model,
-            permission_mode, worktree_owned)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
+            permission_mode, worktree_owned, effort)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
         rusqlite::params![
             instance.id,
             instance.project_id,
@@ -663,6 +686,7 @@ pub fn insert_instance(conn: &Connection, input: NewInstance) -> rusqlite::Resul
             instance.model,
             instance.permission_mode,
             instance.worktree_owned,
+            instance.effort,
         ],
     )?;
     Ok(instance)
@@ -766,13 +790,17 @@ pub fn update_instance(
     if let Some(v) = patch.worktree_owned {
         i.worktree_owned = v;
     }
+    if let Some(v) = patch.effort {
+        i.effort = clean_effort(v)?;
+    }
     conn.execute(
         "UPDATE instances SET
             title = ?2, task_note = ?3, worktree_on = ?4, branch = ?5, last_session_id = ?6,
             working_dir = ?7, status = ?8, input_tokens = ?9, output_tokens = ?10,
             cache_creation_tokens = ?11, cache_read_tokens = ?12, cost_usd = ?13,
             sort_order = ?14, last_activity_at = ?15, task_note_auto = ?16, accent = ?17,
-            remote_tmux_session = ?18, model = ?19, permission_mode = ?20, worktree_owned = ?21
+            remote_tmux_session = ?18, model = ?19, permission_mode = ?20, worktree_owned = ?21,
+            effort = ?22
          WHERE id = ?1",
         rusqlite::params![
             i.id,
@@ -796,6 +824,7 @@ pub fn update_instance(
             i.model,
             i.permission_mode,
             i.worktree_owned,
+            i.effort,
         ],
     )?;
     Ok(i)
@@ -843,6 +872,13 @@ pub fn launch_permission_mode(conn: &Connection, instance_id: &str) -> Option<St
         None => get_project(conn, &i.project_id).ok()?.default_permission_mode?,
     };
     valid_permission_mode(&m).then_some(m)
+}
+
+/// The effort `instance_id` launches at (AM2.1): its own; `None` when unset, when
+/// the id isn't an instance, or when a stored value somehow isn't a level.
+pub fn launch_effort(conn: &Connection, instance_id: &str) -> Option<String> {
+    let e = get_instance(conn, instance_id).ok()?.effort?;
+    EFFORTS.contains(&e.as_str()).then_some(e)
 }
 
 pub fn delete_instance(conn: &Connection, id: &str) -> rusqlite::Result<()> {
@@ -1043,6 +1079,7 @@ mod tests {
                 remote_tmux_session: None,
                 model: None,
                 permission_mode: None,
+                effort: None,
             },
         )
         .unwrap();
@@ -1093,6 +1130,7 @@ mod tests {
                 remote_tmux_session: None,
                 model: None,
                 permission_mode: None,
+                effort: None,
             },
         )
         .unwrap();
@@ -1165,6 +1203,7 @@ mod tests {
                 remote_tmux_session: None,
                 model: None,
                 permission_mode: None,
+                effort: None,
             },
         )
         .unwrap();
@@ -1210,6 +1249,7 @@ mod tests {
                 remote_tmux_session: None,
                 model: None,
                 permission_mode: None,
+                effort: None,
             },
         )
         .unwrap();
@@ -1252,6 +1292,7 @@ mod tests {
                 remote_tmux_session: None,
                 model: None,
                 permission_mode: None,
+                effort: None,
             },
         )
         .unwrap();
@@ -1272,6 +1313,7 @@ mod tests {
                 remote_tmux_session: Some("old-session".into()),
                 model: None,
                 permission_mode: None,
+                effort: None,
             },
         )
         .unwrap();
@@ -1307,6 +1349,7 @@ mod tests {
                 remote_tmux_session: None,
                 model: None,
                 permission_mode: None,
+                effort: None,
             },
         )
         .unwrap();
@@ -1345,6 +1388,7 @@ mod tests {
                 remote_tmux_session: None,
                 model: None,
                 permission_mode: None,
+                effort: None,
             },
         )
         .unwrap();
@@ -1431,6 +1475,7 @@ mod tests {
             remote_tmux_session: None,
             model: model.map(str::to_owned),
             permission_mode: None,
+            effort: None,
         };
         let own = insert_instance(&c, new(Some("opus"))).unwrap();
         let inherits = insert_instance(&c, new(None)).unwrap();
@@ -1492,12 +1537,21 @@ mod tests {
             remote_tmux_session: None,
             model: None,
             permission_mode: mode.map(str::to_owned),
+            effort: None,
         };
         let own = insert_instance(&c, new(Some("plan"))).unwrap();
         let inherits = insert_instance(&c, new(None)).unwrap();
         assert!(insert_instance(&c, new(Some("--dangerously-skip-permissions"))).is_err());
 
         assert_eq!(launch_permission_mode(&c, &own.id).as_deref(), Some("plan"));
+        // The effort (AM2.1): only a level is taken, and a patch clears it.
+        assert_eq!(launch_effort(&c, &own.id), None);
+        let patch = |e: Option<&str>| InstancePatch { effort: Some(e.map(str::to_owned)), ..Default::default() };
+        update_instance(&c, &own.id, patch(Some("high"))).unwrap();
+        assert_eq!(launch_effort(&c, &own.id).as_deref(), Some("high"));
+        assert!(update_instance(&c, &own.id, patch(Some("--model"))).is_err());
+        update_instance(&c, &own.id, patch(None)).unwrap();
+        assert_eq!(launch_effort(&c, &own.id), None);
         assert_eq!(launch_permission_mode(&c, &inherits.id).as_deref(), Some("acceptEdits"));
         assert_eq!(launch_permission_mode(&c, "a-project-shell"), None);
 
