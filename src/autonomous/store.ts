@@ -36,6 +36,7 @@ import {
   type RunEvent,
   type Task,
 } from "../ipc/autonomous";
+import { messageData, overrules } from "./inbox";
 import { runSettings, type RunSettings } from "./settings";
 
 export interface RunBackend {
@@ -161,9 +162,6 @@ const STATE_LINES: Record<string, string> = {
   off: "Turned off.",
 };
 
-/** Text of a reply's target, cut to what the orchestrator needs to place it. */
-const QUOTE_MAX = 600;
-
 export function createRunStore(backend: RunBackend, now: () => number = Date.now): RunStore {
   const runs = new Map<string, Run>();
   const listeners = new Set<(c: RunChange) => void>();
@@ -254,14 +252,15 @@ export function createRunStore(backend: RunBackend, now: () => number = Date.now
       const r = runs.get(runId);
       if (!r) throw new Error(`There is no run ${runId}.`);
       if (r.state === "off") throw new Error("That run is off.");
-      let quote: string | null = null;
+      let target: Post | null = null;
       if (opts.replyTo != null) {
-        const target = (await backend.posts(runId, opts.replyTo + 1, 1))[0];
+        target = (await backend.posts(runId, opts.replyTo + 1, 1))[0] ?? null;
         if (target?.id !== opts.replyTo) throw new Error("The post you replied to isn't in this run.");
-        quote = target.body.length > QUOTE_MAX ? `${target.body.slice(0, QUOTE_MAX)}…` : target.body;
       }
-      const p = await post({ runId, kind: "message", author: "you", body, media, replyTo: opts.replyTo ?? null });
-      await tell(runId, "message", { postId: p.id, text: body, media, replyTo: p.replyTo, quote });
+      // A reply to a decision the orchestrator made (or a default) overrules it.
+      const kind = target && overrules(target) ? "overrule" : "message";
+      const p = await post({ runId, taskId: target?.taskId ?? null, kind, author: "you", body, media, replyTo: opts.replyTo ?? null });
+      await tell(runId, "message", messageData(p, target));
       return p;
     },
 

@@ -4,22 +4,20 @@
 // panels under a header with Stop / Continue and Turn Off: Decide on the left,
 // the Feed on the right. A past run opens read-only in the same panels.
 //
-// The decision panel is its own (`DecisionPanel.tsx`, AM4.1); the feed is basic
-// here, and AM4.2 grows it (replies' context, unread marks).
+// The decision panel (`DecisionPanel.tsx`, AM4.1) and the feed (`Feed.tsx`, AM4.2)
+// are their own.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import "../../theme/autonomous.css";
 
 import type { StoredFile } from "../../ipc/assistant";
-import type { Post, Run } from "../../ipc/autonomous";
+import type { Run } from "../../ipc/autonomous";
 import {
   actOnRun,
   liveRunOf,
-  loadOlderPosts,
   openRun,
   runsOf,
-  sayToRun,
   startRun,
   useAutoState,
   type RunSnapshot,
@@ -29,6 +27,7 @@ import { leaveAutoMode } from "../../state/autoMode";
 import { flash } from "../../util/flash";
 import BrainChip from "./BrainChip";
 import DecisionPanel from "./DecisionPanel";
+import Feed from "./Feed";
 import RunComposer from "./RunComposer";
 
 interface Props {
@@ -299,7 +298,7 @@ function RunRoom({ run, snapshot, onBack }: { run: Run; snapshot: RunSnapshot | 
       </div>
       <div style={{ flex: 1, minHeight: 0, display: "flex", gap: 14, padding: "12px 0 0" }}>
         <DecisionPanel run={run} decisions={snapshot?.decisions ?? []} tasks={snapshot?.tasks ?? []} readOnly={readOnly} />
-        <FeedPanel run={run} snapshot={snapshot} readOnly={readOnly} />
+        <Feed run={run} snapshot={snapshot} readOnly={readOnly} />
       </div>
     </div>
   );
@@ -331,116 +330,6 @@ function TurnOffMenu({ finishing, onPick, onClose }: { finishing: boolean; onPic
         stop now
         <span>the run ends; worker sessions stay, unlanded work is listed, never deleted</span>
       </button>
-    </div>
-  );
-}
-
-const AUTHOR_LOOK: Record<Post["author"], { label: string; color: string }> = {
-  you: { label: "you", color: "var(--wb-accent)" },
-  orchestrator: { label: "run", color: "var(--wb-text)" },
-  system: { label: "·", color: "var(--wb-textFaint)" },
-};
-
-function FeedPanel({ run, snapshot, readOnly }: { run: Run; snapshot: RunSnapshot | undefined; readOnly: boolean }) {
-  const posts = useMemo(() => snapshot?.posts ?? [], [snapshot]);
-  const byId = useMemo(() => new Map(posts.map((p) => [p.id, p])), [posts]);
-  const [replyTo, setReplyTo] = useState<Post | null>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const atEnd = useRef(true);
-
-  // Follow the newest post while you're at the end of the list.
-  useEffect(() => {
-    const el = listRef.current;
-    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
-  }, [posts.length]);
-
-  return (
-    <section className="wb-auto-panel" style={{ flex: "1.3 1 0" }}>
-      <div className="wb-auto-heading">feed</div>
-      <div
-        ref={listRef}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-        }}
-        style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "0 12px 12px", display: "flex", flexDirection: "column", gap: 8 }}
-      >
-        {!snapshot ? (
-          <div className="wb-auto-empty">loading…</div>
-        ) : (
-          <>
-            {snapshot.older && (
-              <button type="button" className="wb-auto-link" onClick={() => loadOlderPosts(run.id)}>
-                older posts
-              </button>
-            )}
-            {posts.map((p) => (
-              <PostRow key={p.id} p={p} quoted={p.replyTo != null ? byId.get(p.replyTo) : undefined} onReply={readOnly ? undefined : () => setReplyTo(p)} />
-            ))}
-          </>
-        )}
-      </div>
-      {!readOnly && (
-        <RunComposer
-          draftKey={`auto-run:${run.id}`}
-          placeholder={run.state === "paused" ? "stopped — say what should change; Continue sends it" : "tell the run…"}
-          sendLabel="send"
-          filesAlone
-          above={
-            replyTo && (
-              <div style={{ display: "flex", gap: 8, color: "var(--wb-textDim2)" }}>
-                <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  replying to: {firstLine(replyTo.body)}
-                </span>
-                <button type="button" onClick={() => setReplyTo(null)} title="not a reply">
-                  ✕
-                </button>
-              </div>
-            )
-          }
-          onSend={(text, files) => {
-            sayToRun(run.id, text, replyTo?.id ?? null, files);
-            setReplyTo(null);
-            atEnd.current = true;
-          }}
-        />
-      )}
-    </section>
-  );
-}
-
-function PostRow({ p, quoted, onReply }: { p: Post; quoted?: Post; onReply?: () => void }) {
-  const look = AUTHOR_LOOK[p.author];
-  const media = p.media as Partial<StoredFile>[];
-  return (
-    <div className={`wb-auto-post wb-auto-post-${p.author}`}>
-      <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-        <span style={{ color: look.color }}>{look.label}</span>
-        {p.kind === "decided" && <span className="wb-auto-tag">decided — reply to overrule</span>}
-        {p.kind === "decision" && <span className="wb-auto-tag">your decision</span>}
-        <span style={{ flex: 1 }} />
-        <span style={{ color: "var(--wb-textFaint)" }}>{clock(p.at)}</span>
-        {onReply && (
-          <button type="button" className="wb-auto-link" onClick={onReply}>
-            reply
-          </button>
-        )}
-      </div>
-      {quoted && <div style={{ color: "var(--wb-textFaint)", borderLeft: "2px solid var(--wb-border)", paddingLeft: 6, margin: "3px 0" }}>{firstLine(quoted.body)}</div>}
-      {p.body && <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.45, color: p.author === "system" ? "var(--wb-textDim2)" : "var(--wb-text)" }}>{p.body}</div>}
-      {media.length > 0 && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
-          {media.map((m, i) =>
-            m.thumb ? (
-              <img key={m.id ?? i} src={m.thumb} alt={m.name ?? ""} title={m.path} style={{ maxHeight: 120, border: "1px solid var(--wb-border)" }} />
-            ) : (
-              <span key={m.id ?? i} title={m.path} style={{ color: "var(--wb-textDim2)" }}>
-                ▤ {m.name}
-              </span>
-            ),
-          )}
-        </div>
-      )}
     </div>
   );
 }

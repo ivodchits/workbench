@@ -17,7 +17,7 @@
 import { z } from "zod";
 import { isStale } from "../../ipc/notes";
 import { DUCK_PERMISSION_MODES, SESSION_MODELS } from "../../util/models";
-import { MAX_ATTACHMENTS } from "../attachments";
+import { filesLine, MAX_ATTACHMENTS } from "../attachments";
 import type { PromptDelivery, SessionPhase, SessionRef, WorkbenchPort, WorktreeLoss, WorktreeRef } from "../port";
 import type { NoteEdit } from "../protocol";
 import { quotes } from "../trust/mandate";
@@ -127,9 +127,7 @@ export const sendPrompt = defineTool({
   },
 });
 
-/** What the prompt ends with when files go along: their paths, one a line. */
-export const filesLine = (paths: readonly string[]) =>
-  `Attached file${paths.length === 1 ? "" : "s"} (read with your Read tool):\n${paths.map((p) => `- ${p}`).join("\n")}`;
+export { filesLine };
 
 /** Copy the thread's files `ids` into the session's working directory; the paths. */
 async function filesFor(

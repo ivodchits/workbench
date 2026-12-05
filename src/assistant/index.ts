@@ -1926,6 +1926,12 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
     stream: async (params, opts) => (await getClient()).beta.messages.stream(params, opts),
     threads: orchestratorThreads,
     config,
+    // What you attach to a run: shown to it, and handed to its workers (AM4.2).
+    attachments: {
+      prepare: attachPrepare,
+      data: attachData,
+      toSession: (dir, files) => attachToSession(dir, files.map((f) => [f.id, f.name])),
+    },
     settings: settings.get,
     digest: async (id) => {
       const session = localPort.listSessions().find((x) => x.id === id);

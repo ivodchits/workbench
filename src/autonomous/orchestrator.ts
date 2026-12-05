@@ -3,6 +3,7 @@
 // only, metered as `autonomous`), the event pump that wakes it, and the run's
 // spend meter. `index.ts` gives it the app; tests give it a scripted stream.
 
+import type { AttachmentHost } from "../assistant/attachments";
 import { pickRunBrain, type RunBrainChoice } from "../assistant/brain/policy";
 import type { BrainHost, BrainSpawnOptions } from "../assistant/brain/subscription";
 import { createEngine, type Engine, type StreamFn } from "../assistant/engine";
@@ -64,6 +65,9 @@ export interface OrchestratorDeps {
   /** The orchestrators' threads only (`onlyThreads`). */
   threads: ThreadStore;
   config?: ConfigHost;
+  /** Duck's attachments: what you attach to a run is shown to the orchestrator,
+   *  and `send_to_worker` copies it into a worker's folder (AM4.2). */
+  attachments?: AttachmentHost;
   settings: () => DuckSettings;
   digest: RunHost["digest"];
   files: RunHost["files"];
@@ -153,6 +157,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     gate: () => "run",
     settings: () => ({ ...deps.settings(), compactAt: COMPACT_AT }),
     config: deps.config,
+    attachments: deps.attachments,
     purpose: AUTONOMOUS_PURPOSE,
     brain: deps.brain,
     // The pump picked the brain before the turn and recorded it on the run.

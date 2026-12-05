@@ -12,19 +12,16 @@
 // a worker's own question to its prompt, the orchestrator's asks to it as events.
 // Answered, a decision leaves the panel and is recorded in the feed.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import "../../theme/autonomous.css";
 import "../../theme/transcript.css";
 
 import { answerDecision } from "../../autonomous/client";
-import type { StoredFile } from "../../ipc/assistant";
 import type { Decision, Run, Task } from "../../ipc/autonomous";
-import { openPath, revealPath } from "../../ipc/os";
 import { useRegistry } from "../../state/registry";
-import { attachMediaViewer, mediaStrip, type MediaRef } from "../../transcript/media";
-import { ALL_TAB, decisionTabs, minutesWords, refOfFile, RUN_TAB } from "./decisionView";
-import { flash } from "../../util/flash";
+import { ALL_TAB, decisionTabs, minutesWords, RUN_TAB } from "./decisionView";
+import RunMedia from "./RunMedia";
 
 
 const KIND_WORD: Record<Decision["kind"], string> = {
@@ -131,7 +128,7 @@ function DecisionCard({ d, run, task, now, readOnly }: { d: Decision; run: Run; 
       </div>
       <div style={{ color: "var(--wb-text)", whiteSpace: "pre-wrap", lineHeight: 1.45 }}>{d.question}</div>
       {d.context && <div style={{ color: "var(--wb-textDim2)", whiteSpace: "pre-wrap", marginTop: 4, lineHeight: 1.45, maxHeight: 220, overflow: "auto" }}>{d.context}</div>}
-      <DecisionMedia media={d.media as Partial<StoredFile>[]} />
+      <RunMedia media={d.media} />
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
         {d.options.map((o) => (
           <button
@@ -179,28 +176,4 @@ function DecisionCard({ d, run, task, now, readOnly }: { d: Decision; run: Run; 
       )}
     </div>
   );
-}
-
-/** What a worker showed for the decision: thumbnails, and the viewer over the card. */
-function DecisionMedia({ media }: { media: Partial<StoredFile>[] }) {
-  const stripRef = useRef<HTMLDivElement>(null);
-  const files = useMemo(() => media.filter((m): m is StoredFile => typeof m.id === "string" && typeof m.name === "string"), [media]);
-  useEffect(() => {
-    const host = stripRef.current;
-    if (!host || !files.length) return;
-    host.replaceChildren(mediaStrip(files.map(refOfFile)));
-    const byLabel = (ref: MediaRef) => files.find((f) => f.id === ref.id);
-    return attachMediaViewer(host, host.closest(".wb-auto-panel") ?? host, {
-      open: (ref) => {
-        const f = byLabel(ref);
-        if (f) void openPath(f.path).catch(() => flash("couldn't open it"));
-      },
-      reveal: (ref) => {
-        const f = byLabel(ref);
-        if (f) void revealPath(f.path).catch(() => flash("couldn't show it"));
-      },
-    });
-  }, [files]);
-  if (!files.length) return null;
-  return <div ref={stripRef} style={{ marginTop: 6 }} />;
 }

@@ -27,8 +27,12 @@
 //   subscription is the brain but past the run's pause line, the turn waits for it
 //   (a post, once), its events kept.
 //
+// - **What you attach** to the brief or a message is sent with the event (AM4.2):
+//   it sees your images, and hands them to workers by id (`inbox.ts`).
+//
 // Spend: `turn` tells the meter which runs are thinking (`createRunMeter`).
 
+import { MAX_ATTACHMENTS } from "../assistant/attachments";
 import type { RunBrainChoice } from "../assistant/brain/policy";
 import { runSwitchPost } from "../assistant/brain/policy";
 import type { Engine } from "../assistant/engine";
@@ -38,6 +42,7 @@ import { asksHard } from "../assistant/routing";
 import type { Decision, Run, RunEvent, Task } from "../ipc/autonomous";
 import type { UsageRecord } from "../ipc/assistant";
 import { promptOrigin } from "./decisions";
+import { briefFilesText, eventFiles, messageText } from "./inbox";
 import { briefingText, BRIEFING_POSTS } from "./rotation";
 import type { RunStore } from "./store";
 
@@ -143,12 +148,9 @@ export function eventText(e: RunEvent, tasks: readonly Task[], decisions: readon
   const at = clock(e.at);
   switch (e.kind) {
     case "brief":
-      return `[${at}] The brief:\n<user_message>\n${fence(str(d.text), "user_message")}\n</user_message>`;
-    case "message": {
-      const quote = d.quote ? ` in reply to post ${str(d.replyTo)}, which said: "${cut(str(d.quote), 600)}"` : "";
-      const media = Array.isArray(d.media) && d.media.length ? ` (with ${d.media.length} attached file${d.media.length > 1 ? "s" : ""})` : "";
-      return `[${at}] The user wrote (post ${str(d.postId)})${quote}${media}:\n<user_message post="${str(d.postId)}">\n${fence(str(d.text), "user_message")}\n</user_message>`;
-    }
+      return `[${at}] The brief:\n<user_message>\n${fence(str(d.text), "user_message")}\n</user_message>${briefFilesText(d.media)}`;
+    case "message":
+      return messageText(d, tasks, at);
     case "control": {
       const what: Record<string, string> = {
         paused: "Stop: the run is stopped. Nothing goes to workers until Continue; what the user says now shapes what Continue sends.",
@@ -355,7 +357,10 @@ export function createPump(deps: PumpDeps): Pump {
       });
       deps.turn?.(runId, true);
       try {
-        await engine.send({ threadId, text, source: "event", effort });
+        // What you attached is shown to it with the event (the engine keeps to its
+        // reading budget and references the rest).
+        const attachments = events.flatMap((e) => eventFiles(e.kind, e.data)).slice(0, MAX_ATTACHMENTS);
+        await engine.send({ threadId, text, source: "event", effort, ...(attachments.length && { attachments }) });
         await engine.settled(threadId);
       } finally {
         off();

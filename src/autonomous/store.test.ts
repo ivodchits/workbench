@@ -85,7 +85,13 @@ describe("the run store", () => {
     const reply = await store.say(r.id, "no, keep it in memory", { replyTo: news.id });
     expect(reply.replyTo).toBe(news.id);
     const ev = (await store.inbox(r.id)).find((e) => e.kind === "message")!;
-    expect(ev.data).toMatchObject({ postId: reply.id, replyTo: news.id, quote: "Using SQLite for the cache." });
+    expect(ev.data).toMatchObject({ postId: reply.id, replyTo: news.id, quote: "Using SQLite for the cache.", replyKind: "decided", replyAuthor: "orchestrator" });
+    // A reply to the orchestrator's decision is an overrule, tagged with its task.
+    await store.putTask({ id: "t1", runId: r.id, title: "Cache", source: "brief" });
+    const decided = await store.post({ runId: r.id, taskId: "t1", kind: "decided", author: "orchestrator", body: "Cache → SQLite" });
+    expect(await store.say(r.id, "memory", { replyTo: decided.id })).toMatchObject({ kind: "overrule", taskId: "t1" });
+    const plain = await store.post({ runId: r.id, taskId: "t1", kind: "news", author: "orchestrator", body: "Cache landed" });
+    expect(await store.say(r.id, "nice", { replyTo: plain.id })).toMatchObject({ kind: "message", taskId: "t1" });
     await expect(store.say(r.id, "huh", { replyTo: 999 })).rejects.toThrow(/isn't in this run/);
     await expect(store.say(r.id, "   ")).rejects.toThrow(/nothing to send/);
   });

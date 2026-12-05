@@ -1,6 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it } from "vitest";
 
+import { filesLine, type AttachmentHost } from "../assistant/attachments";
 import type { Autopilot, AutopilotManager, StartRequest } from "../assistant/autopilot";
 import type { StreamFn, StreamLike } from "../assistant/engine";
 import { fakePort, session, type FakePortData } from "../assistant/fakePort.test-util";
@@ -119,6 +120,7 @@ interface SetupOptions {
   brain?: BrainHost;
   monthCapped?: () => boolean;
   limits?: () => RateLimits | null;
+  attachments?: AttachmentHost;
 }
 
 async function setup(replies: Reply[], opts: SetupOptions = {}) {
@@ -188,6 +190,7 @@ async function setup(replies: Reply[], opts: SetupOptions = {}) {
     ...(opts.brain && { brain: opts.brain }),
     ...(opts.monthCapped && { monthCapped: async () => opts.monthCapped!() }),
     ...(opts.limits && { limits: async () => opts.limits!() }),
+    ...(opts.attachments && { attachments: opts.attachments }),
     onUsage: (cb) => {
       usage.add(cb);
       return () => usage.delete(cb);
@@ -318,15 +321,9 @@ describe("your message", () => {
     const { store, port, sent, run } = await setup(
       [
         (p) => {
-          const ev = eventOf(p);
-          const t = /"Lobby timer" \((\w+)\)/.exec(ev);
-          expect(t).toBeNull(); // nothing names it: the orchestrator finds it on the board
-          return calls(call("run_state", {}));
-        },
-        (p) => {
-          const board = results(p)[0].board as { id: string; title: string }[];
-          const lobby = board.find((x) => x.title === "Lobby timer")!;
-          return calls(call("send_to_worker", { task_id: lobby.id, text: "The user says: the timer should be 30 s, not 60." }));
+          // The event lists the live tasks (AM4.2): the orchestrator routes it from there.
+          const lobby = /- "Lobby timer" \((\w+)\) running/.exec(eventOf(p))![1];
+          return calls(call("send_to_worker", { task_id: lobby, text: "The user says: the timer should be 30 s, not 60." }));
         },
         say("Passed on."),
       ],
@@ -877,5 +874,109 @@ describe("the decision panel's far side (AM4.1)", () => {
     await store.act(run!.id, "continue");
     await flush();
     expect((await taskOf(store, run!.id, ids[1])).state).toBe("running");
+  });
+});
+
+describe("the feed and the composer (AM4.2)", () => {
+  const shot = { id: "f1", name: "shot.png", mime: "image/png", size: 10, path: "C:/att/f1.png" };
+  const copied: [string, string[]][] = [];
+  const attachments: AttachmentHost = {
+    prepare: async (_id, name) => (name.endsWith(".png") ? { as: "image", mediaType: "image/png", tokens: 1500 } : { as: "ref", tokens: 0 }),
+    data: async () => "iVBORw0KGgo=",
+    toSession: async (dir, files) => {
+      copied.push([dir, files.map((f) => f.id)]);
+      return files.map((f) => `${dir}/.duck-attachments/${f.name}`);
+    },
+  };
+
+  /** Two workers on two running tasks. */
+  async function twoWorkers(replies: Reply[]) {
+    const s = await setup(replies, {
+      quiet: true,
+      attachments,
+      sessions: [
+        session({ id: "w1", projectId: "p1", phase: "working", title: "game-1", workingDir: "C:/slots/game-1" }),
+        session({ id: "w2", projectId: "p1", phase: "working", title: "game-2", workingDir: "C:/slots/game-2" }),
+      ],
+    });
+    const lobby = await s.store.putTask({ runId: s.run!.id, title: "Lobby timer", source: "brief", state: "running", session: "w1", slot: "game-1" });
+    const fade = await s.store.putTask({ runId: s.run!.id, title: "Menu fade", source: "brief", state: "running", session: "w2", slot: "game-2" });
+    s.autopilot.pilots.set("w1", { instanceId: "w1", state: "running" });
+    s.autopilot.pilots.set("w2", { instanceId: "w2", state: "running" });
+    return { ...s, lobby, fade };
+  }
+  const prompts = (port: Awaited<ReturnType<typeof setup>>["port"]) => port.calls.filter((c) => c.name === "sendPrompt").map((c) => c.args.slice(0, 2));
+
+  it("carries your reply to its decision to that task's worker as a correction", async () => {
+    const { store, port, run, lobby, sent } = await twoWorkers([
+      (p) => {
+        const ev = eventOf(p);
+        expect(ev).toContain(`This overrules that decision. Carry it out on task "Lobby timer" (${lobby.id})`);
+        expect(ev).toContain("which said: \"30 s or 60 s?");
+        return calls(call("send_to_worker", { task_id: lobby.id, text: "The user wants 60 s rounds, not 30 s: change the timer." }));
+      },
+      say("Done."),
+    ]);
+    const decided = await store.post({ runId: run!.id, taskId: lobby.id, kind: "decided", author: "orchestrator", body: "30 s or 60 s?\n→ 30 s (the docs' default)" });
+    const mine = await store.say(run!.id, "60 s, please", { replyTo: decided.id });
+    await flush();
+    expect(sent).toHaveLength(2);
+    expect(mine).toMatchObject({ kind: "overrule", taskId: lobby.id });
+    expect(prompts(port)).toEqual([["w1", "The user wants 60 s rounds, not 30 s: change the timer."]]);
+  });
+
+  it("gives a plain message the board's live tasks, to route it to the right one", async () => {
+    const { store, port, run, fade, sent } = await twoWorkers([
+      (p) => {
+        const ev = eventOf(p);
+        expect(ev).toMatch(/Live tasks, to route it by[^\n]*\n- "Lobby timer" \(\w+\) running\n- "Menu fade" \(\w+\) running/);
+        const id = /"Menu fade" \((\w+)\)/.exec(ev)![1];
+        return calls(call("send_to_worker", { task_id: id, text: "The fade is too slow: halve it." }));
+      },
+      say("Routed."),
+    ]);
+    await store.say(run!.id, "the menu fade is too slow");
+    await flush();
+    expect(sent).toHaveLength(2);
+    expect(prompts(port)).toEqual([["w2", "The fade is too slow: halve it."]]);
+    expect(fade.session).toBe("w2");
+  });
+
+  it("shows the orchestrator an image you paste, and hands it to the worker it's meant for", async () => {
+    copied.length = 0;
+    const { store, port, run, sent } = await twoWorkers([
+      (p) => {
+        const ev = eventOf(p);
+        expect(ev).toContain('- f1 "shot.png" (image/png)');
+        const id = /"Lobby timer" \((\w+)\)/.exec(ev)![1];
+        return calls(call("send_to_worker", { task_id: id, text: "The timer overlaps the score; see the screenshot.", files: ["f1"] }));
+      },
+      (p) => {
+        expect(results(p)[0]).toMatchObject({ files: ["C:/slots/game-1/.duck-attachments/shot.png"] });
+        return say("Sent.");
+      },
+    ]);
+    await store.say(run!.id, "the timer overlaps the score", { media: [shot] });
+    await flush();
+    expect(sent).toHaveLength(2);
+    // The image went with the event.
+    expect(JSON.stringify(sent[0].params.messages)).toContain('"type":"image"');
+    // Copied into w1's worktree, and its path ends the worker's prompt.
+    expect(copied).toEqual([["C:/slots/game-1", ["f1"]]]);
+    expect(prompts(port)).toEqual([["w1", `The timer overlaps the score; see the screenshot.\n\n${filesLine(["C:/slots/game-1/.duck-attachments/shot.png"])}`]]);
+  });
+
+  it("refuses files that aren't the user's", async () => {
+    const { store, port, run, sent } = await twoWorkers([
+      (p) => calls(call("send_to_worker", { task_id: /"Lobby timer" \((\w+)\)/.exec(eventOf(p))![1], text: "see this", files: ["nope"] })),
+      (p) => {
+        expect(JSON.stringify(p.messages)).toContain("no file nope among what the user attached");
+        return say("Oops.");
+      },
+    ]);
+    await store.say(run!.id, "look at the lobby");
+    await flush();
+    expect(sent).toHaveLength(2);
+    expect(prompts(port)).toEqual([]);
   });
 });

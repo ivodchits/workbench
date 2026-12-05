@@ -51,6 +51,11 @@ export const noFile = (): Promise<never> => Promise.reject(new Error("files can'
 /** At most this many files go with one message. */
 export const MAX_ATTACHMENTS = 20;
 
+/** What a prompt to a session ends with when files go along (copied into its
+ *  folder): their paths, one a line. */
+export const filesLine = (paths: readonly string[]) =>
+  `Attached file${paths.length === 1 ? "" : "s"} (read with your Read tool):\n${paths.map((p) => `- ${p}`).join("\n")}`;
+
 export const isAttachment = (b: unknown): b is AttachmentBlock =>
   typeof b === "object" && b !== null && (b as { type?: unknown }).type === "attachment";
 

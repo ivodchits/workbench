@@ -25,6 +25,8 @@ import type { RunStore } from "../../autonomous/store";
 import type { PlanStep } from "../generatedPlan";
 import type { AutopilotManager } from "../autopilot";
 import type { ProjectRef, WorkbenchPort } from "../port";
+import { filesLine, MAX_ATTACHMENTS } from "../attachments";
+import { findRunFiles } from "../../autonomous/inbox";
 import { defineTool, type ToolDef } from "./registry";
 
 /** What the tools act through; `index.ts` gives the app's, tests give fakes. */
@@ -298,21 +300,36 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
   const sendToWorker = defineTool({
     name: "send_to_worker",
     description:
-      "Send a running worker a message: a correction, a follow-up, the user's words about its task. It goes in as its next prompt (after its current turn), or into the turn now with now: true. Not while the run is stopped.",
-    schema: z.object({ task_id: taskId, text: z.string().min(1).max(20_000), now: z.boolean().optional() }),
+      "Send a running worker a message: a correction, a follow-up, the user's words about its task. It goes in as its next prompt (after its current turn), or into the turn now with now: true. files: ids of files the user attached to the run (an event lists them): they're copied into the worker's folder and the message ends with their paths, so it reads them itself. Not while the run is stopped.",
+    schema: z.object({
+      task_id: taskId,
+      text: z.string().min(1).max(20_000),
+      now: z.boolean().optional(),
+      files: z.array(z.string().min(1)).max(MAX_ATTACHMENTS).optional().describe("Ids of files the user attached to the run, for the worker."),
+    }),
     tier: "reversible",
     timeoutMs: 30_000,
-    async run({ task_id, text, now: into }, ctx) {
+    async run({ task_id, text: words, now: into, files }, ctx) {
       const run = runOf(host, ctx.threadId);
       liveFor(run, "it");
       const t = await taskOf(host, run, task_id);
       const id = sessionOf(t);
+      let text = words;
+      let paths: string[] = [];
+      if (files?.length) {
+        const refs = await findRunFiles(store, run.id, files);
+        const dir = host.port.listSessions().find((s) => s.id === id)?.workingDir;
+        if (!dir) throw new Error(`"${t.title}"'s worker has no folder to put the files in`);
+        if (!ctx.toSession) throw new Error("files can't be sent to workers here");
+        paths = await ctx.toSession(dir, refs);
+        text = `${words}\n\n${filesLine(paths)}`;
+      }
       const shepherd = host.autopilot.get(id);
       // A shepherd that paused (on a question, or for interrupt_worker) carries on with it.
       if (shepherd?.state === "paused") await host.autopilot.resume(id, { prompt: text });
       else await host.port.sendPrompt(id, text, into ? { now: true } : undefined);
       if (t.state === "blocked") await store.putTask({ id: t.id, runId: run.id, title: t.title, source: t.source, state: "running" });
-      return { sent: t.id, resumedShepherd: shepherd?.state === "paused" };
+      return { sent: t.id, resumedShepherd: shepherd?.state === "paused", ...(paths.length && { files: paths }) };
     },
   });
 

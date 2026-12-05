@@ -287,3 +287,69 @@
 .wb-auto-card .wb-auto-own:focus {
   border-color: var(--wb-borderActive);
 }
+/* The feed (AM4.2): a post's task tag (a filter), what a reply quotes, the "new"
+   divider and the jump to the newest. */
+.wb-auto-tag-task {
+  background: transparent;
+  font: 10px var(--wb-mono);
+  color: var(--wb-textDim2);
+  cursor: pointer;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-auto-tag-task:hover {
+  color: var(--wb-accent);
+  border-color: var(--wb-borderActive);
+}
+.wb-auto-tag-decided {
+  color: var(--wb-needs);
+  border-style: dashed;
+}
+.wb-auto-post-decided {
+  border-left: 3px dashed var(--wb-needs);
+}
+.wb-auto-post-overrule {
+  border-left: 3px solid var(--wb-needs);
+}
+.wb-auto-post-replying {
+  border-color: var(--wb-borderActive);
+}
+.wb-auto-link-overrule {
+  color: var(--wb-needs);
+}
+.wb-auto-quote {
+  color: var(--wb-textFaint);
+  border-left: 2px solid var(--wb-border);
+  padding-left: 6px;
+  margin: 3px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-auto-new {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--wb-accent);
+  font: 10px var(--wb-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.wb-auto-new::before,
+.wb-auto-new::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--wb-accent);
+  opacity: 0.5;
+}
+.wb-auto-jump {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 96px;
+  z-index: 5;
+  color: var(--wb-accent);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+}

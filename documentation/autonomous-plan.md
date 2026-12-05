@@ -1,6 +1,6 @@
 # Autonomous mode — Design and Development Plan
 
-> **Status: design agreed (2026-12-05); AM1.1–AM4.1 built (2026-12-05).** The three big
+> **Status: design agreed (2026-12-05); AM1.1–AM4.2 built (2026-12-05).** The three big
 > questions are settled (see "Settled decisions"). The proposed defaults stand unless
 > changed.
 
@@ -888,6 +888,51 @@ unless changed.
 - **Done when:** a reply to a "decided" post reaches the right worker as a correction.
   A plain message is routed to the right task. An image you paste reaches the worker
   it's meant for.
+- **Built (2026-12-05):**
+  - **The inbox** (`autonomous/inbox.ts`) makes what you say into the orchestrator's
+    event:
+    - A reply carries its post's text, kind, author and task.
+    - A reply to a decision made without you (the orchestrator's, or a default
+      nobody answered) is an overrule. Its post is kind `overrule` (AM7.1 counts
+      them), and the event tells the orchestrator to carry it to that task's worker
+      and reply with what changed.
+    - A plain message comes with the board's live tasks to route it by. It asks
+      when it can't tell.
+    - Your posts are tagged with the task of the post they reply to.
+  - **Files:** what you attach to the brief or a message is listed by id in the
+    event, and sent with it, so the orchestrator sees your images (Duck's attachment
+    budget applies). `send_to_worker` takes `files`: ids of files you attached to the
+    run (found among your posts, nobody else's). They're copied into the worker's
+    worktree (`.duck-attachments/`, as `send_prompt` does), and the prompt ends with
+    their paths. The orchestrator's engine now has Duck's attachment host.
+  - **The feed** (`Feed.tsx`):
+    - Each post shows its author, its kind's tag and its task's tag. Clicking the
+      task tag shows only that task's posts.
+    - Each post also shows the post it replies to, and its media in the transcript's
+      viewer (`RunMedia.tsx`, shared with the decision cards).
+    - The reply button reads "overrule" on a decision made without you. The bar over
+      the composer then says "overruling" and the field asks what it should be
+      instead.
+  - **Unread:** per run, on this computer, in localStorage:
+    - What you've read is the newest post seen at the end of the feed, with the
+      window in front.
+    - The heading counts what's new (never your own posts).
+    - A "new" divider marks where you left off.
+    - "↓ N new" jumps to the end while you're scrolled up.
+  - **Checked by tests:** in `orchestrator.test.ts`, with the scripted orchestrator:
+    - a reply to its decision reaches that task's worker as a correction;
+    - a plain message's event lists the live tasks and is routed to the right worker;
+    - a pasted image goes with the event and reaches the right worker's worktree,
+      its path ending the prompt;
+    - files that aren't yours are refused.
+
+    Unit tests cover the inbox's texts and file lookup (`inbox.test.ts`), and the
+    feed's unread, overrule and filter logic (`feedView.test.ts`). The store's test
+    covers the overrule kind and the task tag.
+  - **Checked in the dev app,** from seeded data and a window capture: the feed with
+    tags, quotes, an overrule, an image, and the unread count and divider.
+  - **Live test owed:** in a real run, an overrule reaching a real worker, a real
+    pasted image reaching a worker and being read by it, and the unread marks.
 
 ## Phase AM5 — Long runs
 
@@ -1009,7 +1054,7 @@ unless changed.
 - [x] AM3.1 The orchestrator thread (live test owed: a real run on a scratch repo, with AM2.1's and AM2.3's)
 - [x] AM3.2 The daily cap and the brain switch (live test owed: one switch in a real run, its tools over `/duck/mcp`)
 - [x] AM4.1 The decision panel (live test owed: a real worker's question answered from the panel, a real next-task follow-up, the OS notification)
-- [ ] AM4.2 The feed and the composer
+- [x] AM4.2 The feed and the composer (live test owed: a real overrule reaching a worker, a real pasted image read by a worker, the unread marks)
 - [ ] AM5.1 The ledger and rotation
 - [ ] AM5.2 Keeping busy
 - [ ] AM5.3 Improvement sessions
