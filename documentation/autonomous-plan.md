@@ -269,6 +269,74 @@ The design answer is that **the orchestrator's context is a cache, never the rec
   - The orchestrator serialises the tasks that need them.
   - Later, workers may get a small `autonomous` MCP tool (beside `show_media`) to take
     and release them, and to report news or media directly.
+  - Resources belong to a machine: a dev server port on the laptop doesn't clash with
+    one on the desktop (see below).
+
+### Which machine does the work (agreed 2026-12-05; built in AM6.4)
+
+- **The home machine** is the device where you turned autonomous mode on: the machine
+  of the run's project. The run records it (its fleet id, and its name for showing).
+  The orchestrator thinks where Duck runs (the main), wherever the work happens.
+- **By default every task runs at home:** its slot, its worker session, its tests and
+  its landing are all on the home machine. A user with one machine never sees any of
+  this.
+- **You can put a task on another machine.** Each task has a `machine`: empty means
+  home. You set it:
+  - in words, in the brief or a message ("do the shader task on the laptop"), which
+    the orchestrator carries out with `add_task` / `update_task`;
+  - or from the task's machine chip in the feed and the decision cards: a menu of your
+    machines that have the project, home first, and those that are off marked "wakes"
+    or "off";
+  - or from the phone (AM6.2) and through Duck (AM6.3).
+
+  The orchestrator never moves a task to another machine on its own, only on your
+  words, as with the brain. Only a task that hasn't started can move. A started one is
+  stopped and put back in the queue first; its work stays on its branch where it ran.
+- **Starting it there.** `start_worker` finds the run's project on that machine with
+  the existing multi-machine support. That is the same project by its git remote,
+  else by name: `name@machine`, resolved when the task starts, not when you set the
+  machine. Then:
+  1. The home machine's target branch goes there first, as a git bundle over the
+     fleet link (F5.2's bundles), so the worker starts from the run's main, not from
+     whatever that machine's checkout holds.
+  2. The fleet port routes `startWorker` to that machine's Workbench, which makes its
+     slot (that machine's worktree area and setup command) and opens the session in
+     auto mode.
+  3. Its trust watcher routes a permission prompt to the run, as at home. The
+     shepherd drives the session from the main through the fleet port, as Duck's
+     autopilot does for remote sessions today.
+
+  The task's posts and cards show `@laptop` beside its title, and its start post names
+  the machine.
+- **The machine is off:**
+  - If it can be woken (`list_machines`' canWake), `start_worker` wakes it
+    (`wake_machine`, up to 90 s) and starts the task once it connects.
+  - If it can't be woken, or doesn't come up, the task stays queued and waits for
+    that machine. This is the run's own version of `wait_for_machine`. A post says so,
+    and when the machine connects an inbox event (`machine_online`) wakes the
+    orchestrator, which starts it then.
+  - Meanwhile the run's other work goes on: the free slot takes the next task.
+  - It never falls back to home silently. After 30 minutes of waiting it becomes a
+    decision: "wait for the laptop" (the default), "run it here instead", or "drop
+    it".
+- **The machine goes off mid-task:** the task is blocked ("the laptop went away"),
+  and its work stays on its branch in that machine's slot. When the machine
+  reconnects, the shepherd picks the session up again. After 30 minutes you get the
+  same decision. "Run it here" then starts again at home, and the post says the
+  partial work waits on the laptop's branch.
+- **The machine doesn't have the project:** nothing is started there. A decision asks
+  where it should run instead: here, another machine that has the project, or drop
+  it. There is no default. The menu never offers such a machine in the first place.
+- **Landing a task from another machine.** The worker rebases onto the home target,
+  which is sent to it as a fresh bundle, and runs the docs' tests on its machine.
+  Its branch then comes back home as a bundle. The lander fetches it as
+  `agent/<run>-<task>` and fast-forwards the home target under the land lock, as for
+  any task; if the target moved meanwhile, it repeats. Nothing is pushed to origin
+  during the run, so settled decision 2 holds. Conflicts go back to the same worker,
+  on its machine.
+- **Limits:** the run's ceiling counts workers on every machine. Exclusive resources
+  are per machine. The subscription's limits are the same account wherever a worker
+  runs.
 
 ## The view
 
@@ -321,10 +389,11 @@ duck.db, migration `auto_*`:
 
 - `auto_runs`: id, project, brief, `stop_when_done`, settings JSON, state (`running`,
   `paused`, `finishing`, `off`), started, ended, budget spent, the orchestrator's
-  thread id (and its predecessors).
+  thread id (and its predecessors), the home machine (AM6.4).
 - `auto_tasks`: id, run, title, source (`brief`, `plan`, `user`, `proposal`,
   `improvement`), plan path, state (`queued`, `running`, `blocked`, `landing`, `landed`,
-  `dropped`, `failed`), slot, session, model, effort, timestamps.
+  `dropped`, `failed`), slot, session, model, effort, timestamps, machine (empty for
+  home; AM6.4).
 - `auto_decisions`: id, run, task, kind (`worker_question`, `ask`, `next_task`,
   `overrule_followup`), question, options JSON, default, media ids, state (`open`,
   `answered`, `defaulted`, `withdrawn`), answer, answered by, timestamps.
@@ -356,6 +425,10 @@ generated-plan format), worker decision logs and the final report.
 6. **Notifications:** every decision that reaches the panel notifies you. On the desktop
    that's the needs-you alert and an OS notification, and the phone gets a push. A
    decision the orchestrator settles itself is a post, not a notification.
+7. **Where tasks run** (added 2026-12-05): by default on the machine where you turned
+   the mode on. You can put any task on another of your machines, and its session
+   starts there; it lands back home without a push. A machine that's off is woken or
+   waited for, never silently replaced. See "Which machine does the work".
 
 ## Defaults (agreed 2026-12-05 unless marked)
 
@@ -513,7 +586,7 @@ unless changed.
   - **Port:** `port.startWorker` makes the slot ready and opens an ordinary session
     there (the existing-worktree path, so the slot isn't removed with it) in auto
     mode, in the background, with the task as its first prompt. It runs on the
-    project's own machine only. `autonomous/workers.ts` (`startTaskWorker`) holds
+    project's own machine only (AM6.4 adds tasks on your other machines). `autonomous/workers.ts` (`startTaskWorker`) holds
     the run's rules: a running run only, the ceiling (blocked workers don't count),
     one active task per slot, and starts serialised per run. The task records its
     slot, branch, session, model and effort; the start is posted.
@@ -993,8 +1066,12 @@ unless changed.
 - **Goal:** Any past run can be read back.
 - **Depends on:** AM4.2.
 - **Build:** the read-only run viewer (panels, board, decision logs, transcript links,
-  media while on disk).
-- **Done when:** a finished run's feed, decisions and media reopen after a restart.
+  media while on disk). The board shows each task's machine. The final report lists
+  unlanded work with its machine, slot and branch.
+- **Done when:**
+  - A finished run's feed, decisions and media reopen after a restart.
+  - A past run's tasks show the machine each ran on, and unlanded work on another
+    machine is listed with that machine (a test, once AM6.4 is in).
 
 ### Step AM6.2 — The phone
 - **Goal:** Answer decisions and read the feed away from the desk.
@@ -1003,17 +1080,102 @@ unless changed.
   - the PWA's autonomous screen (Decide / Feed switch, cards, composer)
   - the snapshot's run summary
   - a push for every new decision (settled decision 6)
+  - each task's machine shown, and the machine menu for a task that hasn't started
+    (AM6.4)
 - **Key files:** `src/pwa/` (new `autonomous.ts`), `src/remote/protocol.ts`.
-- **Done when:** on the emulator, a decision is answered and a reply is posted. Live
-  test owed: the phone.
+- **Done when:**
+  - On the emulator, a decision is answered and a reply is posted.
+  - A queued task is moved to another machine from the phone, and the run's board
+    shows it.
+  - Live test owed: the phone.
 
 ### Step AM6.3 — Duck knows
 - **Goal:** Duck can tell you about a run and pass things into it.
 - **Depends on:** AM4.2.
 - **Build:** Duck tools `run_status` and `tell_run`, with news aloud following Duck's
-  existing rules.
-- **Done when:** "how's the autonomous run going?" in Duck's drawer gets a correct
-  summary, and a message given through Duck lands in the run's inbox.
+  existing rules. `run_status` names each task's machine, and "run the shader task on
+  the laptop" said to Duck reaches the run as your words.
+- **Done when:**
+  - "How's the autonomous run going?" in Duck's drawer gets a correct summary, naming
+    the machine of any task that isn't at home.
+  - A message given through Duck lands in the run's inbox, including one that moves a
+    task to another machine.
+
+### Step AM6.4 — Tasks on other machines
+- **Goal:** A run's work happens at home by default, and on whichever of your
+  machines you name for a task (see "Which machine does the work").
+- **Depends on:** AM4.2 (the feed's task chips), AM2.3 (landing), the fleet (F3.1,
+  F3.2, F4.1, F5.2).
+- **Build:**
+  - **Data:** `auto_runs.machine` (the home machine's fleet id and name, set at start
+    from the activating device) and `auto_tasks.machine` (empty for home). The run's
+    snapshot and `run_state` carry both. The rotation briefing (AM5.1) carries each
+    task's machine.
+  - **Setting it:**
+    - `add_task` and `update_task` take `machine`, for your words only (the prompt
+      says so). It is refused for a started task, an unknown machine, or one without
+      the project.
+    - The machine chip in the feed's and cards' task tags opens the menu: your
+      machines that have the project, home first, off ones marked. Picking one posts
+      "You moved … to the laptop" and tells the orchestrator (`task_machine`). A
+      started task's chip shows its machine with no menu.
+  - **Starting there:**
+    - `startTaskWorker` resolves the task's project on its machine (git remote, else
+      name).
+    - It sends the home target as a bundle (`fleet/files.rs` gains a branch bundle
+      and its fetch into a named ref).
+    - It starts the worker through the fleet port: `port.fleet.ts` routes
+      `startWorker` to that machine instead of refusing. That machine's host serves
+      `startWorker` and slot preparation.
+    - The shepherd and the permission routing work on the remote session.
+  - **Off machines:**
+    - Wake it when it can be woken. Otherwise the task waits for that machine: a run
+      queue, the `machine_online` inbox event on the machine's hello, and
+      `machine_offline` when a running task's machine drops.
+    - The 30-minute decision: wait (default), run it here, or drop it.
+    - Wherever it waits, the next task gets the slot.
+  - **Missing project:** a decision with no default: here, another machine that has
+    it, or drop.
+  - **Landing:** the base bundle before the worker's rebase, then the branch bundle
+    home. The lander fetches it and lands as usual. Nothing is pushed.
+  - **Resources:** `needs` clash only on the same machine. The ceiling counts every
+    machine.
+  - **Shown:** `@machine` beside a task's title (feed, cards, rail divider), the
+    machine in its start post, and "waits for the laptop" while it waits.
+- **Key files:** `src/autonomous/workers.ts`, `src/autonomous/landing.ts`,
+  `src/assistant/port.fleet.ts`, the fleet host's serve list,
+  `src-tauri/src/fleet/files.rs`, `src-tauri/src/assistant/autonomous/store.rs`
+  (migration), `src/assistant/tools/autonomous.ts`, `src/panels/Autonomous/Feed.tsx`,
+  `DecisionPanel.tsx`.
+- **Done when:**
+  - **Default:** a run entered on the desktop starts every task on the desktop when
+    none is named (a test: the worker starts on the local port with the home
+    project).
+  - **Another machine:** a task you put on the laptop has its session start in a slot
+    on the laptop, from the desktop's current main. It lands into the desktop's main
+    with nothing pushed. Tests:
+    - with a fake fleet: `startWorker` goes to the laptop's port with the laptop's
+      project id, and the base bundle is sent first;
+    - a Rust test on two scratch repos: the branch bundle is fetched and
+      fast-forwarded, and a moved target makes it repeat.
+  - **Off but wakeable:** the laptop is woken and the task starts once it connects (a
+    test with a fake waker).
+  - **Off for good:** the task waits, which is posted. The other tasks go on, and it
+    starts when the laptop connects. After 30 minutes you're asked, and "run it here"
+    starts it at home. Tests use a fake clock and fake connects.
+  - **Gone mid-task:** a running task's machine dropping blocks it and keeps its
+    branch, and it carries on when the machine reconnects (a test).
+  - **No project there:** nothing starts there, the decision has no default, and the
+    machine menu never offers that machine (tests).
+  - **Your words only:** a machine is set only from your words or the menu, the
+    orchestrator's prompt says so, and a started task can't be moved (tests on the
+    tools and the menu's guard).
+  - **Resources per machine:** two tasks needing the same resource on different
+    machines run together; on the same machine they don't (a test).
+  - **Rotation:** after a rotation the briefing still names each task's machine (a
+    test).
+  - **Live test owed:** a real run on the desktop with one task on the laptop: started
+    there, landed home. Then the same with the laptop off: woken, or waited for.
 
 ## Phase AM7 — Calibration and 3.0.0
 
@@ -1028,8 +1190,9 @@ unless changed.
   - idle worker-minutes
 
   Then a run on a small project, followed by tuning the prompts, the escalation bar and
-  the feed bar.
-- **Done when:** a day's run lands tasks, and the numbers are recorded here.
+  the feed bar. When a second machine is on, one of the run's tasks goes to it (AM6.4).
+- **Done when:** a day's run lands tasks, and the numbers are recorded here, with a
+  task run on the second machine landed home, when there is one.
 
 ### Step AM7.2 — Normal autonomy on Workbench, and 3.0.0
 - **Goal:** Dogfood it on its own repo, then ship.
@@ -1061,5 +1224,6 @@ unless changed.
 - [ ] AM6.1 History
 - [ ] AM6.2 The phone
 - [ ] AM6.3 Duck knows
+- [ ] AM6.4 Tasks on other machines (default: the machine where the mode was turned on)
 - [ ] AM7.1 A first run on a small project
 - [ ] AM7.2 Normal autonomy on Workbench, and 3.0.0
