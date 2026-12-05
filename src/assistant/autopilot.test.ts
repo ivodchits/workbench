@@ -13,6 +13,7 @@ import {
   trailingQuestion,
   type Autopilot,
   type AutopilotCall,
+  type Escalation,
   type QuestionAnswer,
   type Review,
   type StallCheck,
@@ -73,6 +74,8 @@ function verdict(v: Partial<Review> = {}): Review {
     decisions: [],
     failed: false,
     missed: [],
+    news: null,
+    stepDone: null,
     ...v,
   };
 }
@@ -104,6 +107,8 @@ function setup(
     stored?: Autopilot[];
     /** The clock's start (epoch ms). */
     at?: number;
+    /** A shepherd's sink (AM2.2). */
+    runs?: boolean;
   } = {},
 ) {
   const s = session({ id: "w", projectId: "p", title: "workbench", phase: opts.phase ?? "done" });
@@ -130,6 +135,10 @@ function setup(
   const headings: string[] = [];
   /** Duck's generated plans, by path. */
   const plans = new Map<string, string>();
+  /** A shepherd's escalations, its plans in the run folder and its log there. */
+  const escalated: Escalation[] = [];
+  const runPlans = new Map<string, string>();
+  const runLog: string[] = [];
   let clock = 10_000_000_000;
   const ap = createAutopilot({
     port,
@@ -167,6 +176,18 @@ function setup(
       told.push(text);
       levels.push(level);
     },
+    runs: opts.runs
+      ? {
+          escalate: (_run, _id, e) => void escalated.push(e),
+          writePlan: async (run, text) => {
+            const path = `C:/data/autonomous/${run.runId}/plans/${run.taskId}.md`;
+            runPlans.set(path, text);
+            return path;
+          },
+          readPlan: async (run) => runPlans.get(`C:/data/autonomous/${run.runId}/plans/${run.taskId}.md`) ?? "",
+          journal: (_run, line) => void runLog.push("entry" in line ? `${line.entry.kind}: ${line.entry.asked}` : `## ${line.heading}`),
+        }
+      : undefined,
     notice: (_t, text) => notices.push(text),
     now: () => (clock += 1000),
     settleMs: 0,
@@ -193,7 +214,7 @@ function setup(
     port.phase("w", "done", "working");
   };
   const calls = (name: string) => port.calls.filter((c) => c.name === name).map((c) => c.args);
-  return { port, ap, s, s2, asked, told, levels, notices, stored, removed, turnEnds, calls, tick, setClock, journal, headings, plans };
+  return { port, ap, s, s2, asked, told, levels, notices, stored, removed, turnEnds, calls, tick, setClock, journal, headings, plans, escalated, runPlans, runLog };
 }
 
 const start = (t: ReturnType<typeof setup>, extra: Partial<Parameters<ReturnType<typeof setup>["ap"]["start"]>[0]> = {}) =>
@@ -1000,5 +1021,136 @@ describe("autopilot on a plan Duck wrote", () => {
     await start(t);
     await expect(start(t, { planPath: undefined, generated })).rejects.toThrow("already on autopilot");
     expect(t.plans.size).toBe(0);
+  });
+});
+
+describe("a shepherd: an autopilot reporting to a run (AM2.2)", () => {
+  const RUN = { runId: "r1", taskId: "t1" };
+  const PLAN_CHOICE = {
+    ...QUESTION,
+    id: "p1",
+    kind: "plan",
+    toolName: "ExitPlanMode",
+    questions: [],
+    options: [{ key: 1, label: "Yes, manually approve edits", detail: "", typed: false }],
+    optionsFrom: "terminal",
+  } satisfies ChoiceRef;
+  const shepherd = (t: ReturnType<typeof setup>, extra: Partial<Parameters<ReturnType<typeof setup>["ap"]["start"]>[0]> = {}) =>
+    t.ap.start({ instanceId: "w", threadId: "t1", run: RUN, planPath: "C:/src/p/plan.md", untilDone: true, ...extra });
+  const kinds = (t: ReturnType<typeof setup>) => t.escalated.map((e) => e.kind);
+  /** Nothing went to a thread or to you. */
+  const quiet = (t: ReturnType<typeof setup>) => {
+    expect(t.told).toEqual([]);
+    expect(t.notices).toEqual([]);
+    expect(t.calls("alertUser")).toEqual([]);
+    expect(t.journal).toEqual([]);
+    expect(t.headings).toEqual([]);
+  };
+
+  it("posts a finished step's line and its news to the run, and no thread hears of it", async () => {
+    const t = setup({
+      runs: true,
+      reviews: [verdict({ stepDone: "The core runs; 12 tests pass.", news: "Chose SQLite for the cache: the plan says local only." })],
+    });
+    const a = await shepherd(t);
+    expect(a).toMatchObject({ run: RUN, threadId: "" });
+    await flush();
+    expect(t.escalated).toEqual([
+      { kind: "step_done", stepId: "A1", summary: "The core runs; 12 tests pass." },
+      { kind: "news", stepId: "A1", text: "Chose SQLite for the cache: the plan says local only." },
+    ]);
+    expect(t.calls("sendPrompt")).toEqual([["w", "continue the implementation"]]);
+    quiet(t);
+    expect(t.runLog[0]).toMatch(/^## Shepherd started on C:\/src\/p\/plan.md, until the plan is done/);
+  });
+
+  it("sends a pause and its question to the run", async () => {
+    const t = setup({ runs: true, reviews: [verdict({ verdict: "needs_you", reason: "Which store?", question: "SQLite or Postgres?" })] });
+    await shepherd(t);
+    await flush();
+    expect(t.escalated).toEqual([{ kind: "paused", why: "Which store?", question: "SQLite or Postgres?", summary: expect.stringContaining("The turn:") }]);
+    expect(t.runLog).toContain("left to you: SQLite or Postgres?");
+    quiet(t);
+  });
+
+  it("sends its end to the run, done when the plan is", async () => {
+    const t = setup({ runs: true, reviews: [verdict({ verdict: "plan_done", summary: "Landed A2." })] });
+    await shepherd(t);
+    await flush();
+    expect(t.escalated.slice(-1)[0]).toMatchObject({ kind: "stopped", why: "the plan is done", done: true });
+    const u = setup({ runs: true, phase: "working" });
+    await shepherd(u);
+    u.s.phase = "ended";
+    u.port.phase("w", "ended", "working");
+    await flush();
+    expect(u.escalated.slice(-1)[0]).toMatchObject({ kind: "stopped", why: "the session ended", done: false });
+    quiet(t);
+    quiet(u);
+  });
+
+  it("sends a plan approval, a terminal-only question and several questions to the run", async () => {
+    const t = setup({ runs: true, phase: "working" });
+    await shepherd(t);
+    t.s.choice = PLAN_CHOICE;
+    t.port.phase("w", "needs_you", "working");
+    await flush();
+    t.s.choice = { ...QUESTION, id: "c9", terminalOnly: "multi-select" };
+    t.port.phase("w", "working", "needs_you");
+    t.port.phase("w", "needs_you", "working");
+    await flush();
+    t.s.choice = { ...QUESTION, id: "c10", questions: [...QUESTION.questions, ...QUESTION.questions] };
+    t.port.phase("w", "working", "needs_you");
+    t.port.phase("w", "needs_you", "working");
+    await flush();
+    expect(t.escalated.map((e) => (e.kind === "prompt" ? e.what : e.kind))).toEqual(["plan", "terminal", "questions"]);
+    expect(t.calls("answerChoice")).toEqual([]);
+    quiet(t);
+  });
+
+  it("settles a small question itself and tells the run", async () => {
+    const t = setup({ runs: true, phase: "working", answers: [{ serious: false, option: 1, text: null, why: "The plan keeps it local." }] });
+    await shepherd(t);
+    t.s.choice = QUESTION;
+    t.port.phase("w", "needs_you", "working");
+    await flush();
+    expect(t.calls("answerChoice")).toEqual([["w", "c1", 1]]);
+    expect(t.escalated).toEqual([{ kind: "decided", stepId: null, question: "Which database?", decision: "SQLite", why: "The plan keeps it local." }]);
+    quiet(t);
+  });
+
+  it("tells the run it waits for the limits", async () => {
+    const t = setup({
+      runs: true,
+      at: at(12),
+      data: { limits: { fiveHour: { usedPercentage: 95, resetsAt: at(14, 20) / 1000 }, sevenDay: null, receivedAt: 0 } },
+    });
+    await shepherd(t);
+    await flush();
+    expect(kinds(t)).toEqual(["waiting"]);
+    quiet(t);
+  });
+
+  it("writes and ticks a plan of its own in the run's folder", async () => {
+    const t = setup({ runs: true, reviews: [verdict({ stepId: "Step 1", nextStepId: "Step 2" })] });
+    const text = generatedPlanText({ title: "Lobby", steps: [{ title: "Fix the tests" }, { title: "Tidy" }], source: "user", session: "w", at: 0 });
+    const a = await shepherd(t, { planPath: undefined, generated: { text, source: "user" } });
+    expect(a.planPath).toBe("C:/data/autonomous/r1/plans/t1.md");
+    expect(t.plans.size).toBe(0);
+    await flush();
+    expect(t.runPlans.get(a.planPath)).toContain("- [x] Step 1: Fix the tests");
+  });
+
+  it("isn't part of the summary on your return", async () => {
+    const t = setup({ runs: true });
+    await shepherd(t);
+    await flush();
+    for (const cb of t.port.back) cb(0);
+    await flush();
+    expect(t.told).toEqual([]);
+  });
+
+  it("can't start where there's no run to report to", async () => {
+    const t = setup();
+    await expect(shepherd(t)).rejects.toThrow(/shepherd can't start here/);
   });
 });

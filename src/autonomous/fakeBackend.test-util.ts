@@ -94,6 +94,13 @@ export function fakeRunBackend(): FakeRunBackend {
       data.decisions.set(saved.id, saved);
       return copy(saved);
     },
+    async setDecisionMedia(decisionId, media) {
+      const d = data.decisions.get(decisionId);
+      if (!d) throw new Error(`there is no decision ${decisionId}`);
+      const saved = { ...d, media, updated: tick() };
+      data.decisions.set(decisionId, saved);
+      return copy(saved);
+    },
     async closeDecision(decisionId, state, answer, by) {
       const d = data.decisions.get(decisionId);
       if (!d) throw new Error(`there is no decision ${decisionId}`);

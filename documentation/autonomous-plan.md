@@ -1,6 +1,6 @@
 # Autonomous mode — Design and Development Plan
 
-> **Status: design agreed (2026-12-05); AM1.1, AM1.2 and AM2.1 built (2026-12-05).** The three big
+> **Status: design agreed (2026-12-05); AM1.1–AM2.2 built (2026-12-05).** The three big
 > questions are settled (see "Settled decisions"). The proposed defaults stand unless
 > changed.
 
@@ -558,6 +558,32 @@ unless changed.
 - **Done when:** in scripted tests, a run-sinked autopilot sends each kind of
   escalation to the run and never to a thread. News lines arrive. Media attaches.
   Today's autopilot behaviour is unchanged (its tests pass).
+- **Built (2026-12-05):**
+  - **Sink:** an autopilot record carries `run` (run and task). A shepherd's
+    reports go through `ShepherdSink` (`autonomous/shepherd.ts`), never to a
+    thread, a step-log notice or an alert: a pause, its end (`task_done` when the
+    plan is done, `worker_stopped` otherwise), a wait for the limits, a prompt
+    that isn't its to answer (a plan approval, a terminal-only question, several
+    questions), and each small question it settled. Each is an inbox event; a
+    pause or such a prompt also blocks the task. Shepherds aren't in the
+    summary on your return.
+  - **News:** the review gives `stepDone` and `news` (both nullable, so stored
+    held verdicts still parse; the review prompt gained two lines). A finished
+    step is posted at once ("step"), and news goes to the inbox for the
+    orchestrator to judge.
+  - **Plans:** `startShepherd` waits for the worker's session to come up, then
+    starts an autopilot until the plan is done: on the task's project plan
+    (read in the slot), else a plan in the generated format, written and ticked
+    in the run folder (`plans/<task>.md`).
+  - **Logs:** the task's decisions log is `decisions/<task>.md` in the run
+    folder.
+  - **Media:** what a run's worker shows is copied into Duck's attachments (so it
+    outlives the session's files) and attached to the worker's open decision;
+    with none open it gets a post of its own rather than waiting for the next
+    one, so nothing hangs on a post that may not come.
+  - The session card hides the "step log (Duck's thread)" link for a shepherd.
+  - Checked in scripted tests only (`autopilot.test.ts`, `shepherd.test.ts`); the
+    existing autopilot tests pass unchanged. Live use comes with AM3.1.
 
 ### Step AM2.3 — Landing
 - **Goal:** A finished task's work reaches its target one task at a time, tested.
@@ -786,7 +812,7 @@ unless changed.
 - [x] AM1.1 Runs: records and lifecycle
 - [x] AM1.2 The view and the switch (live test owed: the click-through)
 - [x] AM2.1 Slots and workers (live test owed: three real workers, with AM3.1)
-- [ ] AM2.2 Shepherds
+- [x] AM2.2 Shepherds
 - [ ] AM2.3 Landing
 - [ ] AM3.1 The orchestrator thread
 - [ ] AM3.2 The daily cap and the brain switch

@@ -12,6 +12,7 @@ import {
   autoBoot,
   autoDecisionAdd,
   autoDecisionClose,
+  autoDecisionMedia,
   autoDecisionList,
   autoEventAdd,
   autoEventHandled,
@@ -49,6 +50,7 @@ export interface RunBackend {
   tasks(runId: string): Promise<Task[]>;
   addDecision(d: Decision): Promise<Decision>;
   closeDecision(id: string, state: Exclude<DecisionState, "open">, answer: string | null, by: string | null): Promise<Decision>;
+  setDecisionMedia(id: string, media: unknown[]): Promise<Decision>;
   decisions(runId: string, openOnly: boolean): Promise<Decision[]>;
   addPost(p: Post): Promise<Post>;
   posts(runId: string, before: number | null, limit: number): Promise<Post[]>;
@@ -69,6 +71,7 @@ export const ipcRunBackend: RunBackend = {
   tasks: autoTaskList,
   addDecision: autoDecisionAdd,
   closeDecision: autoDecisionClose,
+  setDecisionMedia: autoDecisionMedia,
   decisions: autoDecisionList,
   addPost: autoPostAdd,
   posts: autoPostList,
@@ -130,6 +133,8 @@ export interface RunStore {
    *  no longer matters. */
   settle(decisionId: string, how: "defaulted" | "withdrawn", answer?: string | null): Promise<Decision>;
   post(p: NewPost): Promise<Post>;
+  /** Replace a decision's media (a worker showed something for it). */
+  setDecisionMedia(decisionId: string, media: unknown[]): Promise<Decision>;
   putTask(t: NewTask): Promise<Task>;
   tasks(runId: string): Promise<Task[]>;
   decisions(runId: string, openOnly: boolean): Promise<Decision[]>;
@@ -334,6 +339,11 @@ export function createRunStore(backend: RunBackend, now: () => number = Date.now
       });
       emit({ kind: "task", task: saved });
       return saved;
+    },
+    async setDecisionMedia(decisionId, media) {
+      const d = await backend.setDecisionMedia(decisionId, media);
+      emit({ kind: "decision", decision: d });
+      return d;
     },
     tasks: (runId) => backend.tasks(runId),
     decisions: (runId, openOnly) => backend.decisions(runId, openOnly),

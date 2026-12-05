@@ -439,9 +439,12 @@ function InstanceCard({
           <RowAction label="stop the autopilot" onClick={() => controlAutopilot(instance.id, "stop")}>
             ■
           </RowAction>
-          <RowAction label="step log (Duck's thread)" onClick={() => showDuckThread(autopilot.threadId)}>
-            ≡
-          </RowAction>
+          {/* A shepherd's (AM2.2) reports go to its run, not a thread. */}
+          {autopilot.threadId && (
+            <RowAction label="step log (Duck's thread)" onClick={() => showDuckThread(autopilot.threadId)}>
+              ≡
+            </RowAction>
+          )}
         </div>
       )}
 

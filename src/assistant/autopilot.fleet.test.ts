@@ -37,6 +37,8 @@ const review = (v: Partial<Review> = {}): Review => ({
   decisions: [],
   failed: false,
   missed: [],
+  news: null,
+  stepDone: null,
   ...v,
 });
 

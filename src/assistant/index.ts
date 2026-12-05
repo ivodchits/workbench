@@ -122,6 +122,9 @@ import { backupCreate, backupPush, backupStatus, branchReview, housekeep, routin
 import { createCoreHost } from "./core";
 import { createRunStore, ipcRunBackend, type RunStore } from "../autonomous/store";
 import { routePermission, startPermissionAnswers, workerOf } from "../autonomous/permissions";
+import { createShepherdSink, routeWorkerMedia } from "../autonomous/shepherd";
+import { autoFileAppend, autoFileRead, autoFileWrite } from "../ipc/autonomous";
+import { mediaInfo, onMediaShown } from "../ipc/media";
 import { createConfig, ipcConfigStore } from "./config";
 import { createMemoryHost, type TidyReport } from "./memory";
 import { Consolidation, createConsolidator, type Consolidator } from "./consolidate";
@@ -137,7 +140,7 @@ import { createScope, type Scope } from "./scope";
 import { createFleetTools, type FleetTools } from "./fleet";
 import { createRemotes } from "./remotes";
 import { gitOriginUrl } from "../ipc/git";
-import { waitingDelete, waitingList, waitingPut } from "../ipc/assistant";
+import { attachPaths, waitingDelete, waitingList, waitingPut } from "../ipc/assistant";
 import {
   fleetDrained,
   fleetHostSend,
@@ -1427,6 +1430,8 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
     call: (r) => structured(r),
     readFile,
     plans: ipcPlanStore,
+    // A run's workers' shepherds report to the run (AM2.2).
+    runs: createShepherdSink(runStore, { write: autoFileWrite, append: autoFileAppend, read: autoFileRead }),
     tell: (threadId, text, level) => {
       levels.set(threadId, level ?? "report");
       void engineRef
@@ -1877,6 +1882,21 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
   await runStore.load().catch((e: unknown) => console.error("duck: autonomous runs didn't load", e));
   // Your answers to run workers' permission prompts reach the prompts (AM2.1).
   scope.add(startPermissionAnswers(runStore, localPort));
+  // What a run's worker shows goes to its run (AM2.2).
+  const offMedia = onMediaShown((instanceId, ids) => {
+    void mediaInfo(ids)
+      .then((infos) =>
+        routeWorkerMedia(
+          runStore,
+          instanceId,
+          infos.filter((m) => m.state !== "gone").map((m) => ({ path: m.path, name: m.name, caption: m.caption })),
+          attachPaths,
+          localPort.listSessions().find((x) => x.id === instanceId)?.title ?? "a worker",
+        ),
+      )
+      .catch((e: unknown) => console.warn("autonomous: a worker's media didn't reach its run", e));
+  });
+  scope.add(() => void offMedia.then((off) => off()));
   await routines.load().catch((e: unknown) => console.error("duck: routines didn't load", e));
   void housekeeping.check().catch(() => {});
   // The first check soon after start: a routine missed while the app was closed
