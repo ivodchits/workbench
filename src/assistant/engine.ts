@@ -272,6 +272,9 @@ export interface EngineDeps {
   brain?: BrainHost;
   /** The subscription's usage windows, for the brain policy. */
   limits?: () => Promise<RateLimits | null>;
+  /** Its threads' calls' `x-wb-purpose` (the orchestrators' engine's is
+   *  `autonomous`, AM3.1); the thread's when absent. */
+  purpose?: string;
 }
 
 /** The core memory's block for a new thread, or null (none, or unreadable). */
@@ -809,8 +812,11 @@ export function createEngine(deps: EngineDeps): Engine {
   /** The thread's mode (step S1); the assistant for one not known. */
   const modeFor = (threadId: string): Mode => modeOf(store.thread(threadId)?.mode);
   /** The thread's system prompt: its mode's, or the assistant's it was pinned on. */
-  const systemOf = async (threadId: string): Promise<string> =>
-    modeSystem(modeFor(threadId), (await promptsFor(threadId)).system);
+  const systemOf = async (threadId: string): Promise<string> => {
+    const mode = modeFor(threadId);
+    const prompts = await promptsFor(threadId);
+    return mode.configPrompt ? prompts[mode.configPrompt] : modeSystem(mode, prompts.system);
+  };
   const toolsOf = (threadId: string) => registry.toolsFor(modeFor(threadId).tools);
   /** The block a thread's requests carry after the system prompt: the skills
    *  (step S2), read now, so a skill written or edited works from the next
@@ -1261,7 +1267,7 @@ export function createEngine(deps: EngineDeps): Engine {
       try {
         const stream = await deps.stream(buildParams(registry, messages, turn.brain, system, toolsOf(threadId), skills), {
           signal,
-          ...purpose(THREAD_PURPOSE),
+          ...purpose(deps.purpose ?? THREAD_PURPOSE),
         });
         for await (const ev of stream) {
           if (

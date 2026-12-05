@@ -68,6 +68,8 @@ export const setKey = (key: string): Promise<KeyStatus> =>
   invoke("assistant_key_set", { key });
 export const clearKey = (): Promise<KeyStatus> => invoke("assistant_key_clear");
 export const getSpend = (): Promise<Spend> => invoke("assistant_spend");
+/** Today's spend (local day) on calls made for `purpose`. */
+export const spendToday = (purpose: string): Promise<number> => invoke("assistant_spend_today", { purpose });
 export const setBudget = (limits: Limits): Promise<Limits> =>
   invoke("assistant_budget_set", { limits });
 

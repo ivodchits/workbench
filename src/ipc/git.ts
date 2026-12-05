@@ -103,6 +103,24 @@ export function landBranch(repoRoot: string, branch: string, target: string): Pr
   return invoke("land_branch", { repoRoot, branch, target });
 }
 
+/** One line `gitGrep` found. */
+export interface GrepHit {
+  path: string;
+  line: number;
+  text: string;
+}
+
+/** Tracked text files' lines matching `pattern` (an extended regex; any capital
+ *  makes it case-sensitive), in the git pathspecs `paths` (all files when empty). */
+export function gitGrep(repoRoot: string, pattern: string, paths: string[], max: number): Promise<GrepHit[]> {
+  return invoke("git_grep", { repoRoot, pattern, paths, max });
+}
+
+/** Tracked files matching the git pathspecs `paths`. */
+export function gitFiles(repoRoot: string, paths: string[], max: number): Promise<string[]> {
+  return invoke("git_files", { repoRoot, paths, max });
+}
+
 export function listWorktrees(repoRoot: string): Promise<WorktreeEntry[]> {
   return invoke("list_worktrees", { repoRoot });
 }

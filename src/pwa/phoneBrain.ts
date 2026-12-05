@@ -180,7 +180,7 @@ export async function startPhoneBrain(d: PhoneBrainDeps): Promise<PhoneBrain> {
 
   // Duck's own timers ring on the desktop: offline, the phone's Clock keeps them.
   const tools = [...phoneTools, getTime, ...REMINDER_TOOLS.filter((t) => t.name !== "set_timer" && t.name !== "cancel_timer")];
-  const prompts = { system: DEFAULT_PROMPTS.system + OFFLINE_NOTE, voice: DEFAULT_PROMPTS.voice };
+  const prompts = { ...DEFAULT_PROMPTS, system: DEFAULT_PROMPTS.system + OFFLINE_NOTE };
   const config: ConfigHost = {
     forThread: async () => prompts,
     current: () => Promise.reject(new Error(OFFLINE)),

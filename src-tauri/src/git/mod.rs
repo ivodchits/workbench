@@ -452,6 +452,65 @@ pub fn land_branch(repo_root: String, branch: String, target: String) -> Result<
     Ok(LandResult::new("landed", head, format!("{target} is at {branch}")))
 }
 
+/// One line `git_grep` found.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrepHit {
+    pub path: String,
+    pub line: u32,
+    pub text: String,
+}
+
+/// The project's tracked text files' lines matching `pattern` (an extended
+/// regex, case-insensitive unless it has a capital), in the files `paths` names
+/// (git pathspecs: `src/`, `*.md`; all when empty), at most `max` hits, each line
+/// cut to 300 characters (autonomous plan AM3.1: the orchestrator's
+/// `search_project`). Ignored and untracked files aren't searched.
+#[tauri::command]
+pub fn git_grep(repo_root: String, pattern: String, paths: Vec<String>, max: usize) -> Result<Vec<GrepHit>, String> {
+    if pattern.trim().is_empty() {
+        return Err("an empty pattern".into());
+    }
+    let root = Path::new(&repo_root);
+    let mut args: Vec<String> = vec!["grep".into(), "-n".into(), "-I".into(), "-E".into(), "--no-color".into()];
+    if !pattern.chars().any(|c| c.is_uppercase()) {
+        args.push("-i".into());
+    }
+    args.push("-e".into());
+    args.push(pattern);
+    if !paths.is_empty() {
+        args.push("--".into());
+        args.extend(paths);
+    }
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = run::exec(root, Spec::local(&refs))?;
+    // Exit 1 with nothing said is "no match".
+    if !out.ok && !out.stderr.trim().is_empty() {
+        return Err(out.stderr.trim().to_owned());
+    }
+    let max = max.clamp(1, 500);
+    Ok(out
+        .stdout
+        .lines()
+        .filter_map(|l| {
+            let (path, rest) = l.split_once(':')?;
+            let (line, text) = rest.split_once(':')?;
+            Some(GrepHit { path: path.to_owned(), line: line.parse().ok()?, text: text.trim_end().chars().take(300).collect() })
+        })
+        .take(max)
+        .collect())
+}
+
+/// The project's tracked files matching the git pathspecs `paths` (all when
+/// empty), at most `max`: the orchestrator's index of the docs.
+#[tauri::command]
+pub fn git_files(repo_root: String, paths: Vec<String>, max: usize) -> Result<Vec<String>, String> {
+    let mut args: Vec<&str> = vec!["ls-files", "--"];
+    args.extend(paths.iter().map(String::as_str));
+    let out = git_run(Path::new(&repo_root), &args)?;
+    Ok(out.lines().map(str::to_owned).take(max.clamp(1, 5000)).collect())
+}
+
 // ---------------------------------------------------------------------------
 // Existing worktrees: opening a session in a worktree that's already there (one a
 // killed session left behind, or one made outside Workbench) instead of a new one.
@@ -3559,6 +3618,28 @@ mod tests {
         assert_eq!(r.outcome, "landed", "{}", r.message);
         assert!(!dir.join("d.txt").exists(), "your checkout stays on its own branch");
         assert!(git_output(&dir, &["log", "-1", "--format=%s", "release"]).unwrap().contains("for release"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_orchestrator_searches_and_lists_tracked_files() {
+        let Some((dir, _main, _slots)) = land_setup("grep", &[]) else { return };
+        let root = dir.to_string_lossy().into_owned();
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::write(dir.join("docs/plan.md"), "# Plan
+The Lobby waits.
+").unwrap();
+        std::fs::write(dir.join("untracked.md"), "lobby
+").unwrap();
+        git_run(&dir, &["add", "docs"]).unwrap();
+        git_run(&dir, &["commit", "-q", "-m", "docs"]).unwrap();
+        let hits = git_grep(root.clone(), "lobby".into(), vec![], 10).unwrap();
+        assert_eq!(hits, vec![GrepHit { path: "docs/plan.md".into(), line: 2, text: "The Lobby waits.".into() }]);
+        // A capital makes it case-sensitive; no match is an empty list.
+        assert!(git_grep(root.clone(), "LOBBY".into(), vec![], 10).unwrap().is_empty());
+        assert_eq!(git_grep(root.clone(), "t".into(), vec!["*.txt".into()], 10).unwrap()[0].path, "a.txt");
+        assert_eq!(git_files(root.clone(), vec!["*.md".into()], 10).unwrap(), vec!["docs/plan.md".to_string()]);
+        assert!(git_grep(root, "(".into(), vec![], 10).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
 

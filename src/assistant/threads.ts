@@ -75,6 +75,21 @@ export interface ThreadBackend {
 
 export const ipcBackend: ThreadBackend = ipc;
 
+/** `backend` showing only the threads `keep` says (with their confirmations):
+ *  Duck's store doesn't hold the orchestrators' threads, and theirs holds nothing
+ *  else (autonomous plan AM3.1). They share duck.db's tables. */
+export function onlyThreads(backend: ThreadBackend, keep: (t: ThreadRow) => boolean): ThreadBackend {
+  return {
+    ...backend,
+    threadList: async () => (await backend.threadList()).filter(keep),
+    async pendingList() {
+      const [threads, pending] = await Promise.all([backend.threadList(), backend.pendingList()]);
+      const ids = new Set(threads.filter(keep).map((t) => t.id));
+      return pending.filter((p) => ids.has(p.threadId));
+    },
+  };
+}
+
 export interface ThreadStore {
   /** Load the thread list and the open confirmations. */
   load(): Promise<void>;

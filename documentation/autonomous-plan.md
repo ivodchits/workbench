@@ -1,6 +1,6 @@
 # Autonomous mode — Design and Development Plan
 
-> **Status: design agreed (2026-12-05); AM1.1–AM2.3 built (2026-12-05).** The three big
+> **Status: design agreed (2026-12-05); AM1.1–AM3.1 built (2026-12-05).** The three big
 > questions are settled (see "Settled decisions"). The proposed defaults stand unless
 > changed.
 
@@ -665,6 +665,57 @@ unless changed.
 - **Done when:** against the scripted engine, a brief becomes tasks and workers. A
   worker's escalation becomes an `ask_user` or a self-decision with a post. Your
   message reaches the right worker. Spend is metered per run and per day.
+- **Built (2026-12-05):**
+  - **The engine:** a second instance of Duck's engine
+    (`src/autonomous/orchestrator.ts`), with its own thread store over the same
+    duck.db tables (`onlyThreads`: Duck's store leaves out mode `orchestrator`'s
+    threads, so they never show in the drawer or its clean-up). The mode
+    `orchestrator` is found by id but never listed. It names its model (Opus 5.5,
+    a new `opus` brain in `routing.ts`, past Duck's soft limit too) and takes its
+    prompt from `config/orchestrator.md`, a third config file seeded like the
+    others, which keeps the safety rules verbatim. Its registry holds only the
+    run's tools, all run without a card (`gate: run`), and every call goes out as
+    `x-wb-purpose: autonomous` (the engine's new `purpose`). Compaction stays at
+    350K until AM5.1's rotation replaces it.
+  - **The pump** (`src/autonomous/pump.ts`): the inbox is the record. A turn
+    reads every unhandled event and marks them handled only once it went
+    through; a failed turn (any failing notice) keeps them, posts once and
+    retries after 1, 5 and 15 minutes. Immediate events wake it at once; news,
+    finished steps, a shepherd's own decisions and limit waits batch (10 min or
+    5). The heartbeat (30 min) fires only when the board, decisions or feed
+    changed. One turn per run at a time; what arrives meanwhile waits for the
+    next. The first turn gets the brief, the run's terms and the docs index (the
+    project's tracked markdown, via the new `git_files`) at high effort, as does
+    a turn whose words from you ask for hard thought. Events render as
+    `<run_events>`, your words inside `<user_message>` (which can't be closed
+    from inside), worker text inside `<worker_report untrusted>`.
+  - **The tools** (`src/assistant/tools/autonomous.ts`): the 20 the step names,
+    finding their run by the calling thread. `start_worker` starts the slot's
+    session (with a worker prompt: its branch, commit as you go, no push) and
+    then its shepherd. `answer_worker` answers an open question or plan
+    approval by its option's label or in words, or resumes a paused shepherd
+    with the answer, and posts it as "decided" unless it carries out your
+    decision; a permission prompt is refused (only you answer those).
+    `interrupt_worker` pauses the shepherd and sends Esc; `send_to_worker`
+    resumes it with the correction. While the run is stopped nothing goes to a
+    worker. `land_task` hands off to the lander. `search_project` is the new
+    `git_grep` command; `read_project_file` keeps to the project's folder;
+    `note` writes `notebook.md`; `finish_run` writes `report.md`, posts it and
+    turns the run off, refusing while a worker is still on a task.
+  - **Spend:** `createRunMeter` adds each `autonomous` call to the runs thinking
+    when it's made (split between several); the day's total is the ledger's
+    (`assistant_spend_today`, a new query by purpose and local day), shown by
+    `run_state` against the cap. The cap's switch is AM3.2.
+  - Checked: `orchestrator.test.ts` runs the real engine and tools on a scripted
+    Opus: a brief read with the docs index becomes two tasks, both started with
+    shepherds; a worker's pause becomes your decision, or a decision of its own
+    posted as decided; your message reaches the right worker, and nothing does
+    while stopped; spend per run and split; batching, the heartbeat, a failed
+    turn's retry, events arriving mid-turn, an off run; the tools' limits. Rust
+    tests for `git_grep`/`git_files` and the daily meter. The dev app boots with
+    Duck's core up.
+  - **Live test owed:** a real run on a scratch repo, which also proves AM2.1
+    (three real workers) and AM2.3 (real landings).
 
 ### Step AM3.2 — The daily cap and the brain switch
 - **Goal:** Past $7 a day, the orchestrator keeps working on the subscription without
@@ -850,7 +901,7 @@ unless changed.
 - [x] AM2.1 Slots and workers (live test owed: three real workers, with AM3.1)
 - [x] AM2.2 Shepherds
 - [x] AM2.3 Landing (live test owed: real workers, with AM3.1)
-- [ ] AM3.1 The orchestrator thread
+- [x] AM3.1 The orchestrator thread (live test owed: a real run on a scratch repo, with AM2.1's and AM2.3's)
 - [ ] AM3.2 The daily cap and the brain switch
 - [ ] AM4.1 The decision panel
 - [ ] AM4.2 The feed and the composer

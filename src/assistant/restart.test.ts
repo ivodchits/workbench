@@ -65,8 +65,9 @@ describe("Duck restarting without a reload (F6.3)", () => {
     const before = counts();
     const timersBefore = intervals.size;
     expect(before["duck-promoted"]).toBe(1);
-    // The core's own: the brain's, the reminders', the spend meter's; and its timers.
-    expect(before).toMatchObject({ "brain-tool-call": 1, "duck-reminders-changed": 1, "assistant-usage": 1 });
+    // The core's own: the brain's, the reminders', the spend meter's and the
+    // autonomous runs' meter's (AM3.1); and its timers.
+    expect(before).toMatchObject({ "brain-tool-call": 1, "duck-reminders-changed": 1, "assistant-usage": 2 });
     expect(timersBefore).toBeGreaterThanOrEqual(4);
 
     const starts: (string | null)[] = [];

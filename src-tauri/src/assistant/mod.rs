@@ -218,6 +218,13 @@ pub fn assistant_spend(ctx: State<'_, Arc<Assistant>>) -> Result<Spend, String> 
     budget::spend(&conn, limits).map_err(|e| e.to_string())
 }
 
+/// Today's spend on calls made for `purpose` (the orchestrators' daily meter).
+#[tauri::command]
+pub fn assistant_spend_today(ctx: State<'_, Arc<Assistant>>, purpose: String) -> Result<f64, String> {
+    let conn = ctx.db.conn.lock().expect("duck db lock poisoned");
+    budget::purpose_today(&conn, &purpose).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn assistant_budget_set(
     ctx: State<'_, Arc<Assistant>>,

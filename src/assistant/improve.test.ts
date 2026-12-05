@@ -20,6 +20,7 @@ import {
 } from "./config";
 import { fakePort, project, toolCtx, type FakePort } from "./fakePort.test-util";
 import type { MemoryHost } from "./memory";
+import { ORCHESTRATOR_PROMPT } from "./orchestratorPrompt";
 import { SYSTEM_PROMPT, VOICE_NOTE } from "./prompt";
 import { safetyFiles, selfProject } from "./selfdev";
 import { DEFAULT_SETTINGS } from "./settings";
@@ -54,15 +55,16 @@ describe("Duck's prompts as files", () => {
     const m = memConfig();
     const config = createConfig(m.store);
     const st = await config.current();
-    expect(st.prompts).toEqual({ system: SYSTEM_PROMPT, voice: VOICE_NOTE });
+    expect(st.prompts).toEqual({ system: SYSTEM_PROMPT, voice: VOICE_NOTE, orchestrator: ORCHESTRATOR_PROMPT });
     expect(m.disk.get("system.md")).toBe(SYSTEM_PROMPT);
     expect(m.seedOf.get("system.md")).toBe(await hashOf(SYSTEM_PROMPT));
     expect(m.writes.map((w) => w.message)).toEqual([
       "config: system.md, Duck's built-in default",
       "config: voice.md, Duck's built-in default",
+      "config: orchestrator.md, Duck's built-in default",
     ]);
     await config.current();
-    expect(m.writes).toHaveLength(2);
+    expect(m.writes).toHaveLength(3);
   });
 
   it("uses a file you edited, and lets one nobody touched follow a new build's default", async () => {
@@ -70,9 +72,13 @@ describe("Duck's prompts as files", () => {
     const edited = `${SYSTEM_PROMPT}\n\nWhen the user says "the backend", they mean the session titled backend-api.`;
     const m = memConfig({ "system.md": edited, "voice.md": oldVoice }, { "system.md": await hashOf("an older default"), "voice.md": await hashOf(oldVoice) });
     const st = await createConfig(m.store).current();
-    expect(st.prompts).toEqual({ system: edited, voice: VOICE_NOTE });
+    expect(st.prompts).toEqual({ system: edited, voice: VOICE_NOTE, orchestrator: ORCHESTRATOR_PROMPT });
     expect(m.disk.get("voice.md")).toBe(VOICE_NOTE);
-    expect(m.writes).toEqual([{ file: "voice.md", message: "config: voice.md follows the new built-in default" }]);
+    // A workspace from before the orchestrator's file gets it seeded (AM3.1).
+    expect(m.writes).toEqual([
+      { file: "voice.md", message: "config: voice.md follows the new built-in default" },
+      { file: "orchestrator.md", message: "config: orchestrator.md, Duck's built-in default" },
+    ]);
     expect(st.files.find((f) => f.file === "system.md")).toMatchObject({ used: "file", defaultChanged: true, problems: [] });
   });
 
@@ -195,7 +201,7 @@ describe("a change to Duck's config", () => {
     await s.config.forThread("old");
     const read = await s.call("improve_duck", { request: "When I say 'the backend' always pick the session titled backend-api", scope: "config" });
     const files = read.out.files as { file: string; text: string }[];
-    expect(files.map((f) => f.file)).toEqual(["system.md", "voice.md"]);
+    expect(files.map((f) => f.file)).toEqual(["system.md", "voice.md", "orchestrator.md"]);
     const anchor = "- Act on a session only when it's clear which one the user means";
     expect(files[0].text).toContain(anchor);
     const rule = `- When the user says "the backend", they mean the session titled backend-api.\n${anchor}`;

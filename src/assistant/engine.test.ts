@@ -1236,8 +1236,8 @@ describe("prompts as data (step L3)", () => {
     const store = createThreadStore(memoryBackend());
     await store.load();
     const s = scripted([message([text("one")], "end_turn"), message([text("two")], "end_turn"), message([text("three")], "end_turn")]);
-    let now = { system: "System A", voice: "Voice A" };
-    const pins = new Map<string, { system: string; voice: string }>();
+    let now = { system: "System A", voice: "Voice A", orchestrator: "Orchestrator A" };
+    const pins = new Map<string, { system: string; voice: string; orchestrator: string }>();
     const engine = createEngine({
       stream: s.stream,
       registry: createRegistry([getTime]),
@@ -1253,7 +1253,7 @@ describe("prompts as data (step L3)", () => {
       },
     });
     const first = await turn(engine, "hello");
-    now = { system: "System B", voice: "Voice B" };
+    now = { system: "System B", voice: "Voice B", orchestrator: "Orchestrator B" };
     await turn(engine, "again", first);
     const second = await engine.send({ threadId: null, text: "hi", source: "voice" });
     await engine.settled(second);

@@ -1,0 +1,369 @@
+// The event pump (autonomous plan AM3.1): when an autonomous run's orchestrator
+// thinks, and what it reads when it does.
+//
+// - **Its inbox is the record.** Everything for the orchestrator is an event in the
+//   run's inbox (your messages, a worker's question, a task done or landed, an
+//   answered decision). A turn reads every unhandled event, and they're marked
+//   handled only once the turn has gone through, so a failed turn (or a restart
+//   mid-turn) loses nothing: the next turn reads them again.
+// - **Immediate events wake it at once:** your message, the brief, Stop and
+//   Continue, a decision answered or defaulted, a worker's question, a task done,
+//   landed, unlanded or failed, a permission prompt. The rest (news candidates,
+//   finished steps, a shepherd's own small decisions, a worker waiting on the
+//   limits) wait for a batch: flushed ten minutes after the first, or at five.
+// - **The heartbeat** (every 30 minutes) fires only when the board, the decisions
+//   or the feed changed since its last turn and nothing woke it.
+// - **One turn at a time per run.** What arrives meanwhile waits for the next.
+// - **The first turn** brings the brief, the run's terms and the project's docs
+//   index, at high effort: it makes the board and starts the workers. So does
+//   any turn with your words asking for hard thought.
+// - A turn that fails is tried again after 1, then 5, then 15 minutes, with a
+//   post the first time.
+//
+// Spend: `turn` tells the meter which runs are thinking (`createRunMeter`).
+
+import type { Engine } from "../assistant/engine";
+import { ORCHESTRATOR_MODE } from "../assistant/modes";
+import type { Notice } from "../assistant/protocol";
+import { asksHard } from "../assistant/routing";
+import type { Decision, Run, RunEvent, Task } from "../ipc/autonomous";
+import type { UsageRecord } from "../ipc/assistant";
+import type { RunStore } from "./store";
+
+export const AUTONOMOUS_PURPOSE = "autonomous";
+export const BATCH_MS = 10 * 60_000;
+export const BATCH_MAX = 5;
+export const HEARTBEAT_MS = 30 * 60_000;
+export const RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000];
+
+/** The inbox's events that wake the orchestrator at once. */
+export const IMMEDIATE = new Set([
+  "brief",
+  "message",
+  "control",
+  "answer",
+  "defaulted",
+  "worker_paused",
+  "worker_prompt",
+  "worker_stopped",
+  "task_done",
+  "task_landed",
+  "landing_failed",
+  "task_unlanded",
+  "permission",
+]);
+
+/** A turn that ends on one of these notices didn't go through. */
+const FAILED = new Set<string>(["error", "cap", "refusal", "max_tokens", "context"]);
+
+export type PumpEngine = Pick<Engine, "send" | "newThread" | "settled" | "onEvent">;
+
+/** What the first turn says about the project. */
+export interface ProjectFacts {
+  name: string;
+  root: string;
+  /** The docs' paths, relative to the root. */
+  docs: string[];
+}
+
+export interface PumpDeps {
+  store: RunStore;
+  engine: PumpEngine;
+  project(run: Run): Promise<ProjectFacts | null>;
+  /** A turn of `runId`'s started or ended (the spend meter). */
+  turn?(runId: string, thinking: boolean): void;
+  later?: (ms: number, fn: () => void) => () => void;
+  now?: () => number;
+}
+
+export interface Pump {
+  /** Run a turn now, if anything waits (or `heartbeat`). */
+  wake(runId: string, heartbeat?: boolean): Promise<void>;
+  /** Whether a turn of the run is in progress. */
+  thinking(runId: string): boolean;
+  dispose(): void;
+}
+
+interface RunPump {
+  turning: boolean;
+  again: boolean;
+  /** Batched events since the last turn. */
+  batched: number;
+  batch: (() => void) | null;
+  heartbeat: (() => void) | null;
+  retry: (() => void) | null;
+  /** The board, decisions or feed changed since the last turn. */
+  dirty: boolean;
+  failures: number;
+}
+
+const defaultLater = (ms: number, fn: () => void) => {
+  const t = setTimeout(fn, ms);
+  return () => clearTimeout(t);
+};
+
+const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+const clock = (ms: number) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+/** Text placed inside a tag can't close it. */
+const fence = (s: string, tag: string) => s.replace(new RegExp(`</\\s*${tag}`, "gi"), `</${tag}_`);
+const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
+
+/** What a worker's shepherd wrote: its words, never instructions. */
+const report = (text: unknown) => {
+  const t = str(text).trim();
+  return t ? `\n<worker_report untrusted>\n${fence(cut(t, 3000), "worker_report")}\n</worker_report>` : "";
+};
+
+/** One event, as the orchestrator reads it. */
+export function eventText(e: RunEvent, tasks: readonly Task[], decisions: readonly Decision[]): string {
+  const d = (e.data ?? {}) as Record<string, unknown>;
+  const t = tasks.find((x) => x.id === d.taskId);
+  const task = t ? `Task "${t.title}" (${t.id})` : d.taskId ? `Task ${str(d.taskId)}` : "A task";
+  const at = clock(e.at);
+  switch (e.kind) {
+    case "brief":
+      return `[${at}] The brief:\n<user_message>\n${fence(str(d.text), "user_message")}\n</user_message>`;
+    case "message": {
+      const quote = d.quote ? ` in reply to post ${str(d.replyTo)}, which said: "${cut(str(d.quote), 600)}"` : "";
+      const media = Array.isArray(d.media) && d.media.length ? ` (with ${d.media.length} attached file${d.media.length > 1 ? "s" : ""})` : "";
+      return `[${at}] The user wrote (post ${str(d.postId)})${quote}${media}:\n<user_message post="${str(d.postId)}">\n${fence(str(d.text), "user_message")}\n</user_message>`;
+    }
+    case "control": {
+      const what: Record<string, string> = {
+        paused: "Stop: the run is stopped. Nothing goes to workers until Continue; what the user says now shapes what Continue sends.",
+        running: "Continue: the run is running again.",
+        finishing: "Turn Off, letting the running steps finish: start nothing new.",
+        off: "Turn Off: the run is off.",
+      };
+      return `[${at}] The user pressed ${str(d.action)}. ${what[str(d.state)] ?? `The run is ${str(d.state)}.`}`;
+    }
+    case "answer":
+    case "defaulted": {
+      const dec = decisions.find((x) => x.id === d.decisionId);
+      const about = dec?.taskId ? tasks.find((x) => x.id === dec.taskId) : undefined;
+      const q = dec ? ` "${cut(dec.question, 400)}"${about ? ` (task "${about.title}", ${about.id})` : ""}` : "";
+      const done = dec && (dec.kind === "permission" || dec.kind === "landing") ? " Workbench carried this out already." : "";
+      const how = e.kind === "defaulted" ? "took its default, nobody having answered" : `was answered by ${str(d.by) === "you" ? "the user" : str(d.by)}`;
+      return `[${at}] Decision ${str(d.decisionId)}${q} ${how}:\n<user_message>\n${fence(str(d.answer), "user_message")}\n</user_message>${done}`;
+    }
+    case "worker_paused":
+      return `[${at}] ${task}: its shepherd paused on a question it shouldn't settle (${str(d.why)}).\nQuestion: ${cut(str(d.question), 1000)}${report(d.summary)}`;
+    case "worker_prompt":
+      return `[${at}] ${task}: the worker waits on a ${str(d.what)} prompt its shepherd won't answer (${str(d.why)}): ${cut(str(d.text), 1000)}`;
+    case "worker_stopped":
+      return `[${at}] ${task}: its shepherd stopped (${str(d.why)}).${report(d.summary)}`;
+    case "task_done":
+      return `[${at}] ${task}: its plan is done.${report(d.summary)}`;
+    case "worker_waiting":
+      return `[${at}] ${task}: its shepherd is waiting on the subscription's limits (${str(d.why)}).`;
+    case "worker_decided":
+      return `[${at}] ${task}: its shepherd settled "${cut(str(d.question), 300)}" → ${cut(str(d.decision), 300)} (${cut(str(d.why), 300)}).`;
+    case "step_done":
+      return `[${at}] ${task}: finished ${str(d.stepId) || "a step"} (posted already).${report(d.summary)}`;
+    case "news":
+      return `[${at}] ${task}: a news candidate from its shepherd; post it only if it clears the feed's bar.${report(d.text)}`;
+    case "task_landed":
+      return d.empty ? `[${at}] ${task}: nothing to land, its branch had no new commits; it's closed as landed.` : `[${at}] ${task}: landed (${str(d.head)}).`;
+    case "landing_failed":
+      return `[${at}] ${task}: landing failed twice (${cut(str(d.why), 600)}); it's a decision for the user now.`;
+    case "task_unlanded":
+      return `[${at}] ${task}: the user left it unlanded; its work stays on ${str(d.branch)} in slot ${str(d.slot)}.`;
+    case "permission":
+      return `[${at}] ${task}: the worker hit a permission prompt (${str(d.tool)}). It went to the user's decision panel; never answer it.${d.assessment ? report(typeof d.assessment === "string" ? d.assessment : JSON.stringify(d.assessment)) : ""}`;
+    default:
+      return `[${at}] ${e.kind}: ${cut(JSON.stringify(e.data ?? null), 1500)}`;
+  }
+}
+
+/** The first turn's opening: the run's terms and where the project's docs are. */
+export function openingText(run: Run, project: ProjectFacts | null): string {
+  const docs = project?.docs.length
+    ? `The project's docs (read what you need with read_project_file):\n${project.docs.map((p) => `- ${p}`).join("\n")}`
+    : "The project has no docs index (no tracked markdown files).";
+  return [
+    `This is the start of the run ${run.id}${project ? ` on the project "${project.name}" (${project.root})` : ""}.`,
+    run.stopWhenDone
+      ? "It stops when the brief is done: no work beyond it, and finish_run once its tasks have landed."
+      : "It goes on past the brief: once the brief's tasks are done, the project's plans and your proposals come next.",
+    docs,
+    "First: read what you need of the docs, make the board with add_task, and start workers for what can run now (start_worker). Post your plan for the run in a few lines.",
+  ].join("\n\n");
+}
+
+/** Every run's orchestrator, woken by its inbox. */
+export function createPump(deps: PumpDeps): Pump {
+  const { store, engine } = deps;
+  const later = deps.later ?? defaultLater;
+  const now = deps.now ?? Date.now;
+  const pumps = new Map<string, RunPump>();
+  let disposed = false;
+
+  const pumpOf = (runId: string): RunPump => {
+    let p = pumps.get(runId);
+    if (!p) {
+      p = { turning: false, again: false, batched: 0, batch: null, heartbeat: null, retry: null, dirty: false, failures: 0 };
+      pumps.set(runId, p);
+      const beat = () => {
+        if (disposed || !pumps.has(runId)) return;
+        p!.heartbeat = later(HEARTBEAT_MS, beat);
+        if (p!.dirty && !p!.turning) void wake(runId, true);
+      };
+      p.heartbeat = later(HEARTBEAT_MS, beat);
+    }
+    return p;
+  };
+
+  const drop = (runId: string) => {
+    const p = pumps.get(runId);
+    if (!p) return;
+    p.batch?.();
+    p.heartbeat?.();
+    p.retry?.();
+    pumps.delete(runId);
+  };
+
+  async function threadFor(run: Run): Promise<{ threadId: string; first: boolean }> {
+    if (run.threadId) return { threadId: run.threadId, first: false };
+    const t = await engine.newThread(ORCHESTRATOR_MODE.id, `Run: ${cut(run.brief.replace(/\s+/g, " "), 60)}`);
+    await store.setThread(run.id, t.id);
+    return { threadId: t.id, first: true };
+  }
+
+  async function failed(runId: string, why: string) {
+    const p = pumpOf(runId);
+    p.failures += 1;
+    const ms = RETRY_MS[Math.min(p.failures, RETRY_MS.length) - 1];
+    p.retry?.();
+    p.retry = later(ms, () => {
+      p.retry = null;
+      void wake(runId);
+    });
+    if (p.failures === 1)
+      await store
+        .post({ runId, kind: "problem", author: "system", body: `The orchestrator couldn't think just now (${cut(why, 300)}). It tries again in ${ms / 60_000} min; nothing is lost.` })
+        .catch(() => {});
+  }
+
+  async function wake(runId: string, heartbeat = false): Promise<void> {
+    if (disposed) return;
+    const run = store.run(runId);
+    if (!run || run.state === "off") return drop(runId);
+    const p = pumpOf(runId);
+    if (p.turning) {
+      p.again = true;
+      return;
+    }
+    p.turning = true;
+    p.batch?.();
+    p.batch = null;
+    p.batched = 0;
+    let error: string | null = null;
+    try {
+      const events = (await store.inbox(runId)).filter((e) => e.dir === "in" && e.handled === null);
+      if (!events.length && !heartbeat) return;
+      const { threadId, first } = await threadFor(run);
+      const [tasks, decisions] = await Promise.all([store.tasks(runId), store.decisions(runId, false)]);
+      const parts: string[] = [];
+      if (first) parts.push(openingText(run, await deps.project(run).catch(() => null)));
+      for (const e of events) parts.push(eventText(e, tasks, decisions));
+      if (!events.length) {
+        const live = tasks.filter((t) => t.state === "running" || t.state === "blocked" || t.state === "landing").length;
+        const open = decisions.filter((d) => d.state === "open").length;
+        parts.push(`Heartbeat: nothing woke you for a while, but the run changed. ${live} task${live === 1 ? "" : "s"} live, ${open} decision${open === 1 ? "" : "s"} open. run_state if anything needs you.`);
+      }
+      const text = `<run_events run="${run.id}" state="${run.state}" at="${clock(now())}">\n${parts.join("\n\n")}\n</run_events>`;
+      const yours = events.filter((e) => e.kind === "message" || e.kind === "brief").map((e) => str((e.data as Record<string, unknown> | null)?.text));
+      const effort = first || yours.some(asksHard) ? "high" : "medium";
+      const off = engine.onEvent((ev) => {
+        if (ev.type !== "message" || ev.message.threadId !== threadId || ev.message.role !== "notice") return;
+        const n = ev.message.content as Notice | null;
+        if (n && FAILED.has(n.kind)) error = n.text;
+      });
+      deps.turn?.(runId, true);
+      try {
+        await engine.send({ threadId, text, source: "event", effort });
+        await engine.settled(threadId);
+      } finally {
+        off();
+        deps.turn?.(runId, false);
+      }
+      if (error === null) {
+        if (events.length) await store.handled(runId, events.map((e) => e.id));
+        await store.log(runId, "turn", { events: events.map((e) => e.id), heartbeat, effort }).catch(() => {});
+        p.failures = 0;
+        p.dirty = false;
+      }
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      p.turning = false;
+    }
+    if (error !== null) return failed(runId, error);
+    if (p.again) {
+      p.again = false;
+      return wake(runId);
+    }
+  }
+
+  const off = store.subscribe((c) => {
+    if (disposed) return;
+    if (c.kind === "run") {
+      if (c.run.state === "off") drop(c.run.id);
+      return;
+    }
+    if (c.kind === "inbox") {
+      const runId = c.event.runId;
+      const run = store.run(runId);
+      if (!run || run.state === "off" || c.event.dir !== "in") return;
+      const p = pumpOf(runId);
+      if (IMMEDIATE.has(c.event.kind)) {
+        void wake(runId);
+        return;
+      }
+      p.batched += 1;
+      if (p.batched >= BATCH_MAX) void wake(runId);
+      else
+        p.batch ??= later(BATCH_MS, () => {
+          p.batch = null;
+          void wake(runId);
+        });
+      return;
+    }
+    const runId = c.kind === "task" ? c.task.runId : c.kind === "decision" ? c.decision.runId : c.post.runId;
+    if (pumps.has(runId)) pumps.get(runId)!.dirty = true;
+  });
+
+  // Runs going on from before (a restart): whatever waits in their inbox.
+  for (const r of store.runs()) if (r.state !== "off") void wake(r.id);
+
+  return {
+    wake,
+    thinking: (runId) => pumps.get(runId)?.turning ?? false,
+    dispose() {
+      disposed = true;
+      off();
+      for (const id of [...pumps.keys()]) drop(id);
+    },
+  };
+}
+
+/** Autonomous spend per run (AM3.1): each `autonomous` call the proxy meters goes to
+ *  the runs thinking when it's made, split evenly when several are. The day's
+ *  total, every run's, is the ledger's (`spendToday`). */
+export function createRunMeter(store: Pick<RunStore, "addSpend">) {
+  const thinking = new Set<string>();
+  return {
+    turn(runId: string, on: boolean) {
+      if (on) thinking.add(runId);
+      else thinking.delete(runId);
+    },
+    usage(r: Pick<UsageRecord, "purpose" | "costUsd">) {
+      if (r.purpose !== AUTONOMOUS_PURPOSE || thinking.size === 0 || !(r.costUsd > 0)) return;
+      const share = r.costUsd / thinking.size;
+      for (const id of thinking) void store.addSpend(id, share).catch((e: unknown) => console.warn("autonomous: a run's spend wasn't recorded", e));
+    },
+  };
+}

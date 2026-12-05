@@ -10,17 +10,20 @@
 // the rest of the month. There, "think hard" (said, or the drawer's toggle) sends
 // that one message on Sonnet. It goes out as a per-message effort system message,
 // so the cache stays; a model change re-reads the thread once on the other model.
+// A mode may name its model (the orchestrator's Opus, autonomous plan AM3.1): its
+// threads always run on it, the soft limit aside (its spend has its own cap).
 
 import type { Backend } from "./brain/policy";
-import { modeOf } from "./modes";
+import { findMode, modeOf } from "./modes";
 import type { Effort, Source } from "./protocol";
-import { MAIN_MODEL, PRIMITIVE_MODEL } from "./prompt";
+import { MAIN_MODEL, ORCHESTRATOR_MODEL, PRIMITIVE_MODEL } from "./prompt";
 
-export type Brain = "sonnet" | "haiku";
+export type Brain = "sonnet" | "haiku" | "opus";
 
 export const MODELS: Record<Brain, string> = {
   sonnet: MAIN_MODEL,
   haiku: PRIMITIVE_MODEL,
+  opus: ORCHESTRATOR_MODEL,
 };
 
 /** "Think hard": raise the effort, and on Haiku, go to Sonnet for this message. */
@@ -80,6 +83,8 @@ export function route(input: {
 }): Route {
   const effort = input.effort ?? pickEffort(input.text, input.mode, input.source);
   if (input.brain) return { brain: input.brain, effort };
+  const own = findMode(input.mode)?.brain;
+  if (own) return { brain: own, effort };
   if (!input.degraded) return { brain: "sonnet", effort };
   // Past the soft limit: Sonnet only when asked for by name or by "think hard".
   const hard = input.source !== "event" && (input.effort === "high" || asksHard(input.text));

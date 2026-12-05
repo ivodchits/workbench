@@ -29,9 +29,14 @@
 // The built-in chat and duck are set so in the settings (`sessionModes`), yours
 // with `backend: session` in the skill. The assistant never is: M3's own policy
 // moves it.
+//
+// The orchestrator (autonomous plan AM3.1) is a mode too, but never Duck's: its
+// threads run on their own engine, on Opus, with the prompt from
+// `config/orchestrator.md` and the run's tools. It isn't offered in the drawer.
 
 import { SAFETY_RULES } from "./config";
 import type { Effort } from "./protocol";
+import type { Brain } from "./routing";
 
 export type ModeId = "assistant" | "chat" | "duck";
 
@@ -56,6 +61,12 @@ export interface Mode {
   /** Where its threads think (step D3): `session` is the subscription brain. A
    *  built-in mode's comes from the settings (`thinksOnSession`). */
   backend?: ModeBackend;
+  /** The model its threads always run on (the orchestrator's Opus); routed when
+   *  absent. */
+  brain?: Brain;
+  /** Its system prompt is this config file's (`config.ts`), pinned like the
+   *  assistant's. */
+  configPrompt?: "orchestrator";
 }
 
 export type ModeBackend = "api" | "session";
@@ -165,6 +176,20 @@ export const MODES: Record<ModeId, Mode> = {
 
 export const MODE_IDS = Object.keys(MODES) as ModeId[];
 
+/** An autonomous run's mind (AM3.1): found by id, never listed. */
+export const ORCHESTRATOR_MODE: Mode = {
+  id: "orchestrator",
+  title: "orchestrator",
+  about: "an autonomous run's mind",
+  effort: "medium",
+  systemPrompt: null,
+  configPrompt: "orchestrator",
+  // Its engine's registry holds only the run's tools.
+  tools: null,
+  voicePatience: null,
+  brain: "opus",
+};
+
 export const isModeId = (id: unknown): id is ModeId => typeof id === "string" && id in MODES;
 
 /** The modes from your skills (step S2), by id. */
@@ -172,12 +197,13 @@ let userModes = new Map<string, Mode>();
 
 /** Register the modes your skills declare (replacing the ones before). */
 export function setUserModes(modes: readonly Mode[]): void {
-  userModes = new Map(modes.filter((m) => !isModeId(m.id)).map((m) => [m.id, m]));
+  userModes = new Map(modes.filter((m) => !isModeId(m.id) && m.id !== ORCHESTRATOR_MODE.id).map((m) => [m.id, m]));
 }
 
 /** A mode by id, built in or yours; null for one not known. */
 export function findMode(id: string | null | undefined): Mode | null {
   if (isModeId(id)) return MODES[id];
+  if (id === ORCHESTRATOR_MODE.id) return ORCHESTRATOR_MODE;
   return (id && userModes.get(id)) || null;
 }
 

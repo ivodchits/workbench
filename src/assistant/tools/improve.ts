@@ -29,7 +29,11 @@ function config(env: Pick<PrepareEnv, "config">): ConfigHost {
   return env.config;
 }
 
-const DEFAULT_TEXT: Record<ConfigFile, string> = { "system.md": DEFAULT_PROMPTS.system, "voice.md": DEFAULT_PROMPTS.voice };
+const DEFAULT_TEXT: Record<ConfigFile, string> = {
+  "system.md": DEFAULT_PROMPTS.system,
+  "voice.md": DEFAULT_PROMPTS.voice,
+  "orchestrator.md": DEFAULT_PROMPTS.orchestrator,
+};
 
 const configSchema = z.object({
   file: z.enum(CONFIG_FILES),

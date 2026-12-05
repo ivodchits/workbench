@@ -1,0 +1,146 @@
+// An autonomous run's mind (autonomous plan AM3.1), put together: the
+// orchestrators' engine (Duck's engine, its own thread store, Opus, the run's tools
+// only, metered as `autonomous`), the event pump that wakes it, and the run's
+// spend meter. `index.ts` gives it the app; tests give it a scripted stream.
+
+import { createEngine, type Engine, type StreamFn } from "../assistant/engine";
+import type { ConfigHost } from "../assistant/config";
+import type { AutopilotManager } from "../assistant/autopilot";
+import type { PlanStep } from "../assistant/generatedPlan";
+import type { WorkbenchPort } from "../assistant/port";
+import type { DuckSettings } from "../assistant/settings";
+import type { ThreadStore } from "../assistant/threads";
+import { orchestratorTools, type RunHost } from "../assistant/tools/autonomous";
+import { createRegistry } from "../assistant/tools/registry";
+import type { Task } from "../ipc/autonomous";
+import type { UsageRecord } from "../ipc/assistant";
+import { AUTONOMOUS_PURPOSE, createPump, createRunMeter, type ProjectFacts, type Pump } from "./pump";
+import { startShepherd } from "./shepherd";
+import type { RunStore } from "./store";
+import { startTaskWorker, taskBranch } from "./workers";
+
+/** The docs the first turn lists: markdown the project tracks, at most this many. */
+const DOCS_MAX = 150;
+const DOC_PATHS = ["*.md", "documentation/", "docs/"];
+
+/** The orchestrator compacts like a Duck thread past this, until rotation (AM5.1)
+ *  takes over. */
+const COMPACT_AT = 350_000;
+
+/** A worker's first prompt: its task, and how a run's worker works. */
+export function workerPrompt(task: Pick<Task, "title" | "body">, branch: string, target: string | null): string {
+  const body = task.body.trim();
+  return [
+    task.title,
+    ...(body ? [body] : []),
+    `You're a worker in an autonomous run on this project. You work in a worktree of your own, on the branch ${branch}${target ? ` made from ${target}` : ""}. Commit your work there as you go, with clear messages; don't push, and don't switch branches. Follow the project's CLAUDE.md and docs. When the task is done, say so plainly: what you did, and how you checked it.`,
+  ].join("\n\n");
+}
+
+export interface OrchestratorDeps {
+  store: RunStore;
+  port: WorkbenchPort;
+  autopilot: AutopilotManager;
+  /** The lander (AM2.3). */
+  land(runId: string, taskId: string): Promise<unknown>;
+  stream: StreamFn;
+  /** The orchestrators' threads only (`onlyThreads`). */
+  threads: ThreadStore;
+  config?: ConfigHost;
+  settings: () => DuckSettings;
+  digest: RunHost["digest"];
+  files: RunHost["files"];
+  readFile: RunHost["readFile"];
+  grep: RunHost["grep"];
+  /** Tracked files matching git pathspecs (the docs index). */
+  gitFiles(root: string, paths: string[], max: number): Promise<string[]>;
+  spentToday: RunHost["spentToday"];
+  /** The proxy's metered calls. */
+  onUsage(cb: (r: UsageRecord) => void): () => void;
+  later?: (ms: number, fn: () => void) => () => void;
+  now?: () => number;
+}
+
+export interface Orchestrator {
+  engine: Engine;
+  pump: Pump;
+  dispose(): void;
+}
+
+export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
+  const { store, port, autopilot } = deps;
+  const now = deps.now ?? Date.now;
+
+  async function startWorker(runId: string, taskId: string, steps: PlanStep[] | null) {
+    const before = (await store.tasks(runId)).find((t) => t.id === taskId);
+    if (!before) throw new Error(`no task ${taskId}`);
+    const target = store.settings(runId).target;
+    const task = await startTaskWorker({ store, port, now }, runId, taskId, {
+      prompt: workerPrompt(before, taskBranch(runId, taskId), target),
+    });
+    // The shepherd comes once the session is up; a failure is the run's to hear.
+    void startShepherd({ autopilot, port, now }, task, { steps }).catch(async (e: unknown) => {
+      const why = e instanceof Error ? e.message : String(e);
+      await store.post({ runId, taskId, kind: "problem", author: "system", body: `"${task.title}" has no shepherd: ${why}.` }).catch(() => {});
+      await store.tell(runId, "worker_stopped", { taskId, session: task.session, why: `its shepherd didn't start: ${why}`, summary: "" }).catch(() => {});
+    });
+    return { task, message: null };
+  }
+
+  const host: RunHost = {
+    store,
+    port,
+    autopilot,
+    startWorker,
+    land(runId, taskId) {
+      void deps.land(runId, taskId).catch(async (e: unknown) => {
+        const why = e instanceof Error ? e.message : String(e);
+        await store.tell(runId, "landing_failed", { taskId, why }).catch(() => {});
+      });
+    },
+    digest: deps.digest,
+    files: deps.files,
+    readFile: deps.readFile,
+    grep: deps.grep,
+    spentToday: deps.spentToday,
+    now,
+  };
+
+  const engine = createEngine({
+    stream: deps.stream,
+    registry: createRegistry(orchestratorTools(host)),
+    port,
+    store: deps.threads,
+    // The run is what you allowed when you started it; what needs you is a decision.
+    gate: () => "run",
+    settings: () => ({ ...deps.settings(), compactAt: COMPACT_AT }),
+    config: deps.config,
+    purpose: AUTONOMOUS_PURPOSE,
+  });
+
+  const meter = createRunMeter(store);
+  const offUsage = deps.onUsage((r) => meter.usage(r));
+
+  async function project(run: { projectId: string }): Promise<ProjectFacts | null> {
+    const p = port.listProjects().find((x) => x.id === run.projectId);
+    if (!p) return null;
+    const files = await deps.gitFiles(p.rootPath, DOC_PATHS, 2000).catch(() => [] as string[]);
+    const docs = [...new Set(files.filter((f) => /\.md$/i.test(f)))]
+      .filter((f) => !/(^|\/)(node_modules|vendor|third_party)\//.test(f))
+      .sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b))
+      .slice(0, DOCS_MAX);
+    return { name: p.name, root: p.rootPath, docs };
+  }
+
+  const pump = createPump({ store, engine, project, turn: meter.turn, later: deps.later, now });
+
+  return {
+    engine,
+    pump,
+    dispose() {
+      pump.dispose();
+      offUsage();
+      engine.dispose();
+    },
+  };
+}

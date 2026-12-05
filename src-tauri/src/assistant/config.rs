@@ -2,7 +2,8 @@
 //! system prompt and spoken-reply note are read from, and each thread's pin on the
 //! version it started with.
 //!
-//! - The files are `system.md` and `voice.md`, nothing else. A missing one is
+//! - The files are `system.md`, `voice.md` and `orchestrator.md` (an autonomous
+//!   run's orchestrator's, AM3.1), nothing else. A missing one is
 //!   `None`, and Duck uses its built-in default (and writes it, as the seed).
 //! - A write goes over the text it was read as (`expected`), like the core memory,
 //!   and is committed in the workspace's repo by the caller.
@@ -22,7 +23,7 @@ use serde::Serialize;
 use super::trust;
 
 pub const DIR: &str = "config";
-pub const FILES: [&str; 2] = ["system.md", "voice.md"];
+pub const FILES: [&str; 3] = ["system.md", "voice.md", "orchestrator.md"];
 const MAX_BYTES: usize = 128 * 1024;
 /// A snapshot holds every file's text, and a little more.
 const MAX_SNAPSHOT_BYTES: usize = FILES.len() * MAX_BYTES + 4096;

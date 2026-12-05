@@ -79,6 +79,16 @@ pub fn month_to_date(conn: &Connection) -> rusqlite::Result<f64> {
     )
 }
 
+/// Today's spend (local day) on calls made for `purpose`: the orchestrators'
+/// daily meter (autonomous plan AM3.1), whose cap moves them to the subscription.
+pub fn purpose_today(conn: &Connection, purpose: &str) -> rusqlite::Result<f64> {
+    conn.query_row(
+        &format!("SELECT COALESCE(SUM(cost_usd), 0) FROM assistant_usage WHERE ts >= {DAY_START} AND purpose = ?1"),
+        [purpose],
+        |r| r.get(0),
+    )
+}
+
 /// Whether a call for `model` with `purpose` may go out when `spent` of `limits` is
 /// used. `Err` carries the message for the refusal.
 pub fn admit(limits: &Limits, spent: f64, model: &str, purpose: &str) -> Result<(), String> {
@@ -214,6 +224,19 @@ mod tests {
             usage: Usage::default(),
             cost_usd: cost,
         }
+    }
+
+    #[test]
+    fn a_purpose_is_metered_by_the_day() {
+        let db = DuckDb::open_in_memory().unwrap();
+        let conn = db.conn.lock().unwrap();
+        let now = now_ms();
+        insert(&conn, &row(now, "claude-opus-5-5", "autonomous", 1.25)).unwrap();
+        insert(&conn, &row(now, "claude-sonnet-5-5", "thread", 3.0)).unwrap();
+        // Two days ago is always before today.
+        insert(&conn, &row(now - 2 * 86_400_000, "claude-opus-5-5", "autonomous", 9.0)).unwrap();
+        assert!((purpose_today(&conn, "autonomous").unwrap() - 1.25).abs() < 1e-9);
+        assert_eq!(purpose_today(&conn, "nothing").unwrap(), 0.0);
     }
 
     #[test]

@@ -110,7 +110,7 @@ import { loadSettings, type SettingsStore } from "./settings";
 import { createSummarizer, ipcSummaryBackend, Summary } from "./summarize";
 import { createTurnMeter } from "./spend";
 import { createTurnClock, statLine, timingStats, type TurnTiming } from "./timings";
-import { createThreadStore, ipcBackend, type ThreadStore } from "./threads";
+import { createThreadStore, ipcBackend, onlyThreads, type ThreadStore } from "./threads";
 import type { ReaderHost } from "./tools/readAloud";
 import type { ScreenHost } from "./tools/screenshot";
 import type { QuietHost } from "./tools/quiet";
@@ -137,11 +137,11 @@ import { connectLocal, createHosts, type MachineRef } from "./hosts";
 import { createFleetHub, runFleetLink, serveFleet } from "./fleetHosts";
 import { createFleetPort, type FleetPort } from "./port.fleet";
 import { createSwappableEndpoint, createSwitchTransport, type SwappableEndpoint, type SwitchTransport } from "./switchTransport";
-import { createScope, type Scope } from "./scope";
+import { createScope, unlisten, type Scope } from "./scope";
 import { createFleetTools, type FleetTools } from "./fleet";
 import { createRemotes } from "./remotes";
-import { gitOriginUrl, landBranch } from "../ipc/git";
-import { attachPaths, waitingDelete, waitingList, waitingPut } from "../ipc/assistant";
+import { gitFiles, gitGrep, gitOriginUrl, landBranch } from "../ipc/git";
+import { attachPaths, spendToday, waitingDelete, waitingList, waitingPut } from "../ipc/assistant";
 import {
   fleetDrained,
   fleetHostSend,
@@ -195,7 +195,9 @@ import { brainToolResult, onWorkerRender, type McpResult } from "../ipc/brain";
 import { imageAsSvg, renderSvg, toPng } from "../drawing/render";
 import { voiceMessage } from "./voiceNames";
 import { createSkills, type Skill, type SkillsHost } from "./skills";
-import { allModes, isModeId, modeOf, thinksOnSession } from "./modes";
+import { allModes, isModeId, modeOf, ORCHESTRATOR_MODE, thinksOnSession } from "./modes";
+import { createOrchestrator } from "../autonomous/orchestrator";
+import { AUTONOMOUS_PURPOSE } from "../autonomous/pump";
 import { skillsList, skillWrite } from "../ipc/duckSkills";
 import { FLOOR } from "./trust/floor";
 import { replay, type ReplayReport } from "./trust/replay";
@@ -1353,7 +1355,8 @@ async function startCore(d: CoreDeps): Promise<Core> {
 
 async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
   const { announcer } = d;
-  const s = createThreadStore(ipcBackend);
+  // The orchestrators' threads are theirs, never in Duck's drawer (AM3.1).
+  const s = createThreadStore(onlyThreads(ipcBackend, (t) => t.mode !== ORCHESTRATOR_MODE.id));
   await s.load();
   const settings = await loadSettings();
   // Without its store, trust falls back to W2's cards rather than keeping Duck off.
@@ -1631,6 +1634,8 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
   );
   const { hosts, fleetPort, fleetTools, registry, browser, hosted } = d;
   void fleetTools.load().catch((e: unknown) => console.warn("duck: the waiting queue didn't load", e));
+  // Duck's prompt files, the orchestrator's among them (AM3.1).
+  const config = createConfig(ipcConfigStore(() => settings.get().workspace));
   const engine = createEngine({
     attachments: {
       prepare: attachPrepare,
@@ -1669,7 +1674,7 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
     ),
     core: createCoreHost(() => settings.get().workspace),
     memory,
-    config: createConfig(ipcConfigStore(() => settings.get().workspace)),
+    config,
     routines: routinesHost,
     skills,
     eventLevel: (threadId, level) => levels.set(threadId, level),
@@ -1909,6 +1914,32 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
       .catch((e: unknown) => console.warn("autonomous: a worker's media didn't reach its run", e));
   });
   scope.add(() => void offMedia.then((off) => off()));
+  // Each live run's mind (AM3.1): its own engine and threads, woken by the run's inbox.
+  const orchestratorThreads = createThreadStore(onlyThreads(ipcBackend, (t) => t.mode === ORCHESTRATOR_MODE.id));
+  await orchestratorThreads.load().catch((e: unknown) => console.error("duck: the orchestrators' threads didn't load", e));
+  const orchestrator = createOrchestrator({
+    store: runStore,
+    port: localPort,
+    autopilot,
+    land: (runId, taskId) => lander.land(runId, taskId),
+    stream: async (params, opts) => (await getClient()).beta.messages.stream(params, opts),
+    threads: orchestratorThreads,
+    config,
+    settings: settings.get,
+    digest: async (id) => {
+      const session = localPort.listSessions().find((x) => x.id === id);
+      if (!session) throw new Error("the worker's session is gone");
+      const sum = (await summaries.summarize(session)).summary;
+      return sum && { headline: sum.headline, done: sum.done, openQuestions: sum.open_questions, needsYou: sum.needs_you };
+    },
+    files: { read: autoFileRead, write: autoFileWrite, append: autoFileAppend },
+    readFile,
+    grep: gitGrep,
+    gitFiles,
+    spentToday: () => spendToday(AUTONOMOUS_PURPOSE),
+    onUsage: (cb) => unlisten(onUsage(cb)),
+  });
+  scope.add(() => orchestrator.dispose());
   await routines.load().catch((e: unknown) => console.error("duck: routines didn't load", e));
   void housekeeping.check().catch(() => {});
   // The first check soon after start: a routine missed while the app was closed

@@ -7,6 +7,8 @@
 
 export const MAIN_MODEL = "claude-sonnet-5-5";
 export const PRIMITIVE_MODEL = "claude-haiku-5-5";
+/** The autonomous runs' orchestrator (autonomous plan AM3.1). */
+export const ORCHESTRATOR_MODEL = "claude-opus-5-5";
 
 export const SYSTEM_PROMPT = `You are Duck (D.U.C.K.: Dispatch, Understand, Coordinate, Keep watch), the assistant built into Workbench, a desktop app where one person runs several Claude Code coding sessions side by side, grouped by project.
 
