@@ -1,8 +1,8 @@
 # Autonomous mode — Design and Development Plan
 
-> **Status: design agreed (2026-12-05); nothing built yet.** The three big questions are
-> settled (see "Settled decisions"). The proposed defaults stand unless changed before
-> AM1 starts.
+> **Status: design agreed (2026-12-05); AM1.1 built (2026-12-05).** The three big
+> questions are settled (see "Settled decisions"). The proposed defaults stand unless
+> changed.
 
 Workbench 3.0.0. A project can be switched into **autonomous mode**: instead of tabs and
 sessions, the project shows a control room. An orchestrator keeps worker sessions busy
@@ -409,6 +409,22 @@ unless changed.
 - **Done when:** runs can be created, paused, continued and turned off from tests and
   survive a restart. A run that was live when the app quit comes back paused. Prunes
   leave run files alone.
+- **Built (2026-12-05):**
+  - The state machine is checked in Rust (`autonomous/store.rs`), where two surfaces'
+    presses meet. A paused run remembers what it continues as (`resume_to`: running or
+    finishing). Pressing what's already true is allowed and changes nothing.
+  - Value sets (states, kinds, sources) are checked in Rust, not by `CHECK`
+    constraints, so later steps can add one without rebuilding a table. Decision
+    kinds `permission` and `landing` were added for AM2.1 and AM2.3.
+  - A decision is closed once: a second answer (the phone, a moment later) is refused.
+  - Everything you do to a run is written twice: a post (the feed) and an inbox event
+    (the orchestrator's, kept until it marks it handled). A reply carries the quoted
+    post's text.
+  - The run folder (`autonomous(.dev)/<run>/`: `notebook.md`, `plans/`, `decisions/`)
+    lies outside every prune's root; a test runs the prunes and checks it.
+  - Duck's clean-up of idle threads keeps a live run's orchestrator thread.
+  - The phone's message allowlist (`remoteBridge.ts`) doesn't take `auto.*` yet: that
+    is AM6.2. Events already reach every surface.
 
 ### Step AM1.2 — The view and the switch
 - **Goal:** Entering autonomous mode on a project shows the control room in place of
@@ -706,8 +722,8 @@ unless changed.
 
 ## Progress
 
-- [ ] AM0 Design sign-off
-- [ ] AM1.1 Runs: records and lifecycle
+- [x] AM0 Design sign-off
+- [x] AM1.1 Runs: records and lifecycle
 - [ ] AM1.2 The view and the switch
 - [ ] AM2.1 Slots and workers
 - [ ] AM2.2 Shepherds

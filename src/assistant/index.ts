@@ -120,6 +120,7 @@ import { createRoutines, Routine, type RoutineBackend } from "./routines";
 import { createHousekeeping, type GitLane, type Housekeeping } from "./housekeeping";
 import { backupCreate, backupPush, backupStatus, branchReview, housekeep, routineDelete, routineList, routinePut } from "../ipc/routines";
 import { createCoreHost } from "./core";
+import { createRunStore, ipcRunBackend, type RunStore } from "../autonomous/store";
 import { createConfig, ipcConfigStore } from "./config";
 import { createMemoryHost, type TidyReport } from "./memory";
 import { Consolidation, createConsolidator, type Consolidator } from "./consolidate";
@@ -368,6 +369,11 @@ export interface TimingsHost {
 /** The settings' readout covers this many days. */
 const TIMINGS_DAYS = 30;
 
+/** Runs sent on `sync`, newest first. */
+const SYNC_RUNS = 50;
+/** Posts in a run's snapshot; older ones are paged with `auto.posts`. */
+const SNAPSHOT_POSTS = 100;
+
 export function endpoint(
   e: Engine,
   s: ThreadStore,
@@ -387,6 +393,7 @@ export function endpoint(
   reminders?: RemindersHost,
   drawings?: Drawings,
   fleet?: FleetTools,
+  runs?: RunStore,
 ): DuckEndpoint & { dispose(): void } {
   const listeners = new Set<(ev: DuckEvent) => void>();
   /** Its subscriptions, dropped when Duck restarts (F6.3): the spend, the reader
@@ -453,6 +460,17 @@ export function endpoint(
     to({ type: "autopilots", autopilots });
   };
   own(autopilot?.subscribe(() => sendAutopilots()));
+  // Autonomous mode's runs (AM1.1): every change of the ledger, to every surface.
+  own(runs?.subscribe((c) => {
+    if (c.kind === "run") say({ type: "auto.run", run: c.run });
+    else if (c.kind === "task") say({ type: "auto.task", task: c.task });
+    else if (c.kind === "decision") say({ type: "auto.decision", decision: c.decision });
+    else if (c.kind === "post") say({ type: "auto.post", post: c.post });
+  }));
+  const needRuns = () => {
+    if (!runs) throw new Error("Autonomous mode isn't available here.");
+    return runs;
+  };
   const sendRoutines = async (to = say) => {
     if (!routines) return;
     const st = await routines.backup.status().catch(() => null);
@@ -565,6 +583,7 @@ export function endpoint(
         sendPromotions(answer);
         sendTasks(answer);
         sendAutopilots(answer);
+        if (runs) answer({ type: "auto.runs", runs: runs.runs().slice(0, SYNC_RUNS) });
         await sendRoutines(answer);
         await sendSkills(answer).catch(fail);
         if (reader) answer({ type: "reader", reader: reader.reader.view() });
@@ -729,6 +748,39 @@ export function endpoint(
         localPort.openPanel(t.projectId, "diff", t.instanceId);
         return;
       }
+      case "auto.start":
+        await needRuns().start(msg.projectId, msg.brief, msg.stopWhenDone, msg.settings);
+        return;
+      case "auto.act":
+        await needRuns().act(msg.runId, msg.action);
+        return;
+      case "auto.settings":
+        await needRuns().setSettings(msg.runId, msg.settings);
+        return;
+      case "auto.runs":
+        answer({ type: "auto.runs", runs: needRuns().runs(msg.projectId), ...(msg.projectId !== undefined && { projectId: msg.projectId }) });
+        return;
+      case "auto.open": {
+        const r = needRuns();
+        const run = r.run(msg.runId);
+        if (!run) throw new Error(`There is no run ${msg.runId}.`);
+        const [tasks, decisions, posts] = await Promise.all([
+          r.tasks(run.id),
+          r.decisions(run.id, true),
+          r.posts(run.id, null, SNAPSHOT_POSTS),
+        ]);
+        answer({ type: "auto.snapshot", run, tasks, decisions, posts });
+        return;
+      }
+      case "auto.posts":
+        answer({ type: "auto.posts", runId: msg.runId, posts: await needRuns().posts(msg.runId, msg.before, Math.min(Math.max(msg.limit, 1), 200)) });
+        return;
+      case "auto.say":
+        await needRuns().say(msg.runId, msg.text, { replyTo: msg.replyTo ?? null });
+        return;
+      case "auto.answer":
+        await needRuns().answer(msg.decisionId, msg.answer);
+        return;
       case "autopilot": {
         if (!autopilot) throw new Error("Autopilot isn't available here.");
         if (msg.action === "pause") autopilot.pause(msg.instanceId);
@@ -1365,6 +1417,8 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
   });
   // Plan autopilots (P1) report the same way; their step log is notices.
   // On the fleet's port: a session on another machine is run like one here.
+  // Autonomous mode's runs (AM1.1), loaded below.
+  const runStore = createRunStore(ipcRunBackend);
   const autopilot = createAutopilot({
     port: d.fleetPort,
     backend: ipcAutopilotBackend,
@@ -1470,6 +1524,7 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
       },
     },
     busy: (id) => {
+      if (runStore.liveThreads().has(id)) return "an autonomous run's orchestrator";
       const state = engineRef?.state(id) ?? "idle";
       if (state !== "idle") return state === "waiting" ? "parked on a card" : "a reply is running";
       if (s.pending().some((b) => b.threadId === id)) return "parked on a card";
@@ -1809,6 +1864,7 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
   await tasks.load().catch((e: unknown) => console.error("duck: worker tasks didn't load", e));
   await drawings.load().catch((e: unknown) => console.error("duck: drawings didn't load", e));
   await autopilot.load().catch((e: unknown) => console.error("duck: autopilots didn't load", e));
+  await runStore.load().catch((e: unknown) => console.error("duck: autonomous runs didn't load", e));
   await routines.load().catch((e: unknown) => console.error("duck: routines didn't load", e));
   void housekeeping.check().catch(() => {});
   // The first check soon after start: a routine missed while the app was closed
@@ -1851,6 +1907,7 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
     reminders,
     drawings,
     fleetTools,
+    runStore,
   );
   scope.add(() => ep.dispose());
   return {

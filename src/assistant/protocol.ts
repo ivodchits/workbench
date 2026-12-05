@@ -18,6 +18,8 @@ import type { Mode, TrustConfig } from "./trust/decide";
 import type { Promotion, PromotionPreview } from "./trust/promote";
 import type { ReplayReport } from "./trust/replay";
 import type { Effect } from "./trust/rules";
+import type { Decision as RunDecision, Post as RunPost, Run, RunAction, Task as RunTask } from "../ipc/autonomous";
+import type { RunSettings } from "../autonomous/settings";
 
 export type { DecisionRow };
 
@@ -392,7 +394,25 @@ export type ClientMessage =
   /** The drawing a surface's canvas shows (null: closed): its worker stays warm. */
   | { type: "canvas"; surface: Surface; drawingId: string | null }
   /** Take a task off the waiting queue (fleet plan F3.2). */
-  | { type: "waiting.drop"; id: string };
+  | { type: "waiting.drop"; id: string }
+  // ── autonomous mode (autonomous plan, AM1.1) ──
+  /** Start a run on a project with your brief. */
+  | { type: "auto.start"; projectId: string; brief: string; stopWhenDone: boolean; settings?: Partial<RunSettings> }
+  /** Stop, Continue, Turn Off letting the steps finish (`finish`), or Turn Off now. */
+  | { type: "auto.act"; runId: string; action: RunAction }
+  /** Change a run's settings (the brain chip, ignore the limits, the workers). */
+  | { type: "auto.settings"; runId: string; settings: Partial<RunSettings> }
+  /** The runs, a project's or all; answered with `auto.runs`. */
+  | { type: "auto.runs"; projectId?: string }
+  /** A run's board, its open decisions and its newest posts; answered with
+   *  `auto.snapshot`. */
+  | { type: "auto.open"; runId: string }
+  /** Older posts, before post `before`; answered with `auto.posts`. */
+  | { type: "auto.posts"; runId: string; before: number; limit: number }
+  /** Your message to a run, or your reply to one of its posts. */
+  | { type: "auto.say"; runId: string; text: string; replyTo?: number | null }
+  /** Your answer to a decision: an option's label or your own words. */
+  | { type: "auto.answer"; decisionId: string; answer: string };
 
 export type ReaderAction = "pause" | "resume" | "next" | "prev" | "stop";
 
@@ -504,7 +524,20 @@ export type DuckEvent =
   | { type: "error"; message: string }
   /** The work waiting for a machine that's off (fleet plan F3.2), on sync and on
    *  every change. */
-  | { type: "waiting"; items: WaitingView[] };
+  | { type: "waiting"; items: WaitingView[] }
+  // ── autonomous mode (AM1.1) ──
+  /** The runs asked for, newest first; on `sync`, the latest of every project. */
+  | { type: "auto.runs"; runs: Run[]; projectId?: string }
+  /** A run changed (its state, settings, spend or thread). */
+  | { type: "auto.run"; run: Run }
+  /** A run opened: the board, the open decisions and the newest posts. */
+  | { type: "auto.snapshot"; run: Run; tasks: RunTask[]; decisions: RunDecision[]; posts: RunPost[] }
+  /** Older posts of a run, oldest first. */
+  | { type: "auto.posts"; runId: string; posts: RunPost[] }
+  | { type: "auto.task"; task: RunTask }
+  /** A decision was put to you, or closed (answered, defaulted, withdrawn). */
+  | { type: "auto.decision"; decision: RunDecision }
+  | { type: "auto.post"; post: RunPost };
 
 /** A task waiting for a machine, as a surface shows it. */
 export interface WaitingView {

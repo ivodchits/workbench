@@ -19,6 +19,7 @@
 //! Step H8: reminders, `reminders.json` in Duck's repo ([`reminders`]).
 //! Step G1: attachments, stored once and referenced ([`attachments`]).
 //! The morning routine: Google access ([`google`]) and the invoice sheet ([`sheets`]).
+//! Autonomous mode (AM1.1): the run ledger and run folders ([`autonomous`]).
 //!
 //! The webview never holds the key. It asks [`assistant_proxy_info`] for the proxy's
 //! base URL and a per-launch token, and calls the API through the hook server with
@@ -26,6 +27,7 @@
 //! exposing the key".
 
 pub mod attachments;
+pub mod autonomous;
 mod autopilot;
 mod autopilot_plans;
 mod budget;

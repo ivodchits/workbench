@@ -421,6 +421,100 @@ pub(super) const MIGRATIONS: &[&str] = &[
     ALTER TABLE assistant_threads ADD COLUMN seen INTEGER NOT NULL DEFAULT 0;
     UPDATE assistant_threads SET seen = updated;
     "#,
+    // Autonomous mode, step AM1.1 (`autonomous/`): a run's ledger. `auto_runs` is one
+    // row per run; at most one per project isn't `off` (the partial index).
+    // `resume_to` is what a paused run continues as (`running` or `finishing`);
+    // `past_threads` the orchestrator's earlier threads, a JSON array. The value
+    // sets (states, kinds, sources) are checked in Rust, not here, so a later step
+    // can add one without rebuilding a table. JSON columns (`settings`, `options`,
+    // `media`, `origin`, `data`) are the engine's. `auto_posts` and `auto_events`
+    // number their rows: the feed and the orchestrator's inbox and outbox, in order;
+    // an inbox event is `handled` (epoch ms) once the orchestrator took it.
+    r#"
+    CREATE TABLE auto_runs (
+        id              TEXT PRIMARY KEY,
+        project_id      TEXT NOT NULL,
+        brief           TEXT NOT NULL,
+        stop_when_done  INTEGER NOT NULL,
+        settings        TEXT NOT NULL,
+        state           TEXT NOT NULL,
+        resume_to       TEXT,
+        started         INTEGER NOT NULL,
+        ended           INTEGER,
+        end_reason      TEXT,
+        spent_usd       REAL NOT NULL DEFAULT 0,
+        thread_id       TEXT,
+        past_threads    TEXT NOT NULL DEFAULT '[]',
+        updated         INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX idx_auto_runs_live ON auto_runs(project_id) WHERE state != 'off';
+    CREATE INDEX idx_auto_runs_project ON auto_runs(project_id, started);
+
+    CREATE TABLE auto_tasks (
+        id         TEXT PRIMARY KEY,
+        run_id     TEXT NOT NULL REFERENCES auto_runs(id) ON DELETE CASCADE,
+        title      TEXT NOT NULL,
+        body       TEXT NOT NULL DEFAULT '',
+        source     TEXT NOT NULL,
+        plan_path  TEXT,
+        state      TEXT NOT NULL,
+        ord        REAL NOT NULL,
+        slot       TEXT,
+        session    TEXT,
+        model      TEXT,
+        effort     TEXT,
+        created    INTEGER NOT NULL,
+        started    INTEGER,
+        ended      INTEGER,
+        updated    INTEGER NOT NULL
+    );
+    CREATE INDEX idx_auto_tasks_run ON auto_tasks(run_id, ord);
+
+    CREATE TABLE auto_decisions (
+        id              TEXT PRIMARY KEY,
+        run_id          TEXT NOT NULL REFERENCES auto_runs(id) ON DELETE CASCADE,
+        task_id         TEXT,
+        kind            TEXT NOT NULL,
+        question        TEXT NOT NULL,
+        context         TEXT NOT NULL DEFAULT '',
+        options         TEXT NOT NULL DEFAULT '[]',
+        default_option  TEXT,
+        media           TEXT NOT NULL DEFAULT '[]',
+        origin          TEXT NOT NULL DEFAULT 'null',
+        state           TEXT NOT NULL,
+        answer          TEXT,
+        answered_by     TEXT,
+        created         INTEGER NOT NULL,
+        due             INTEGER,
+        answered        INTEGER,
+        updated         INTEGER NOT NULL
+    );
+    CREATE INDEX idx_auto_decisions_run ON auto_decisions(run_id, state);
+
+    CREATE TABLE auto_posts (
+        id        INTEGER PRIMARY KEY,
+        run_id    TEXT NOT NULL REFERENCES auto_runs(id) ON DELETE CASCADE,
+        task_id   TEXT,
+        kind      TEXT NOT NULL,
+        body      TEXT NOT NULL,
+        media     TEXT NOT NULL DEFAULT '[]',
+        reply_to  INTEGER,
+        author    TEXT NOT NULL,
+        at        INTEGER NOT NULL
+    );
+    CREATE INDEX idx_auto_posts_run ON auto_posts(run_id, id);
+
+    CREATE TABLE auto_events (
+        id       INTEGER PRIMARY KEY,
+        run_id   TEXT NOT NULL REFERENCES auto_runs(id) ON DELETE CASCADE,
+        dir      TEXT NOT NULL,
+        kind     TEXT NOT NULL,
+        data     TEXT NOT NULL,
+        at       INTEGER NOT NULL,
+        handled  INTEGER
+    );
+    CREATE INDEX idx_auto_events_run ON auto_events(run_id, dir, handled);
+    "#,
 ];
 
 #[cfg(test)]
@@ -501,7 +595,8 @@ mod tests {
     #[test]
     fn s1_threads_from_before_modes_are_the_assistants() {
         let conn = Connection::open_in_memory().unwrap();
-        crate::db::run_migrations(&conn, &MIGRATIONS[..MIGRATIONS.len() - 8]).unwrap();
+        // Up to S1's migration (index 12), not counted from the end: more come.
+        crate::db::run_migrations(&conn, &MIGRATIONS[..12]).unwrap();
         conn.execute("INSERT INTO assistant_threads (id, mode, created, updated) VALUES ('old', 'chat', 1, 1)", []).unwrap();
         crate::db::run_migrations(&conn, MIGRATIONS).unwrap();
         let mode: String = conn.query_row("SELECT mode FROM assistant_threads WHERE id = 'old'", [], |r| r.get(0)).unwrap();
