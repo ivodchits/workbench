@@ -6,9 +6,10 @@
 import type { KickerMatch } from "./groups";
 import { ANIMS, FRAME_H, FRAME_W, LIE_H, LIE_W, type Anim, type Dir } from "../art/characters";
 import { DUCK_ANIMS, DUCK_H, DUCK_W, type DuckAnim, type DuckView } from "../art/duck";
-import { FERNANDO_ANIMS, FERNANDO_H, FERNANDO_W, type FernandoAnim } from "../art/fernando";
 import type { BubbleTone, Overhead, TagGlyph } from "../art/labels";
 import type { OfficeMap, Point, Seat } from "../map/build";
+import type { TutorSpot } from "../map/office";
+import type { TutorAnim, TutorSprite } from "../art/tutors";
 import { GUESTS, ROSTER, type Team, type Worker } from "../roster";
 import { createBall, createLupa, type Ball, type LupaEntity } from "./lupa";
 import { play, type Clip, type Playing } from "./anim";
@@ -74,12 +75,18 @@ export interface DuckEntity extends Body {
 
 export type Entity = WorkerEntity | DuckEntity;
 
-/** Fernando, the Spanish teacher: he stands where he is and acts out his lesson's
+/** A tutor (tutors plan T1.2): they stand at their spot and act out their project's
  *  session (teaching while it works, waving while it needs you). */
-export interface FernandoEntity {
+export interface TutorEntity {
+  /** Their manifest's id. */
+  id: string;
+  name: string;
+  sprite: TutorSprite;
+  /** The spot they stand at (`TUTOR_SPOTS`); `x`, `y` are its feet. */
+  spot: string;
   x: number;
   y: number;
-  anim: FernandoAnim;
+  anim: TutorAnim;
   playing: Playing;
   bubble: Bubble | null;
 }
@@ -98,7 +105,8 @@ export interface Contractor {
 export interface World {
   workers: WorkerEntity[];
   duck: DuckEntity;
-  fernando: FernandoEntity;
+  /** The tutors found, each at their spot. */
+  tutors: TutorEntity[];
   /** By seat index. */
   screens: Screen[];
   contractors: Contractor[];
@@ -159,18 +167,67 @@ export function duckClip(anim: DuckAnim): Clip {
   return clip;
 }
 
-export function fernandoClip(anim: FernandoAnim): Clip {
-  const key = `fernando/${anim}`;
+export function tutorClip(sprite: TutorSprite, anim: TutorAnim): Clip {
+  const key = `tutor/${sprite.key}/${anim}`;
   let clip = clips.get(key);
-  if (!clip) clips.set(key, (clip = { durations: FERNANDO_ANIMS[anim].map((f) => f.ms) }));
+  if (!clip) clips.set(key, (clip = { durations: sprite.ms[anim] }));
   return clip;
 }
 
-/** Switch Fernando's animation at `ms`; the same one keeps playing undisturbed. */
-export function setFernandoAnim(f: FernandoEntity, anim: FernandoAnim, ms: number): void {
-  if (f.anim === anim) return;
-  f.anim = anim;
-  f.playing = play(fernandoClip(anim), ms);
+/** Switch a tutor's animation at `ms`; the same one keeps playing undisturbed. */
+export function setTutorAnim(t: TutorEntity, anim: TutorAnim, ms: number): void {
+  if (t.anim === anim) return;
+  t.anim = anim;
+  t.playing = play(tutorClip(t.sprite, anim), ms);
+}
+
+/** A tutor wanting a spot: their manifest's id and `spot`. */
+export interface TutorWanted {
+  id: string;
+  spot: string;
+}
+
+/** Each tutor's spot, by id: the one they name when it's there and not taken by a tutor
+ *  before them, else the next free one in `spots`' order. Tutors past the last spot
+ *  get none. */
+export function assignSpots(spots: readonly TutorSpot[], tutors: readonly TutorWanted[]): Map<string, TutorSpot> {
+  const out = new Map<string, TutorSpot>();
+  const taken = new Set<string>();
+  const take = (t: TutorWanted, s: TutorSpot) => {
+    out.set(t.id, s);
+    taken.add(s.id);
+  };
+  // Those whose spot is theirs first, in order; then the rest, each to the next free one.
+  const rest: TutorWanted[] = [];
+  for (const t of tutors) {
+    const named = spots.find((s) => s.id === t.spot);
+    if (named && !taken.has(named.id)) take(t, named);
+    else rest.push(t);
+  }
+  for (const t of rest) {
+    const free = spots.find((s) => !taken.has(s.id));
+    if (free) take(t, free);
+  }
+  return out;
+}
+
+/** Puts `tutors` at their spots (`assignSpots`), keeping what one still there was doing;
+ *  true when anyone came, went or moved. */
+export function placeTutors(world: World, office: OfficeMap, tutors: readonly (TutorWanted & { name: string; sprite: TutorSprite })[], ms: number): boolean {
+  const spots = assignSpots(office.tutorSpots, tutors);
+  const before = new Map(world.tutors.map((t) => [t.id, t]));
+  const next: TutorEntity[] = [];
+  for (const t of tutors) {
+    const spot = spots.get(t.id);
+    if (!spot) continue;
+    const was = before.get(t.id);
+    if (was && was.sprite === t.sprite) next.push({ ...was, name: t.name, spot: spot.id, x: spot.x, y: spot.y });
+    else next.push({ id: t.id, name: t.name, sprite: t.sprite, spot: spot.id, x: spot.x, y: spot.y, anim: "idle", playing: play(tutorClip(t.sprite, "idle"), ms), bubble: null });
+  }
+  const key = (ts: readonly TutorEntity[]) => ts.map((t) => `${t.id}@${t.spot}:${t.sprite.key}:${t.name}`).join(",");
+  const changed = key(world.tutors) !== key(next);
+  world.tutors = next;
+  return changed;
 }
 
 /** Switch a worker's animation at `ms`; the same one keeps playing undisturbed. */
@@ -239,7 +296,6 @@ export function createWorld(office: OfficeMap, ms = 0): World {
     bubble: null,
     walk: null,
   };
-  const fernando: FernandoEntity = { ...office.fernando, anim: "idle", playing: play(fernandoClip("idle"), ms), bubble: null };
   // Guests: no desk (`home` is -1), standing about the lounge.
   GUESTS.forEach((worker, i) => {
     const at = { x: GUEST_START.x + i * 16, y: GUEST_START.y };
@@ -249,7 +305,7 @@ export function createWorld(office: OfficeMap, ms = 0): World {
   return {
     workers,
     duck,
-    fernando,
+    tutors: [],
     screens,
     contractors: [],
     stepAt: ms,
@@ -262,10 +318,20 @@ export function createWorld(office: OfficeMap, ms = 0): World {
   };
 }
 
-/** Whether (x, y) is on Fernando. */
-export function onFernando(world: World, x: number, y: number): boolean {
-  const f = world.fernando;
-  return x >= f.x - FERNANDO_W / 2 && x < f.x + FERNANDO_W / 2 && y >= f.y - FERNANDO_H && y < f.y;
+/** A tutor's id for hover and the view. */
+export const tutorHoverId = (id: string): string => `tutor:${id}`;
+
+/** The tutor's manifest id in a hover id from `tutorHoverId`, or null. */
+export const tutorOfHover = (hover: string | null | undefined): string | null => (hover?.startsWith("tutor:") ? hover.slice("tutor:".length) : null);
+
+/** The frontmost tutor whose sprite covers (x, y). */
+export function tutorAt(world: World, x: number, y: number): TutorEntity | undefined {
+  let hit: TutorEntity | undefined;
+  for (const t of world.tutors) {
+    const { w, h } = t.sprite;
+    if (x >= t.x - w / 2 && x < t.x + w / 2 && y >= t.y - h && y < t.y && (!hit || t.y >= hit.y)) hit = t;
+  }
+  return hit;
 }
 
 /** Whether (x, y) is on Duck. */

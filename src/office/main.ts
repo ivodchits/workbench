@@ -12,8 +12,9 @@
 // Clicking the TV or the kicker opens a game over the dimmed office (games/, O5.1); the
 // office keeps stepping behind it but isn't drawn till it closes. The TV's is a games
 // console (games/console/, O5.3a), and while you play on it idle workers come to watch.
-// Clicking Fernando, the Spanish teacher in the lounge, opens the Spanish lessons over
-// the office (spanish.ts): a new lesson, an empty session, the word of the day.
+// Clicking a tutor (Fernando, the Spanish teacher in the lounge, and whoever else a
+// project's manifest brings, tutors plan T1.2) opens their classroom over the office
+// (tutor.ts): the sessions their manifest declares, and its extras (the word of the day).
 // Clicking a bookshelf opens the project notes in the sidebar (notesPanel.ts).
 // Clicking Anya, who's visiting, sends up a heart; clicking Lupa, the office dog, pets
 // her. Her ball can be picked up, dragged and thrown: drag it onto her and she plays
@@ -27,7 +28,6 @@ import { tooltipLines } from "./describe";
 import {
   BALL_ID,
   DUCK_ID,
-  FERNANDO_ID,
   LUPA_ID,
   cuddle,
   grabBallAt,
@@ -63,9 +63,11 @@ import {
   chatterRequest,
   freeWorkers,
   setSceneWriter,
-  setSpanishProject,
   setWatching,
-  spanishSession,
+  isTutorProject,
+  tutorById,
+  tutorOfHover,
+  tutorSession,
   standup,
   standupNotes,
   standupTableAt,
@@ -84,7 +86,8 @@ import { showStats } from "./stats";
 import { createChatter } from "./chatter";
 import { createChatterPanel } from "./chatterPanel";
 import { createStandupPanel } from "./standupPanel";
-import { createSpanishOverlay, today } from "./spanish";
+import { createTutorOverlay } from "./tutor";
+import type { RemoteTutor } from "../remote/tutor";
 import { phaseText } from "./describe";
 import type { GameDef } from "./games/game";
 import { consoleGame, pageStore } from "./games/console/console";
@@ -179,14 +182,6 @@ const linkEl = document.querySelector<HTMLElement>("#link")!;
 const statsEl = document.querySelector<HTMLElement>("#stats")!;
 const roomsEl = document.querySelector<HTMLElement>("#rooms")!;
 let snapshot: Parameters<typeof officeSnapshot>[0] | null = null;
-/** Fernando's project, once Workbench has said which it is. */
-let spanishProject: string | null = null;
-let spanishAsked = false;
-const foundSpanish = (id: string | null) => {
-  spanishProject = id;
-  setSpanishProject(id);
-  loop.invalidate();
-};
 const pickRoom = (id: string, team: Parameters<typeof setRoom>[1]) => {
   setRoom(id, team);
   loop.invalidate();
@@ -200,15 +195,7 @@ const link = connect(
     }
     snapshot = state.snapshot;
     officeSnapshot(state.snapshot);
-    // Which project's sessions are Fernando's, asked once a connection is up.
-    if (!spanishAsked) {
-      spanishAsked = true;
-      void link.spanish({ today: today(), word: false }).then((a) => {
-        if (a?.status === "ok") foundSpanish(a.result.projectId);
-        else spanishAsked = false;
-      });
-    }
-    spanish.update(state.snapshot);
+    tutors.update(state.snapshot);
     showRooms(roomsEl, state.snapshot.projects, roomOf, pickRoom);
     hireForm.update(state.snapshot);
     if (ask.id) ask.update(whoAt(ask.id));
@@ -230,7 +217,7 @@ const hireForm = createHireForm(document.querySelector<HTMLElement>("#hire")!, l
   seated: hired,
   started: (who) => select(who),
   roomOf,
-  hidden: (id) => id === spanishProject,
+  hidden: isTutorProject,
 });
 const ask = createAskCard(document.querySelector<HTMLElement>("#ask")!, link, {
   close: () => openAsk(null),
@@ -239,10 +226,10 @@ const ask = createAskCard(document.querySelector<HTMLElement>("#ask")!, link, {
     select(id);
   },
 });
-const spanish = createSpanishOverlay(document.querySelector<HTMLElement>("#spanish")!, link, {
+const tutors = createTutorOverlay(document.querySelector<HTMLElement>("#tutor")!, link, {
   closed: () => loop.invalidate(),
-  found: (info) => foundSpanish(info.projectId),
-  current: spanishSession,
+  tutor: tutorById,
+  current: tutorSession,
 });
 const notes = createNotesPanel(document.querySelector<HTMLElement>("#notes")!, link, () => select(null));
 const duckChat = createDuckChat(document.querySelector<HTMLElement>("#duck")!, link, () => select(null), (turn) => {
@@ -389,9 +376,9 @@ watchRatio();
 addEventListener("keydown", (e) => {
   // The game has the keys (and Esc).
   if (games.open) return;
-  // So do the Spanish lessons, but Esc closes them.
-  if (spanish.open) {
-    if (e.key === "Escape") spanish.close();
+  // So does a tutor's window, but Esc closes it.
+  if (tutors.open) {
+    if (e.key === "Escape") tutors.close();
     return;
   }
   if (e.key === "Escape" && ask.id) {
@@ -430,15 +417,15 @@ let pointer: { x: number; y: number } | null = null;
 /** The tooltip for whoever is hovered, by the pointer. */
 function showTip(): void {
   const duck = view.hover === DUCK_ID;
-  const fernando = view.hover === FERNANDO_ID && !drag;
+  const tutor = drag ? null : tutorById(tutorOfHover(view.hover) ?? "");
   const dog = view.hover === LUPA_ID && !drag && !ballDrag;
   const ball = view.hover === BALL_ID && !drag && !ballDrag;
-  const who = view.hover && pointer && !view.overlay && !duck && !fernando && !drag?.moved && view.hover !== ask.id ? whoAt(view.hover) : null;
+  const who = view.hover && pointer && !view.overlay && !duck && !tutor && !drag?.moved && view.hover !== ask.id ? whoAt(view.hover) : null;
   const desk = !view.hover && !drag && hoverDesk !== null;
   const game = !view.hover && !drag ? hoverGame : null;
   const table = !view.hover && !drag && !game && hoverTable;
   const shelf = !view.hover && !drag && !game && !table && hoverShelf;
-  tip.hidden = !((who || duck || fernando || dog || ball || desk || game || table || shelf) && pointer && !view.overlay);
+  tip.hidden = !((who || duck || tutor || dog || ball || desk || game || table || shelf) && pointer && !view.overlay);
   if (tip.hidden || !pointer) return;
   const free = who && !who.instance && who.worker && workerFree(who.worker.id);
   const hint = free ? "drag onto a free desk: a new session" : hoverAsk ? "click the bubble to answer here" : null;
@@ -446,8 +433,8 @@ function showTip(): void {
     ? [...tooltipLines(who, performance.now()), ...(hint ? [hint] : [])]
     : duck
       ? ["Duck", `${duckDoing()} · click to talk`]
-      : fernando
-        ? fernandoTip()
+      : tutor
+        ? tutorTip(tutor)
       : dog
         ? lupaTip()
       : ball
@@ -473,10 +460,10 @@ function showTip(): void {
   tip.style.left = `${Math.max(8, x)}px`;
   tip.style.top = `${Math.max(8, y)}px`;
 }
-/** Fernando's tooltip: who he is, and his lesson's state when one is going. */
-function fernandoTip(): string[] {
-  const going = spanishSession();
-  return ["Fernando · Spanish teacher", going ? `lesson: ${phaseText(going)} · click to open` : "click for Spanish lessons"];
+/** A tutor's tooltip: who they are, and their session's state when one is going. */
+function tutorTip(t: RemoteTutor): string[] {
+  const going = tutorSession(t.manifest.id);
+  return [`${t.manifest.name} · ${t.manifest.role}`, going ? `lesson: ${phaseText(going)} · click to open` : `click for ${t.manifest.name}'s lessons`];
 }
 
 // The "for how long" moves on.
@@ -615,10 +602,11 @@ canvas.addEventListener("click", (e) => {
   }
   const desk = id ? null : freeDeskAt(...sceneAt(e));
   const game = id || desk !== null ? null : gameAt(...sceneAt(e));
-  if (id === FERNANDO_ID) {
+  const tutor = tutorOfHover(id);
+  if (tutor) {
     hoverAt(null);
     select(null);
-    spanish.show();
+    tutors.show(tutor);
   } else if (!id && desk === null && !game && standupTableAt(...sceneAt(e))) {
     standup();
     standupPanel.update();

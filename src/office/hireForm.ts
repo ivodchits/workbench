@@ -40,7 +40,7 @@ export interface HireHooks {
   /** The session is seated: show it. */
   started(who: string): void;
   roomOf(projectId: string): Team;
-  /** A project not offered here (Fernando's Spanish lessons, which start by him). */
+  /** A project not offered here (a tutor's, whose sessions start by the tutor). */
   hidden?(projectId: string): boolean;
 }
 

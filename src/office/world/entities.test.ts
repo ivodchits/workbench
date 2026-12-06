@@ -4,7 +4,9 @@ import { FRAME_H } from "../art/characters";
 import { buildOffice } from "../map/build";
 import { GUESTS, ROSTER, isGuest } from "../roster";
 import { frameAt } from "./anim";
-import { createWorld, setAnim, workerAt } from "./entities";
+import { tutorSprite } from "../art/tutors";
+import { TUTOR_SPOTS } from "../map/office";
+import { assignSpots, createWorld, placeTutors, setAnim, setTutorAnim, tutorAt, workerAt } from "./entities";
 
 const office = buildOffice();
 
@@ -71,5 +73,56 @@ describe("animations and hit tests", () => {
     b.x = a.x;
     b.y = a.y + 4;
     expect(workerAt(world, a.x, a.y - 2)?.worker.id).toBe(b.worker.id);
+  });
+});
+
+describe("tutors' spots", () => {
+  const spotOf = (tutors: { id: string; spot: string }[]) => Object.fromEntries([...assignSpots(TUTOR_SPOTS, tutors)].map(([id, s]) => [id, s.id]));
+
+  it("puts each tutor at the spot they name", () => {
+    expect(spotOf([{ id: "fernando", spot: "lounge" }, { id: "otto", spot: "kitchen" }])).toEqual({ fernando: "lounge", otto: "kitchen" });
+  });
+
+  it("gives a tutor whose spot is taken or unknown the next free one; one past the last, none", () => {
+    // A spot a tutor names is theirs before it's anyone's "next free" one.
+    expect(spotOf([{ id: "a", spot: "attic" }, { id: "b", spot: "lounge" }, { id: "c", spot: "lounge" }, { id: "e", spot: "kitchen" }])).toEqual({
+      b: "lounge",
+      e: "kitchen",
+      a: "meeting",
+    });
+  });
+
+  it("are on the floor, clear of everyone's way", () => {
+    for (const s of office.tutorSpots) {
+      expect(office.rooms[Math.floor(s.y / 16) - 1][Math.floor(s.x / 16)]).not.toBeNull();
+      expect(office.walk.blocked[Math.floor((s.y - 1) / 8) * office.walk.cols + Math.floor(s.x / 8)]).toBe(1);
+    }
+  });
+});
+
+describe("placing tutors", () => {
+  const fernando = { id: "fernando", name: "Fernando", spot: "lounge", sprite: tutorSprite("fernando") };
+  const otto = { id: "otto", name: "Otto", spot: "kitchen", sprite: tutorSprite("otto") };
+
+  it("stands them at their spots, hit by their own sprite's size", () => {
+    const world = createWorld(office);
+    expect(placeTutors(world, office, [fernando, otto], 0)).toBe(true);
+    expect(world.tutors.map((t) => [t.id, t.spot, t.sprite.key])).toEqual([
+      ["fernando", "lounge", "fernando"],
+      ["otto", "kitchen", "tutor"],
+    ]);
+    const o = world.tutors[1];
+    expect(tutorAt(world, o.x, o.y - 5)?.id).toBe("otto");
+    expect(tutorAt(world, o.x + o.sprite.w, o.y - 5)).toBeUndefined();
+  });
+
+  it("keeps what a tutor still there is doing; nothing changed is no change", () => {
+    const world = createWorld(office);
+    placeTutors(world, office, [fernando, otto], 0);
+    setTutorAnim(world.tutors[0], "teach", 10);
+    expect(placeTutors(world, office, [fernando, otto], 20)).toBe(false);
+    expect(world.tutors[0].anim).toBe("teach");
+    expect(placeTutors(world, office, [otto], 30)).toBe(true);
+    expect(world.tutors.map((t) => t.id)).toEqual(["otto"]);
   });
 });

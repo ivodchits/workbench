@@ -7,21 +7,25 @@
 // getting there. Each snapshot also adds to the activity log and to today's count of
 // sessions that worked (O1.6), which is saved with the settings so a reload keeps it.
 // Sessions started from the office (O3.2) are held at their desk with their worker
-// (world/hire.ts) till they show up.
+// (world/hire.ts) till they show up. The tutors (tutors plan T1.2) come with the
+// snapshot: each stands at their spot, and their project's sessions sit with them, not
+// at a desk.
 
 import type { RemoteInstance, RemoteSnapshot } from "../remote/protocol";
+import type { RemoteTutor } from "../remote/tutor";
+import { tutorSprite } from "./art/tutors";
 import { buildOffice } from "./map/build";
 import type { Link } from "./net";
 import { addToLog, addTutorLine, logEvents, type LogEntry } from "./log";
 import { ROSTER, TEAM_NAMES, type Team } from "./roster";
 import { debugClick, deskAt } from "./world/debug";
-import { BALL_ID, HEART_MS, LUPA_ID, createWorld, onDuck, onFernando, setFernandoAnim, workerAt as hit } from "./world/entities";
+import { BALL_ID, HEART_MS, LUPA_ID, createWorld, onDuck, placeTutors, setTutorAnim, tutorAt, tutorHoverId, tutorOfHover, workerAt as hit } from "./world/entities";
 import { grabBall, holdBall, lupaDoing, onBall, onLupa, petLupa, stepBall, stepLupa, throwBall } from "./world/lupa";
 import { SIM_STEP } from "./loop";
 import { ANYA_ID, isGuest } from "./roster";
 import type { TurnState } from "../assistant/protocol";
 import { stepWalkers } from "./world/move";
-import { FERNANDO_ID, OFFICE_H, OFFICE_W, createRenderer, type AskBubble, type View } from "./world/render";
+import { OFFICE_H, OFFICE_W, createRenderer, type AskBubble, type View } from "./world/render";
 import { budgetOf, officeTime } from "./world/ambience";
 import { CHAT_PLACES, type ChatSpot, type ChatterRequest } from "../remote/chatter";
 import { sceneRequest } from "./chatter";
@@ -34,7 +38,7 @@ import { callStandup, standupTable, type Reported } from "./world/standup";
 import type { StandupResult } from "../remote/standup";
 import type { Who } from "./describe";
 
-export { BALL_ID, FERNANDO_ID, LUPA_ID, OFFICE_H, OFFICE_W };
+export { BALL_ID, LUPA_ID, OFFICE_H, OFFICE_W, tutorOfHover };
 
 /** How long to gather changes to the sticky map before saving it. */
 const SAVE_AFTER = 1000;
@@ -84,44 +88,76 @@ function countToday(snapshot: RemoteSnapshot): boolean {
   return fresh.length > 0;
 }
 
-/** The Spanish lessons' project (Fernando's): its sessions are his, not a desk's. */
-let spanish: string | null = null;
+/** The tutors, by their project's id: its sessions are theirs, not a desk's. */
+let tutorProjects = new Map<string, RemoteTutor>();
+/** The tutors as last placed, to see when they change. */
+let tutorsKey = "";
 
 /** Who has `instanceId` as seated now: a worker's name, "A contractor", or "Someone";
- *  Fernando for a Spanish lesson. */
+ *  a tutor for their project's session. */
 function nameIn(seating: Staff["seating"], instanceId: string): string | null {
-  if (spanish && latest?.instances.some((i) => i.id === instanceId && i.projectId === spanish)) return "Fernando";
+  const projectId = latest?.instances.find((i) => i.id === instanceId)?.projectId;
+  const tutor = projectId ? tutorProjects.get(projectId) : undefined;
+  if (tutor) return tutor.manifest.name;
   const s = seating.get(instanceId);
   if (!s) return null;
   return s.worker ? (ROSTER.find((w) => w.id === s.worker)?.name ?? s.worker) : "A contractor";
 }
 
-/** Which phase of a Spanish session Fernando shows first: one that needs you, then
- *  one at work. */
+/** Which phase of a tutor's session they show first: one that needs you, then one at
+ *  work. */
 const FIRST: Record<string, number> = { needs_you: 0, working: 1 };
 
-/** The Spanish lesson going now, if any: the live one that most wants attention. */
-export function spanishSession(): RemoteInstance | null {
-  const mine = (latest?.instances ?? []).filter((i) => spanish && i.projectId === spanish && i.live);
+/** The tutor `tutorId`, as the latest snapshot has them. */
+export const tutorById = (tutorId: string): RemoteTutor | null => [...tutorProjects.values()].find((t) => t.manifest.id === tutorId) ?? null;
+
+/** Whether `projectId` is a tutor's: its sessions start by the tutor, not at a desk. */
+export const isTutorProject = (projectId: string): boolean => tutorProjects.has(projectId);
+
+/** Tutor `tutorId`'s session going now, if any: the live one that most wants attention. */
+export function tutorSession(tutorId: string): RemoteInstance | null {
+  const projectId = tutorById(tutorId)?.projectId;
+  const mine = (latest?.instances ?? []).filter((i) => i.projectId === projectId && i.live);
   return mine.sort((a, b) => (FIRST[a.phase ?? ""] ?? 2) - (FIRST[b.phase ?? ""] ?? 2))[0] ?? null;
 }
 
-/** Fernando acts out his lesson: teaching while it works, waving with a `?` while it
- *  needs you, standing about otherwise. True when that changed. */
-function actOut(ms: number): boolean {
-  const f = world.fernando;
-  const phase = spanishSession()?.phase;
-  const anim = phase === "needs_you" ? "ask" : phase === "working" ? "teach" : "idle";
-  const bubble = phase === "needs_you" ? "?" : null;
-  if (f.anim === anim && (f.bubble?.text ?? null) === bubble) return false;
-  setFernandoAnim(f, anim, ms);
-  f.bubble = bubble ? { text: bubble, tone: "needs" } : null;
-  return true;
+/** Each tutor acts out their session: teaching while it works, waving with a `?` while
+ *  it needs you, standing about otherwise. */
+function actOut(ms: number): void {
+  for (const t of world.tutors) {
+    const phase = tutorSession(t.id)?.phase;
+    const anim = phase === "needs_you" ? "ask" : phase === "working" ? "teach" : "idle";
+    const bubble = phase === "needs_you" ? "?" : null;
+    if (t.anim === anim && (t.bubble?.text ?? null) === bubble) continue;
+    setTutorAnim(t, anim, ms);
+    t.bubble = bubble ? { text: bubble, tone: "needs" } : null;
+  }
 }
 
-/** The snapshot as the desks see it: without Fernando's sessions. */
+/** The snapshot as the desks see it: without the tutors' sessions. */
 function forDesks(snapshot: RemoteSnapshot): RemoteSnapshot {
-  return spanish ? { ...snapshot, instances: snapshot.instances.filter((i) => i.projectId !== spanish) } : snapshot;
+  return tutorProjects.size ? { ...snapshot, instances: snapshot.instances.filter((i) => !tutorProjects.has(i.projectId)) } : snapshot;
+}
+
+/** The snapshot's tutors to their spots; a project that just became a tutor's has its
+ *  sessions leave the desks. */
+function placeFrom(snapshot: RemoteSnapshot): void {
+  const found = snapshot.tutors?.found ?? [];
+  const key = JSON.stringify(found.map((t) => [t.projectId, t.manifest.id, t.manifest.name, t.manifest.sprite, t.manifest.spot]));
+  tutorProjects = new Map(found.map((t) => [t.projectId, t]));
+  if (key === tutorsKey) return;
+  tutorsKey = key;
+  for (const i of snapshot.instances) {
+    if (!tutorProjects.has(i.projectId)) continue;
+    staff.seating.delete(i.id);
+    delete staff.sticky[i.id];
+  }
+  placeTutors(
+    world,
+    office,
+    found.map((t) => ({ id: t.manifest.id, name: t.manifest.name, spot: t.manifest.spot, sprite: tutorSprite(t.manifest.sprite) })),
+    performance.now(),
+  );
 }
 
 function seat(): void {
@@ -161,20 +197,8 @@ export function startOffice(l: Link, changed: () => void): void {
 
 export function officeSnapshot(snapshot: RemoteSnapshot): void {
   latest = snapshot;
+  placeFrom(snapshot);
   world.budget = budgetOf(snapshot.usageLimits, Date.now() / 1000);
-  seat();
-}
-
-/** Names the Spanish lessons' project (null: none found): its sessions leave the
- *  desks and are Fernando's. */
-export function setSpanishProject(id: string | null): void {
-  if (spanish === id) return;
-  spanish = id;
-  for (const i of latest?.instances ?? []) {
-    if (i.projectId !== id) continue;
-    staff.seating.delete(i.id);
-    delete staff.sticky[i.id];
-  }
   seat();
 }
 
@@ -383,13 +407,14 @@ export const duckDoing = (): string => {
 };
 
 /** What's at (x, y) in office pixels, for hover: the ball (`BALL_ID`), a worker's id
- *  (or a guest's), a contractor's desk as `desk:<index>`, Fernando (`FERNANDO_ID`),
+ *  (or a guest's), a contractor's desk as `desk:<index>`, a tutor (`tutorHoverId`),
  *  Lupa (`LUPA_ID`) or Duck (`DUCK_ID`). */
 export function workerAt(x: number, y: number): string | null {
   if (onBall(world.ball, x, y)) return BALL_ID;
   const w = hit(world, x, y);
   if (w) return w.worker.id;
-  if (onFernando(world, x, y)) return FERNANDO_ID;
+  const tutor = tutorAt(world, x, y);
+  if (tutor) return tutorHoverId(tutor.id);
   if (onLupa(world.lupa, x, y)) return LUPA_ID;
   if (onDuck(world, x, y)) return DUCK_ID;
   const desk = deskAt(office, { x, y });

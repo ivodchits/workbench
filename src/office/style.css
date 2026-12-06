@@ -161,7 +161,7 @@ body {
   color: var(--done);
 }
 
-:is(#session, #duck, #hire, #notes, #ask, #chatter, #standup, #spanish) button {
+:is(#session, #duck, #hire, #notes, #ask, #chatter, #standup, #tutor) button {
   font: inherit;
   color: var(--text);
   background: var(--night);
@@ -171,7 +171,7 @@ body {
   cursor: pointer;
 }
 
-:is(#session, #duck, #hire, #notes, #ask, #chatter, #standup, #spanish) button:hover {
+:is(#session, #duck, #hire, #notes, #ask, #chatter, #standup, #tutor) button:hover {
   border-color: var(--muted);
 }
 
@@ -857,9 +857,10 @@ body.below #side {
   color: var(--muted);
 }
 
-/* Fernando's Spanish lessons, over the dimmed office: the menu with the word of the
-   day, or a session right in the window. */
-#spanish {
+/* A tutor's classroom (tutor.ts), over the dimmed office: the menu from their manifest
+   and its sections (the word of the day), or a session right in the window. `--tutor`
+   is their accent, from their sprite. */
+#tutor {
   position: absolute;
   inset: 0;
   display: grid;
@@ -868,12 +869,13 @@ body.below #side {
   z-index: 3;
 }
 
-#spanish[hidden],
-#spanish [hidden] {
+#tutor[hidden],
+#tutor [hidden] {
   display: none !important;
 }
 
-#spanish .window {
+#tutor .window {
+  --tutor: #d9623b;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -882,40 +884,40 @@ body.below #side {
   padding: 12px 14px;
   background: var(--panel);
   border: 1px solid var(--rim);
-  border-top: 3px solid #d9623b;
+  border-top: 3px solid var(--tutor);
   border-radius: 6px;
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.6);
 }
 
-#spanish.in-session .window {
+#tutor.in-session .window {
   width: min(720px, calc(100% - 32px));
   height: calc(100% - 32px);
 }
 
-#spanish header {
+#tutor header {
   display: flex;
   align-items: baseline;
   gap: 8px;
 }
 
-#spanish h2 {
+#tutor h2 {
   margin: 0;
   font-size: 15px;
   color: var(--text);
 }
 
-#spanish .sub {
+#tutor .sub {
   margin-right: auto;
   color: var(--muted);
 }
 
-#spanish header .close,
-#spanish header .back {
+#tutor header .close,
+#tutor header .back {
   padding: 0 6px;
   color: var(--muted);
 }
 
-#spanish .menu {
+#tutor .menu {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -923,13 +925,13 @@ body.below #side {
   overflow-y: auto;
 }
 
-#spanish .options {
+#tutor .options {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-#spanish .option {
+#tutor .option {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -938,49 +940,60 @@ body.below #side {
   text-align: left;
 }
 
-#spanish .option span {
+#tutor .option span {
   color: var(--muted);
   font-size: 12px;
 }
 
-#spanish .option.main {
-  border-color: #d9623b;
+#tutor .option.main {
+  border-color: var(--tutor);
 }
 
-#spanish .option.main b {
-  color: #f08a5c;
+#tutor .option.main b {
+  color: color-mix(in srgb, var(--tutor) 75%, #fff);
 }
 
-#spanish .option.resume {
+#tutor .option.resume {
   border-color: var(--duck);
 }
 
-#spanish .option:focus-visible {
+#tutor .option:focus-visible {
   outline: 1px solid var(--text);
   outline-offset: 1px;
 }
 
-#spanish .option:disabled {
+#tutor .option:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-#spanish .msg {
+#tutor .msg {
   margin: 0;
   min-height: 1.5em;
   color: var(--muted);
 }
 
-#spanish .msg.error {
+#tutor .msg.error {
   color: var(--needs);
 }
 
-#spanish .msg:empty {
+#tutor .msg:empty {
+  display: none;
+}
+
+/* The extras' sections, under the menu. */
+#tutor .sections {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+#tutor .sections:empty {
   display: none;
 }
 
 /* The word of the day, at the bottom. */
-#spanish .wotd {
+#tutor .wotd {
   margin-top: 4px;
   padding: 10px 12px;
   background: var(--night);
@@ -989,7 +1002,7 @@ body.below #side {
   border-radius: 4px;
 }
 
-#spanish .wotd h3 {
+#tutor .wotd h3 {
   margin: 0 0 6px;
   font-size: 11px;
   font-weight: normal;
@@ -998,45 +1011,45 @@ body.below #side {
   color: var(--muted);
 }
 
-#spanish .wotd p {
+#tutor .wotd p {
   margin: 0 0 4px;
 }
 
-#spanish .wotd .word {
+#tutor .wotd .word {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 4px 10px;
 }
 
-#spanish .wotd .word b {
+#tutor .wotd .word b {
   font-size: 18px;
   color: var(--duck);
 }
 
-#spanish .wotd .kind {
+#tutor .wotd .kind {
   font-size: 12px;
   color: var(--muted);
   font-style: italic;
 }
 
-#spanish .wotd .example {
+#tutor .wotd .example {
   display: flex;
   flex-direction: column;
   margin-top: 6px;
 }
 
-#spanish .wotd .example .en,
-#spanish .wotd .note {
+#tutor .wotd .example .en,
+#tutor .wotd .note {
   color: var(--muted);
   font-size: 12px;
 }
 
-#spanish .wotd .note {
+#tutor .wotd .note {
   margin-top: 6px;
 }
 
-#spanish .session {
+#tutor .session {
   flex: 1;
   min-height: 0;
   display: flex;
@@ -1044,13 +1057,13 @@ body.below #side {
   gap: 8px;
 }
 
-#spanish .status {
+#tutor .status {
   margin: 0;
   color: var(--muted);
 }
 
 /* Card review (review.ts): a card at a time. */
-#spanish .review {
+#tutor .review {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1058,92 +1071,92 @@ body.below #side {
   overflow-y: auto;
 }
 
-#spanish .review :is(h3, p) {
+#tutor .review :is(h3, p) {
   margin: 0;
 }
 
-#spanish .review h3 {
+#tutor .review h3 {
   font-size: 14px;
   color: var(--text);
 }
 
-#spanish .review .muted {
+#tutor .review .muted {
   color: var(--muted);
 }
 
-#spanish .review .error {
+#tutor .review .error {
   color: var(--needs);
 }
 
-#spanish .review .msg:empty {
+#tutor .review .msg:empty {
   display: none;
 }
 
-#spanish .review .progress {
+#tutor .review .progress {
   display: flex;
   justify-content: space-between;
   color: var(--muted);
   font-size: 12px;
 }
 
-#spanish .review :is(.card, .back) {
+#tutor .review :is(.card, .back) {
   padding: 14px 12px;
   background: var(--night);
   border: 1px solid var(--rim);
   border-radius: 4px;
 }
 
-#spanish .review .front,
-#spanish .review .expected {
+#tutor .review .front,
+#tutor .review .expected {
   font-size: 18px;
   color: var(--text);
   text-align: center;
 }
 
-#spanish .review .back {
+#tutor .review .back {
   display: flex;
   flex-direction: column;
   gap: 6px;
   border-left: 3px solid #4caf6a;
 }
 
-#spanish .review .expected {
+#tutor .review .expected {
   color: #7fd197;
 }
 
-#spanish .review .again-note {
+#tutor .review .again-note {
   margin-top: 6px;
   color: var(--muted);
   font-size: 12px;
   text-align: center;
 }
 
-#spanish .review .typed {
+#tutor .review .typed {
   display: flex;
   justify-content: center;
   gap: 8px;
   color: var(--muted);
 }
 
-#spanish .review .typed.is-exact .mark {
+#tutor .review .typed.is-exact .mark {
   color: #7fd197;
 }
 
-#spanish .review .typed.is-close {
+#tutor .review .typed.is-close {
   color: var(--text);
 }
 
-#spanish .review .typed.is-close span:first-child {
+#tutor .review .typed.is-close span:first-child {
   background: rgb(240 190 60 / 0.25);
   border-bottom: 2px solid #f0be3c;
 }
 
-#spanish .review .typed.is-close .mark {
+#tutor .review .typed.is-close .mark {
   color: #f0be3c;
   font-size: 12px;
 }
 
-#spanish .review .answer {
+#tutor .review .answer {
   font: inherit;
   font-size: 15px;
   color: var(--text);
@@ -1153,40 +1166,40 @@ body.below #side {
   padding: 8px 10px;
 }
 
-#spanish .review .answer:focus {
+#tutor .review .answer:focus {
   outline: none;
   border-color: var(--duck);
 }
 
-#spanish .review .answer:read-only {
+#tutor .review .answer:read-only {
   color: var(--muted);
 }
 
-#spanish .review :is(.actions, .sizes) {
+#tutor .review :is(.actions, .sizes) {
   display: flex;
   gap: 8px;
 }
 
-#spanish .review :is(.actions, .sizes) button {
+#tutor .review :is(.actions, .sizes) button {
   flex: 1;
   padding: 8px 10px;
 }
 
-#spanish .review button.main {
-  border-color: #d9623b;
-  color: #f08a5c;
+#tutor .review button.main {
+  border-color: var(--tutor);
+  color: color-mix(in srgb, var(--tutor) 75%, #fff);
 }
 
-#spanish .review button.again {
+#tutor .review button.again {
   border-color: var(--needs);
 }
 
-#spanish .review .stop {
+#tutor .review .stop {
   display: flex;
   justify-content: flex-end;
 }
 
-#spanish .review .stop button {
+#tutor .review .stop button {
   color: var(--muted);
 }
 

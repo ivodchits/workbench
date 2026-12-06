@@ -272,6 +272,19 @@ export const DOOR = { x: 216, y: 40 } as const;
 /** Duck's spot behind the boss desk (the duck's top-left corner). */
 export const DUCK_AT = { x: 280, y: 62 } as const;
 
-/** Where Fernando, the Spanish teacher, stands (his feet): in the lounge, between the
- *  sofa and the kicker. He stays put; clicking him opens the Spanish lessons. */
-export const FERNANDO_AT = { x: 492, y: 144 } as const;
+export interface TutorSpot {
+  id: string;
+  /** Where the tutor's feet are, in pixels. */
+  x: number;
+  y: number;
+}
+
+/** Where tutors stand (tutors plan T1.2), named for their manifests' `spot`, in the
+ *  order a tutor whose spot is taken or unknown gets the next free one. They stay put;
+ *  clicking one opens their classroom. The lounge, between the sofa and the kicker, is
+ *  Fernando's. */
+export const TUTOR_SPOTS: readonly TutorSpot[] = [
+  { id: "lounge", x: 492, y: 144 },
+  { id: "meeting", x: 254, y: 346 },
+  { id: "kitchen", x: 384, y: 342 },
+];

@@ -11,7 +11,6 @@
 
 import { FRAME_H, frame } from "../art/characters";
 import { DUCK_ANIMS, DUCK_H, DUCK_W, duckFrame } from "../art/duck";
-import { FERNANDO_ANIMS, FERNANDO_H, FERNANDO_W, fernandoFrame } from "../art/fernando";
 import { machineMark, nameTag, speechBubble, statusIcon } from "../art/labels";
 import { BALL_H, BALL_W, HEART_H, HEART_W, LUPA_ANIMS, LUPA_H, ballFrame, heartFrame, lupaFrame, lupaView } from "../art/lupa";
 import { textBitmap } from "../art/font";
@@ -25,7 +24,7 @@ import { ballAt, kickerScore, type KickerMatch } from "./groups";
 import { SKY_COLORS, hoursOf, officeTime, skyAt } from "./ambience";
 import { tvScreen } from "../games/emulator/screen";
 import { boardScreen } from "../games/screen";
-import { HEART_MS, LUPA_ID, type Budget, type Bubble, type Contractor, type DuckEntity, type Entity, type FernandoEntity, type Heart, type Screen, type WorkerEntity, type World } from "./entities";
+import { HEART_MS, LUPA_ID, tutorHoverId, type Budget, type Bubble, type Contractor, type DuckEntity, type Entity, type Heart, type TutorEntity, type Screen, type WorkerEntity, type World } from "./entities";
 import type { Ball, LupaEntity } from "./lupa";
 
 export const OFFICE_W = MAP_W * TILE;
@@ -239,7 +238,7 @@ export function createRenderer(office: OfficeMap): Renderer {
           base: at.y,
           draw: (c: CanvasRenderingContext2D, ms: number) => (e.kind === "duck" ? drawDuck(c, e, at, ms) : drawWorker(c, e, at, ms)),
         })),
-        { base: world.fernando.y, draw: (c: CanvasRenderingContext2D, ms: number) => drawFernando(c, world.fernando, ms) },
+        ...world.tutors.map((t) => ({ base: t.y, draw: (c: CanvasRenderingContext2D, ms: number) => drawTutor(c, t, ms) })),
         { base: lupaAt.y, draw: (c: CanvasRenderingContext2D, ms: number) => drawLupa(c, world.lupa, lupaAt, ms) },
         // A held ball is drawn over everything, below.
         ...(world.ball.carried || world.ball.held ? [] : [{ base: ballAt.y, draw: (c: CanvasRenderingContext2D) => (drawBall(c, ballAt), Infinity) }]),
@@ -250,7 +249,7 @@ export function createRenderer(office: OfficeMap): Renderer {
 
       for (const c of world.contractors) next = Math.min(next, drawContractorTag(ctx, office, c, view, ms, asks));
       for (const { e, at } of people.sort((a, b) => a.at.y - b.at.y)) next = Math.min(next, drawOverhead(ctx, e, at, view, ms, asks));
-      next = Math.min(next, drawFernandoOverhead(ctx, world.fernando, view, ms));
+      for (const t of world.tutors) next = Math.min(next, drawTutorOverhead(ctx, t, view, ms));
       next = Math.min(next, drawLupaOverhead(ctx, world.lupa, lupaAt, view, ms));
       if (world.ball.held) drawBall(ctx, ballAt);
       next = Math.min(next, drawHearts(ctx, world, people, lupaAt, ms));
@@ -345,15 +344,16 @@ function drawDuck(ctx: CanvasRenderingContext2D, d: DuckEntity, at: Point, ms: n
   return next;
 }
 
-/** Fernando's sprite, on a shadow like a standing worker's. */
-function drawFernando(ctx: CanvasRenderingContext2D, f: FernandoEntity, ms: number): number {
-  const { index, next } = frameAt(f.playing, ms);
+/** A tutor's sprite, on a shadow like a standing worker's. */
+function drawTutor(ctx: CanvasRenderingContext2D, t: TutorEntity, ms: number): number {
+  const { index, next } = frameAt(t.playing, ms);
   ctx.fillStyle = SHADOW;
   ctx.beginPath();
-  ctx.ellipse(f.x, f.y - 1, 8, 2, 0, 0, Math.PI * 2);
+  ctx.ellipse(t.x, t.y - 1, 8, 2, 0, 0, Math.PI * 2);
   ctx.fill();
-  const img = cached(`fernando/${f.anim}/${index}`, () => fernandoFrame(FERNANDO_ANIMS[f.anim][index].pose));
-  ctx.drawImage(img, Math.round(f.x - FERNANDO_W / 2), Math.round(f.y - FERNANDO_H));
+  const { sprite } = t;
+  const img = cached(`tutor/${sprite.key}/${t.anim}/${index}`, () => sprite.frame(t.anim, index));
+  ctx.drawImage(img, Math.round(t.x - sprite.w / 2), Math.round(t.y - sprite.h));
   return next;
 }
 
@@ -448,25 +448,19 @@ function drawHearts(ctx: CanvasRenderingContext2D, world: World, people: { e: En
   return live ? 0 : Infinity;
 }
 
-/** Fernando's id for hover and the view. */
-export const FERNANDO_ID = "fernando";
-/** His name tag: the poncho's orange. */
-const FERNANDO_TAG = "#d9623b";
-
-/** Over Fernando: his bubble, and his name tag when he's hovered or tags are on. */
-function drawFernandoOverhead(ctx: CanvasRenderingContext2D, f: FernandoEntity, view: View, ms: number): number {
+/** Over a tutor: their bubble, and their name tag when they're hovered or tags are on. */
+function drawTutorOverhead(ctx: CanvasRenderingContext2D, t: TutorEntity, view: View, ms: number): number {
   const layers: HTMLCanvasElement[] = [];
-  if (f.bubble) layers.push(bubbleImage(f.bubble, ms));
-  if (view.tags || view.hover === FERNANDO_ID) layers.push(cached("tag/fernando", () => nameTag("Fernando", FERNANDO_TAG, null)));
-  // The brim is a pixel under the frame's top.
-  let bottom = Math.round(f.y) - FERNANDO_H;
+  if (t.bubble) layers.push(bubbleImage(t.bubble, ms));
+  if (view.tags || view.hover === tutorHoverId(t.id)) layers.push(cached(`tag/tutor/${t.name}/${t.sprite.color}`, () => nameTag(t.name, t.sprite.color, null)));
+  let bottom = Math.round(t.y) - t.sprite.h + t.sprite.headroom;
   for (const img of layers) {
-    const x = Math.min(Math.max(0, Math.round(f.x) - Math.floor(img.width / 2)), OFFICE_W - img.width);
+    const x = Math.min(Math.max(0, Math.round(t.x) - Math.floor(img.width / 2)), OFFICE_W - img.width);
     const y = Math.max(0, bottom - img.height);
     ctx.drawImage(img, x, y);
     bottom = y - 1;
   }
-  return pulseIn(f.bubble, ms);
+  return pulseIn(t.bubble, ms);
 }
 
 /** Stacked up from the top of the head: the bubble (or the status icon), then the name

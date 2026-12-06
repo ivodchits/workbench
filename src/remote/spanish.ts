@@ -8,10 +8,6 @@
 /** What to say when no tutor has the word of the day: Fernando's project isn't in Workbench. */
 export const NO_SPANISH = "Add your spanish-lessons folder, with its .workbench/tutor.json, to Workbench as a project first.";
 
-/** What starts a new lesson: the project's own lesson prompt (`prompts/lesson.md`),
- *  which reads the day's directive and the plans itself. */
-export const LESSON_PROMPT = "Run `prompts/lesson.md`.";
-
 export interface SpanishRequest {
   /** The page's date, `YYYY-MM-DD`: the word of the day is this day's. */
   today: string;

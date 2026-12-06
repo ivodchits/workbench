@@ -159,6 +159,46 @@ subject:
 - **Done when:** two test manifests place two tutors in two spots; each one's sessions sit with
   them; the menu follows the manifest; Fernando's look, poses and word of the day are unchanged.
   Checked in headless Chrome on a mock link.
+- **Done (2026-12-06):**
+  - Spots: `TUTOR_SPOTS` in `map/office.ts`: `lounge` (Fernando's), `meeting` (by the meeting
+    room's whiteboard) and `kitchen`, each a footprint nobody walks through. `assignSpots`
+    (`world/entities.ts`) gives each tutor the spot they name, else the next free one; a spot a
+    tutor names is theirs before it's anyone's "next free" one, and tutors past the last spot
+    aren't placed.
+  - Sprites: `art/tutors.ts`, a registry by key: `fernando` (his art, unchanged) and the generic
+    tutor (`tutor`, for any other key): a worker body in a mustard collar, grey hair, beard and
+    glasses, a red book in one hand and a pointer in the other, raised to teach and to wave.
+  - The office: `world.tutors` replaces `world.fernando`, placed from the snapshot's `tutors`
+    (`liveOffice.ts`). Each tutor's project's sessions sit with them (no desk), the log names
+    them after the tutor, the hire form leaves tutor projects out, and each tutor's
+    teaching / `?` pose follows their own live session. Hover: "Name · role", then the lesson's
+    state, or "click for Name's lessons". Fernando no longer waits on `/office/api/spanish` to
+    learn his project; the word of the day still comes from there.
+  - The window: `spanish.ts` → `tutor.ts`, one window per tutor (made on first click, so each
+    keeps its own session and sitting). Title the name, subtitle the role (and the level from
+    the word of the day). A line per manifest session in order, the default one marked and
+    focused, `prompt: null` an empty session; "↩ Back to your lesson" while one is going;
+    "↪ Carry on" from the `dashboard`'s `resume` (its `sessionHint` session) when the tutor has a
+    `dashboard` (T1.3 makes that answer); Review Cards only with `due` and `grade`. Under the
+    menu, the sections the manifest's extras ask for (`EXTRAS`): the word of the day for
+    `word-of-day`. T3.2's games list goes there as another section. The window's accent is the
+    sprite's colour (`--tutor`).
+  - Tests: `art/tutors.test.ts`, `world/entities.test.ts` (spots, placing, hits),
+    `tutor.test.ts` (default session, hints, `resume`).
+  - Checked in headless Edge on a mock link (a fake Workbench serving the built page, two test
+    manifests: a Spanish-like Fernando with `word-of-day`, `due`/`grade`/`dashboard`, spot
+    `lounge`; an Otto with sprite `otto` → the generic tutor, spot `meeting`, three sessions, no
+    commands): both stand at their spots with their own sprites and name tags; Fernando's window
+    lists Carry on, Short / Lesson (marked) / Long / Open session, Review Cards and the word of the
+    day; Otto's lists only his three sessions; each session button sent `create` with its
+    project and prompt (none for Otto's open session), the session opened in the window and sat
+    with its tutor (log: "Fernando sat down to spanish-lessons", "Otto needs you"); Otto waved
+    with his pointer under a `?` when his session needed you; Fernando's window reopened on his
+    going lesson and showed "↩ Back to your lesson"; Review Cards opened the sitting; a free
+    desk's hire form offered only the non-tutor project.
+  - The task's "for a quiz, ask the mode first" has nothing to act on yet: the manifest's schema
+    has no quiz session or modes. It'll need a schema field when a repo declares one.
+  - **Live test owed: with spanish-lessons' and cpp-lessons' real manifests (S1.1, C1.1).**
 
 ### Step T1.3 — Declared commands
 - **Depends on:** T1.1.
@@ -390,7 +430,7 @@ exists. Then T2.1, then T3.1, T3.2 and S1.3.
 
 - [ ] S1.1 Manifest, JSON tools, dashboard (spanish-lessons)
 - [x] T1.1 The manifest and finding tutors (live test owed: with spanish-lessons' S1.1 manifest; 12 clippy errors pre-existing on base)
-- [ ] T1.2 Tutors in the office
+- [x] T1.2 Tutors in the office (live test owed: with spanish-lessons' and cpp-lessons' real manifests, S1.1, C1.1)
 - [x] T1.3 Declared commands
 - [ ] T1.4 The classroom dashboard
 - [x] T1.5 Card review (live test owed)
