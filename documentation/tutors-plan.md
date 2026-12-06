@@ -73,8 +73,8 @@ matching on the folder name; `spanish-lessons-anya` simply has no manifest here)
   ],
   "commands": {                     // argv, run in the repo root, no shell
     "dashboard": ["python", "tools/dashboard.py"],
-    "due":       ["python", "tools/srs.py", "due", "--json"],
-    "grade":     ["python", "tools/srs.py", "review", "--id", "{id}", "--grade", "{grade}"]
+    "due":       ["python", "tools/srs.py", "due", "--office"],
+    "grade":     ["python", "tools/srs.py", "review", "--id", "{id}", "--grade", "{grade}", "--office"]
   },
   "extras": ["word-of-day"],        // tutor-specific features Workbench knows by name
   "games": [                        // drill games (T3.2): a deck in the repo, read by id
@@ -109,6 +109,10 @@ subject:
   "forecast":[ { "date": "2026-12-07", "due": 51 } ]                               // optional
 }
 ```
+
+Two fields beyond the example, both optional: `today.date` (the day the directive was written —
+Spanish's routine writes it; a stale one is worth showing as such) and a top-level **`exercise`**
+(cpp-lessons: the exercise in hand, a folder name for `test`'s `{exercise}`; T2.1's panel reads it).
 
 **`due`**: `{ "cards": [ { "id", "front", "back", "tags": [] } ] }`, oldest due first.
 **`grade`**: `{ "id", "due", "interval" }`, the card's new schedule.
@@ -359,6 +363,14 @@ subject:
   `today.summary` is the **first paragraph** of `today.note`, capped (the routine keeps writing
   what it writes; the dashboard just shows the head).
 - **Done when:** both tools print valid JSON on today's state; `srs.py` behaviour is otherwise unchanged.
+- **Done** (2026-12-06, spanish-lessons `9070f2b`): the manifest (checked against
+  `TutorManifestSchema`); `srs.py due --office` / `review --office` print the `due` / `grade` shapes
+  (the flag is `--office`, not `--json`: every srs.py command already prints JSON) and `forecast
+  --days N`; `tools/dashboard.py` (today with `date`, resume, counters, the 30 topics with 0005
+  current at 0/4, write-by-hand, 5 recent lessons, 14-day forecast). **Found and fixed:** piped on
+  Windows, Python wrote cp1252 and `srs.py due` crashed on the first accent — every office run is
+  piped, so card review would have failed live. Both tools now always print UTF-8. On 2026-12-06
+  all 69 cards are due.
 
 ### Step S1.2 — Lessons that fit the time
 - **Build:** `prompts/lesson.md`:
@@ -375,6 +387,9 @@ subject:
     of the last two topics (a few production items each) before anything new. Only this goes beyond
     the routine's re-entry mode, and it lives in the lesson prompt; the routine is untouched.
 - **Done when:** a short lesson stops cleanly after warm-up and a standard one resumes from it.
+- **Written** (2026-12-06, spanish-lessons `1e5ea70`): all four, plus a stale `today` (over 3 days
+  old) read as background rather than orders, and a warm-up that sends a backlog over ~20 cards to
+  Review Cards. **Owed:** the done-when, in a real short then standard lesson.
 
 ### Step S1.3 — Decks for the drill games (after T3.2)
 - **Build:** `games/decks/*.json` from the existing games' corpora; `checkpoint.md` writes a deck
@@ -453,6 +468,18 @@ challenge exercise, or carry on into the next lesson.
   `planner.md`, `lesson.md`), `.workbench/tutor.json`, `CLAUDE.md`. Workbench registers it as a project.
 - **Done when:** a sample exercise fails then passes under `check.py`; `dashboard.py` prints valid
   JSON; the repo is pushed.
+- **Done** (2026-12-06, `github.com/ivodchits/cpp-lessons`, private): as built, plus `support/`
+  (`check.hpp`, a readable test harness printing `CHECK ok|fail name: detail`; `exercise.cmake`,
+  C++23, warnings, ASan + UBSan, `exercise_test()` registering each test program with CTest).
+  `check.py` builds in WSL under `~/.cache/cpp-lessons/<exercise>/<gcc|clang>` (`--cxx clang`,
+  `--no-sanitize`, `--text` for people), finds the tests from `ctest --show-only=json-v1`, runs
+  each with a 10 s limit, and turns a sanitizer report (its head, without the shadow map), a
+  timeout or a crash into a failed result. **It always exits 0 with a result** — a failing build is
+  `build: "error"`, not a command error, since Workbench treats a non-zero exit as one. Checked
+  against a wrong answer, an out-of-bounds read, signed overflow, a compile error and an endless
+  loop, under GCC and Clang. Otto's manifest: spot `meeting`, sprite `otto`, sessions Short /
+  Lesson / Long / Open, commands `dashboard`, `due`, `grade`, `test`. The master plan is a draft
+  until C1.2. **Owed:** registering the folder as a Workbench project (a click).
 
 ### Step C1.2 — Intake and the master plan [cpp-lessons]
 - **Build:** a ~20-min intake session (what you've written in C++, what you think a pointer/
@@ -470,15 +497,15 @@ exists. Then T2.1, then T3.1, T3.2 and S1.3.
 
 ## Progress tracker
 
-- [ ] S1.1 Manifest, JSON tools, dashboard (spanish-lessons)
+- [x] S1.1 Manifest, JSON tools, dashboard (spanish-lessons)
 - [x] T1.1 The manifest and finding tutors (live test owed: with spanish-lessons' S1.1 manifest; 12 clippy errors pre-existing on base)
 - [x] T1.2 Tutors in the office (live test owed: with spanish-lessons' and cpp-lessons' real manifests, S1.1, C1.1)
 - [x] T1.3 Declared commands
 - [ ] T1.4 The classroom dashboard
 - [x] T1.5 Card review (live test owed)
-- [ ] S1.2 Lessons that fit the time (spanish-lessons)
-- [ ] C1.1 Repo bootstrap (cpp-lessons)
-- [ ] C1.2 Intake and the master plan (cpp-lessons)
+- [x] S1.2 Lessons that fit the time (spanish-lessons; a real short + standard lesson owed)
+- [x] C1.1 Repo bootstrap (cpp-lessons; registering it in Workbench owed)
+- [ ] C1.2 Intake and the master plan (cpp-lessons; the learner's first session with Otto)
 - [ ] T2.1 The C++ tutor's look and the test runner
 - [ ] T3.1 Answer sheets
 - [x] T3.2 Data-driven drill games (live test owed: decks from the Spanish repo, S1.3)
