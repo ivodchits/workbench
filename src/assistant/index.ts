@@ -128,7 +128,7 @@ import { autoFileAppend, autoFileList, autoFileRead, autoFileWrite } from "../ip
 import { recordTranscripts, runHistory, type RunHistory } from "../autonomous/history";
 import { decisionPush, pushDecisions } from "../autonomous/phone";
 import { runNews } from "../autonomous/duckNews";
-import { machinesView, moveTask, projectElsewhere, type MachinesView, type RunMachines } from "../autonomous/away";
+import { machinesView, moveTask, projectElsewhere, runMachines as machinesOfRun, type MachinesView, type RunMachines } from "../autonomous/away";
 import { remotePushRun } from "../ipc/remote";
 import { fleetMediaFetch, mediaInfo, onMediaShown } from "../ipc/media";
 import { createConfig, ipcConfigStore } from "./config";
@@ -146,7 +146,7 @@ import { createSwappableEndpoint, createSwitchTransport, type SwappableEndpoint,
 import { createScope, unlisten, type Scope } from "./scope";
 import { createFleetTools, type FleetTools } from "./fleet";
 import { createRemotes } from "./remotes";
-import { gitFiles, gitGrep, gitOriginUrl, landBranch, landFetched } from "../ipc/git";
+import { gitOriginUrl } from "../ipc/git";
 import { attachPaths, attachPresent, spendToday, waitingDelete, waitingList, waitingPut } from "../ipc/assistant";
 import {
   fleetDrained,
@@ -390,8 +390,6 @@ export interface RunHistoryHost {
   /** A run's machines (AM6.4): the chip menu's choices, and a move from it. */
   machines?(runId: string): Promise<MachinesView>;
   move?(runId: string, taskId: string, machine: string | null): Promise<unknown>;
-  /** Why a run can't start on this project here, or null. */
-  startRefusal?(projectId: string): string | null;
 }
 
 /** Runs sent on `sync`, newest first. */
@@ -775,8 +773,6 @@ export function endpoint(
         return;
       }
       case "auto.start": {
-        const no = history?.startRefusal?.(msg.projectId);
-        if (no) throw new Error(no);
         await needRuns().start(msg.projectId, msg.brief, msg.stopWhenDone, settingsPatch(msg.settings), msg.media);
         return;
       }
@@ -1120,8 +1116,10 @@ async function startShell(): Promise<Shell> {
   };
   const runMachines: RunMachines = {
     home: () => self,
+    // This machine as one of the others, to a run whose home is elsewhere (AM6.7).
+    here: () => (self ? { ...self, projects: localPort.listProjects() } : null),
     connected: connectedNow,
-    name: (id) => port.machines().find((m) => m.id === id)?.name ?? members.find((m) => m.id === id)?.name ?? null,
+    name: (id) => (id === self?.id ? self.name : (port.machines().find((m) => m.id === id)?.name ?? members.find((m) => m.id === id)?.name ?? null)),
     members: () => {
       const on = connectedNow();
       return fleetTools
@@ -1519,7 +1517,8 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
   // Plan autopilots (P1) report the same way; their step log is notices.
   // On the fleet's port: a session on another machine is run like one here.
   // Autonomous mode's runs (AM1.1), loaded below.
-  const runStore = createRunStore(ipcRunBackend, Date.now, () => d.runMachines.home());
+  // A run's home is its project's machine: this one, or the one that has it (AM6.7).
+  const runStore = createRunStore(ipcRunBackend, Date.now, (projectId) => projectElsewhere(d.runMachines, projectId) ?? d.runMachines.home());
   const autopilot = createAutopilot({
     port: d.fleetPort,
     backend: ipcAutopilotBackend,
@@ -1543,20 +1542,21 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
   scope.add(() => autopilot.dispose());
   // Finished tasks land one at a time per project (AM2.3); the orchestrator's
   // land_task (AM3.1) calls it, and your answer to a failed landing comes back here.
-  // On the fleet's port: a task on another machine lands from there (AM6.4).
+  // On the fleet's port: a task on another machine lands from there (AM6.4), and
+  // the fast-forward is the port's at the run's home, wherever that is (AM6.7).
   const lander = createLander({
     store: runStore,
     port: d.fleetPort,
-    land: landBranch,
-    landFetched,
     machines: d.runMachines,
     beforeLanding: (id) => {
       if ((autopilot.get(id)?.state ?? "stopped") !== "stopped") autopilot.stop(id, "its task is landing");
     },
   });
   scope.add(() => lander.dispose());
+  // On the fleet's port: a run's worker on another machine is summarized from its
+  // transcript there (AM6.7: a run's home can be that machine).
   const summaries = createSummarizer({
-    port: localPort,
+    port: d.fleetPort,
     backend: ipcSummaryBackend,
     call: (input, signal) => oneShot("summary", input, { schema: Summary, signal }),
   });
@@ -2002,15 +2002,16 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
   await runStore.load().catch((e: unknown) => console.error("duck: autonomous runs didn't load", e));
   // Your answers to run workers' permission prompts reach the prompts (AM2.1).
   scope.add(startPermissionAnswers(runStore, d.fleetPort));
-  // A worker's permission prompt on another machine comes to its run here (AM6.5).
-  scope.add(startRemotePrompts(runStore, d.fleetPort));
+  // A worker's permission prompt on another machine comes to its run here (AM6.5),
+  // a home worker's too when the run's home is there (AM6.7).
+  scope.add(startRemotePrompts(runStore, d.fleetPort, (id) => localPort.listSessions().some((x) => x.id === id)));
   // Each worker's transcript is kept on its run, for its history (AM6.1).
   scope.add(recordTranscripts(runStore, (id) => d.fleetPort.listSessions().find((x) => x.id === id)?.transcript ?? null));
   // Every new decision is pushed to the phones (AM6.2, settled decision 6).
   scope.add(
-    pushDecisions(runStore, (d, run) => {
-      const { title, body } = decisionPush(d, localPort.listProjects().find((p) => p.id === run.projectId)?.name ?? null);
-      void remotePushRun(run.projectId, d.id, title, body).catch(() => {});
+    pushDecisions(runStore, (decision, run) => {
+      const { title, body } = decisionPush(decision, d.fleetPort.listProjects().find((p) => p.id === run.projectId)?.name ?? null);
+      void remotePushRun(run.projectId, decision.id, title, body).catch(() => {});
     }),
   );
   // A run's news is Duck's news (AM6.3): said aloud by the announcer's rules, in
@@ -2028,7 +2029,7 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
         },
         answered: (key) => announcer.answered(key),
       },
-      (run) => localPort.listProjects().find((p) => p.id === run.projectId)?.name ?? null,
+      (run) => d.fleetPort.listProjects().find((p) => p.id === run.projectId)?.name ?? null,
     ),
   );
   // What a run's worker shows goes to its run (AM2.2).
@@ -2086,15 +2087,12 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
     },
     settings: settings.get,
     digest: async (id) => {
-      const session = localPort.listSessions().find((x) => x.id === id);
+      const session = d.fleetPort.listSessions().find((x) => x.id === id);
       if (!session) throw new Error("the worker's session is gone");
       const sum = (await summaries.summarize(session)).summary;
       return sum && { headline: sum.headline, done: sum.done, openQuestions: sum.open_questions, needsYou: sum.needs_you };
     },
     files: { read: autoFileRead, write: autoFileWrite, append: autoFileAppend },
-    readFile,
-    grep: gitGrep,
-    gitFiles,
     spentToday: () => spendToday(AUTONOMOUS_PURPOSE),
     onUsage: (cb) => unlisten(onUsage(cb)),
     // Past the daily cap, or when you choose it, it thinks on the subscription (AM3.2).
@@ -2164,21 +2162,25 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
         ),
       file: autoFileRead,
       // A task's machine (AM6.4): the chip's menu and a move from it.
+      // As the run sees them: its home, maybe another machine (AM6.7).
       machines: async (runId) => {
         const run = runStore.run(runId);
         if (!run) throw new Error(`There is no run ${runId}.`);
         const home = d.fleetPort.listProjects().find((p) => p.id === run.projectId);
-        return home ? machinesView(d.runMachines, home, await runStore.tasks(runId)) : { choices: [], names: {} };
+        const machines = machinesOfRun(d.runMachines, runStore.settings(runId).home);
+        return home ? machinesView(machines, home, await runStore.tasks(runId)) : { choices: [], names: {} };
       },
       move: (runId, taskId, machine) =>
-        moveTask({ store: runStore, machines: d.runMachines, project: (id) => d.fleetPort.listProjects().find((p) => p.id === id) ?? null }, runId, taskId, machine),
-      // A run's home is this machine: one on another machine's project waits for AM6.7.
-      startRefusal: (projectId) => {
-        const there = projectElsewhere(d.runMachines, projectId);
-        return there
-          ? `That project is on ${there.name}: an autonomous run works on the projects of the machine Duck runs on (${d.runMachines.home()?.name ?? "this one"}). Its tasks can still go to ${there.name}.`
-          : null;
-      },
+        moveTask(
+          {
+            store: runStore,
+            machines: machinesOfRun(d.runMachines, runStore.settings(runId).home),
+            project: (id) => d.fleetPort.listProjects().find((p) => p.id === id) ?? null,
+          },
+          runId,
+          taskId,
+          machine,
+        ),
     },
   );
   scope.add(() => ep.dispose());

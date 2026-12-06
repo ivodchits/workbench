@@ -164,6 +164,21 @@ describe("a worker's permission prompt on another machine (AM6.5)", () => {
     answers();
   });
 
+  it("goes by where the session is when told: a home worker's on the laptop too (AM6.7)", async () => {
+    const { store, port, setChoice, run } = await setup();
+    // The run's home is the laptop: w1 (no machine) works there; d1 was put here.
+    const mine = await store.putTask({ runId: run.id, title: "the menu", source: "brief", state: "running", session: "d1", slot: "s-1", machine: "D" });
+    const stop = startRemotePrompts(store, { ...port, listSessions: () => [] }, (id) => id === "d1");
+    await settle();
+    setChoice("d1", prompt("c-here"));
+    setChoice("w1", prompt("c-home"));
+    await settle();
+    const open = await store.decisions(run.id, true);
+    expect(open.map((d) => d.taskId)).toEqual([(await store.tasks(run.id)).find((t) => t.session === "w1")!.id]);
+    expect(open.map((d) => d.taskId)).not.toContain(mine.id);
+    stop();
+  });
+
   it("isn't put twice after a restart", async () => {
     const { store, port, setChoice, run } = await setup();
     const there = await store.putTask({ runId: run.id, title: "the shader", source: "brief", state: "running", session: "lw1", slot: "s-1", machine: "L" });

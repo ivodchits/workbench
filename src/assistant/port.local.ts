@@ -32,6 +32,7 @@ import {
   pluginsWrite,
 } from "../ipc/plugins";
 import { readFile } from "../ipc/fs";
+import { projectPath } from "../util/projectPath";
 import { ptyWrite } from "../ipc/pty";
 import type { Instance, Project } from "../ipc/registry";
 import { answerPermission, holdPermissions } from "../ipc/hooks";
@@ -62,7 +63,11 @@ import {
   clearSlot as clearSlotAt,
   gitBranchBundle,
   gitFetchBundle,
+  gitFiles,
+  gitGrep,
   gitOriginUrl,
+  landBranch,
+  landFetched,
   gitRefHeads,
   prepareSlot,
   resolveWorktree,
@@ -487,6 +492,12 @@ export const localPort: WorkbenchPort = {
       return clearSlotAt(root, slot, target, { baseDir });
     }
   },
+  // A run's landing and reads on this machine, for a run here or one whose
+  // orchestrator is at another machine (AM6.7).
+  landBranch: async (projectId, branch, target, fetched) => (fetched ? landFetched : landBranch)(localProject(projectId).rootPath, branch, target),
+  readProjectFile: async (projectId, path) => readFile(projectPath(localProject(projectId).rootPath, path)),
+  grepProject: async (projectId, pattern, paths, max) => gitGrep(localProject(projectId).rootPath, pattern, paths, max),
+  projectFiles: async (projectId, paths, max) => gitFiles(localProject(projectId).rootPath, paths, max),
   startSession(id) {
     show(instance(id));
   },

@@ -97,6 +97,12 @@ export const REMOTE_METHODS = new Set<string>([
   "fetchBundle",
   // Its slots when the run ends (AM6.5).
   "clearSlot",
+  // A run whose home is this machine, its orchestrator elsewhere (AM6.7): its
+  // landings and its reads.
+  "landBranch",
+  "readProjectFile",
+  "grepProject",
+  "projectFiles",
 ]);
 
 /** How often the host side looks for changes besides the events. */

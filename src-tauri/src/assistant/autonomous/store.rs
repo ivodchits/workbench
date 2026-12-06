@@ -342,14 +342,28 @@ pub fn transition(conn: &Connection, id: &str, action: Action, reason: Option<&s
 /// At start: a run that was live when the app quit comes back paused, to continue
 /// as what it was. Returns the runs it paused.
 pub fn pause_live(conn: &Connection, now: i64) -> Result<Vec<Run>, String> {
-    let ids: Vec<String> = {
-        let mut stmt = conn
-            .prepare("SELECT id FROM auto_runs WHERE state IN ('running', 'finishing')")
-            .map_err(err)?;
-        let rows = stmt.query_map([], |r| r.get(0)).map_err(err)?;
-        rows.collect::<rusqlite::Result<_>>().map_err(err)?
-    };
-    ids.iter().map(|id| transition(conn, id, Action::Stop, None, now)).collect()
+    live_ids(conn)?.iter().map(|id| transition(conn, id, Action::Stop, None, now)).collect()
+}
+
+/// The runs that are running or finishing.
+fn live_ids(conn: &Connection) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id FROM auto_runs WHERE state IN ('running', 'finishing')")
+        .map_err(err)?;
+    let rows = stmt.query_map([], |r| r.get(0)).map_err(err)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(err)
+}
+
+/// Duck's lease moved here (AM6.7): the live runs go on, each told where it
+/// thinks from now. Returns how many.
+pub fn carry_on_here(conn: &Connection, machine: &str, now: i64) -> Result<usize, String> {
+    let ids = live_ids(conn)?;
+    for id in &ids {
+        let body = format!("Duck moved to {machine}: the run goes on from there. Its tasks stay where they are, and its home is unchanged.");
+        let post = Post { id: 0, run_id: id.clone(), task_id: None, kind: "state".into(), body, media: Value::Array(vec![]), reply_to: None, author: "system".into(), at: now };
+        add_post(conn, &post, now)?;
+    }
+    Ok(ids.len())
 }
 
 pub fn set_settings(conn: &Connection, id: &str, settings: &Value, now: i64) -> Result<Run, String> {

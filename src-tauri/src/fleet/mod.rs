@@ -2657,6 +2657,11 @@ fn promote_here(app: &AppHandle, term: u64, dirs: Option<[String; 2]>) -> Result
     })?;
     replica.discard();
     drop(replica);
+    // Autonomous runs go on here rather than pausing as after a restart (AM6.7).
+    let me = Fleet::self_record(&fleet.inner.lock().unwrap()).name;
+    if let Err(e) = crate::assistant::autonomous::folder::mark_lease_moved(&crate::assistant::autonomous::folder::root(&dir), &me) {
+        eprintln!("[fleet] the runs will pause on this start: {e}");
+    }
     // Duck's repo: the mirror's head, the old one kept.
     if let (Some(ws), Some(_)) = (my_ws, files::head(&d.mirror)) {
         let mirror = d.mirror.to_string_lossy().into_owned();

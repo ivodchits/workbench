@@ -527,6 +527,19 @@ pub(super) const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE auto_tasks ADD COLUMN machine TEXT;
     "#,
+    // v23 -> v24 (autonomous plan AM6.7): a run's folder kept in Duck's database
+    // too, so it reaches the machine Duck's lease moves to with the rest of the
+    // run. A file is its parts in order: a write replaces them with one, an append
+    // adds one.
+    r#"
+    CREATE TABLE auto_file_parts (
+        run_id  TEXT NOT NULL REFERENCES auto_runs(id) ON DELETE CASCADE,
+        name    TEXT NOT NULL,
+        seq     INTEGER NOT NULL,
+        text    TEXT NOT NULL,
+        PRIMARY KEY (run_id, name, seq)
+    );
+    "#,
 ];
 
 #[cfg(test)]

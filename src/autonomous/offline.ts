@@ -16,11 +16,14 @@
 //   has it, or drop it.
 // - The orchestrator hears `machine_online` / `machine_offline` for the tasks they
 //   touch; anything you answer in your own words is its to carry out.
+// - **A run's home on another machine (AM6.7)** that's off: its home tasks wait
+//   for it the same way (woken when it can be), and go with it mid-task. After 30
+//   minutes you're asked to wait or drop it: nothing can land elsewhere anyway.
 
 import type { AutopilotManager } from "../assistant/autopilot";
 import type { WorkbenchPort } from "../assistant/port";
 import type { Decision, Run, Task } from "../ipc/autonomous";
-import { machineLabel, projectOn, type RunMachines } from "./away";
+import { homeAway, machineLabel, projectOn, runMachines, type RunMachines } from "./away";
 import type { Away } from "./settings";
 import type { RunStore } from "./store";
 
@@ -108,7 +111,14 @@ export function startMachineWatch(deps: OfflineDeps): MachineWatch {
   const looking = new Map<string, () => void>();
 
   const name = (id: string) => machineLabel(machines, id);
-  const homeName = () => machines.home()?.name ?? "this machine";
+  /** The machines as a run sees them: its home, and the others (AM6.7). */
+  const view = (runId: string) => runMachines(machines, store.settings(runId).home);
+  const homeName = (runId: string) => view(runId).home()?.name ?? "this machine";
+  /** The run's home when it's another machine than this one. */
+  const homeThere = (runId: string) => homeAway(machines, store.settings(runId).home);
+  /** The machine a task is at, by its fleet id: its own, else the run's home when
+   *  that's another machine; null for this one. */
+  const at = (t: Pick<Task, "runId" | "machine">) => t.machine ?? homeThere(t.runId)?.id ?? null;
   const post = (runId: string, taskId: string | null, kind: string, body: string) => store.post({ runId, taskId, kind, author: "system", body });
   const taskOf = async (runId: string, taskId: string) => (await store.tasks(runId)).find((t) => t.id === taskId);
   const where = (t: Task, machine: string) => (t.branch && t.slot ? `on ${t.branch} in slot ${t.slot} on ${name(machine)}` : `on ${name(machine)}`);
@@ -153,15 +163,16 @@ export function startMachineWatch(deps: OfflineDeps): MachineWatch {
   async function beforeStart(runId: string, taskId: string) {
     const run = store.run(runId);
     const t = await taskOf(runId, taskId);
-    if (!run || !t?.machine) return;
+    const machine = t && at(t);
+    if (!run || !t || !machine) return;
     const home = deps.port.listProjects().find((p) => p.id === run.projectId);
-    const m = machines.connected().find((x) => x.id === t.machine);
+    // A task at the run's home: that machine has the project.
+    const m = (t.machine ? view(runId) : machines).connected().find((x) => x.id === machine);
     if (m) {
-      if (!home || projectOn(home, m.projects)) return;
-      await askProject(run, t, t.machine);
+      if (!t.machine || !home || projectOn(home, m.projects)) return;
+      await askProject(run, t, machine);
       throw new Waits(`${m.name} doesn't have the project ${home.name}: the user decides where "${t.title}" runs instead`);
     }
-    const machine = t.machine;
     const had = store.settings(runId).away[t.id];
     const member = machines.members().find((x) => x.id === machine);
     let woken = false;
@@ -184,7 +195,9 @@ export function startMachineWatch(deps: OfflineDeps): MachineWatch {
     const had = store.settings(run.id).away[t.id];
     if (had?.why === "project" && had.machine === machine) return;
     const home = deps.port.listProjects().find((p) => p.id === run.projectId);
-    const others = machines.connected().filter((m) => m.id !== machine && home && projectOn(home, m.projects));
+    const others = view(run.id)
+      .connected()
+      .filter((m) => m.id !== machine && home && projectOn(home, m.projects));
     const choices: Record<string, string> = {};
     for (const m of others) choices[onMachine(m.name)] = m.id;
     const d = await store.ask({
@@ -194,7 +207,7 @@ export function startMachineWatch(deps: OfflineDeps): MachineWatch {
       question: `"${t.title}" was to run on ${name(machine)}, which doesn't have the project${home ? ` ${home.name}` : ""}. Where should it run?`,
       context: "Nothing starts there. Until you answer, the task waits and the next one goes.",
       options: [
-        { label: HERE, description: `run it on ${homeName()}, the run's home` },
+        { label: HERE, description: `run it on ${homeName(run.id)}, the run's home` },
         ...others.map((m) => ({ label: onMachine(m.name), description: `run it on ${m.name}, which has the project` })),
         { label: DROP, description: "drop the task" },
       ],
@@ -211,7 +224,7 @@ export function startMachineWatch(deps: OfflineDeps): MachineWatch {
     for (const run of liveRuns()) {
       const gone: string[] = [];
       for (const t of await store.tasks(run.id)) {
-        if (t.machine !== id || (t.state !== "running" && t.state !== "blocked")) continue;
+        if (at(t) !== id || (t.state !== "running" && t.state !== "blocked")) continue;
         if (store.settings(run.id).away[t.id]?.why === "gone") continue;
         let held = false;
         if (t.session && deps.autopilot.get(t.session)?.state === "running") {
@@ -357,6 +370,8 @@ export function startMachineWatch(deps: OfflineDeps): MachineWatch {
       if (!t) continue;
       const m = name(a.machine);
       const started = a.why === "gone";
+      // A task at the run's home, which is off: nowhere else to land it.
+      const atHome = !t.machine;
       const d = await store.ask({
         runId,
         taskId,
@@ -367,9 +382,12 @@ export function startMachineWatch(deps: OfflineDeps): MachineWatch {
         context: started ? `Its work so far is ${where(t, a.machine)}.` : "",
         options: [
           { label: WAIT, description: started ? `it carries on when ${m} is back` : `it starts when ${m} connects` },
-          { label: RUN_HERE, description: started ? `start it afresh on ${homeName()}; its work so far stays on ${m}` : `start it on ${homeName()} now` },
+          ...(atHome
+            ? []
+            : [{ label: RUN_HERE, description: started ? `start it afresh on ${homeName(runId)}; its work so far stays on ${m}` : `start it on ${homeName(runId)} now` }]),
           { label: DROP, description: "drop the task" },
         ],
+        ...(atHome && { context: `${m} is the run's home: its tasks run and land there.${started ? ` Its work so far is ${where(t, a.machine)}.` : ""}` }),
         defaultOption: WAIT,
         origin: { away: taskId, machine: a.machine, why: a.why } satisfies Origin,
       });
@@ -407,7 +425,7 @@ export function startMachineWatch(deps: OfflineDeps): MachineWatch {
       machine: to,
       ...(fresh && { state: "queued" as const, session: null, slot: null, branch: null, started: null }),
     });
-    const there = to ? name(to) : homeName();
+    const there = to ? name(to) : homeName(runId);
     await post(
       runId,
       t.id,
@@ -436,7 +454,7 @@ export function startMachineWatch(deps: OfflineDeps): MachineWatch {
   async function taskChanged(t: Task) {
     const a = store.settings(t.runId).away[t.id];
     if (!a) return;
-    const over = a.why === "gone" ? t.machine !== a.machine || (t.state !== "blocked" && t.state !== "running") : t.machine !== a.machine || t.state !== "queued";
+    const over = a.why === "gone" ? at(t) !== a.machine || (t.state !== "blocked" && t.state !== "running") : at(t) !== a.machine || t.state !== "queued";
     if (!over) return;
     await setAway(t.runId, t.id, (was) => (was && was.since === a.since && was.machine === a.machine ? null : (was ?? null)));
     await withdraw(t.runId, a.decision, "the task's wait is over");

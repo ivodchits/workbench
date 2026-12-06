@@ -18,11 +18,14 @@
 // A task with a machine (AM6.4, `away.ts`) starts there: in a slot of that
 // machine's copy of the project, from the home target sent there first as
 // `agent/<run>-home`. Slots and exclusive resources are each machine's own.
+//
+// A task with no machine starts at the run's home, which can be another machine
+// than Duck's (AM6.7): the port takes the start there by the project's id.
 
 import type { WorkbenchPort } from "../assistant/port";
 import type { Task } from "../ipc/autonomous";
 import type { RateLimits } from "../ipc/usageLimits";
-import { homeBranch, NO_MACHINES, placeOf, sendBranch, type BranchPort, type RunMachines } from "./away";
+import { homeBranch, NO_MACHINES, placeOf, runMachines, sendBranch, type BranchPort, type RunMachines } from "./away";
 import { ACTIVE_STATES, cantStart, sameMachine } from "./scheduler";
 import { runSettings, type RunSettings } from "./settings";
 import type { RunStore } from "./store";
@@ -117,7 +120,7 @@ async function start(deps: WorkerDeps, runId: string, taskId: string, opts: Star
   if (why) throw new Error(`"${task.title}" can't start: ${why}`);
   // Its machine's copy of the project: refused, saying why, when that machine
   // isn't connected or hasn't the project.
-  const place = placeOf(deps.machines ?? NO_MACHINES, project, task);
+  const place = placeOf(runMachines(deps.machines ?? NO_MACHINES, settings.home), project, task);
   const there = tasks.filter((t) => sameMachine(t, task));
   let slot = opts.slot;
   if (slot) {

@@ -17,6 +17,9 @@ function nextState(state: Run["state"], resumeTo: Run["resumeTo"], action: RunAc
 export interface FakeRunBackend extends RunBackend {
   /** The app quits and starts: what was written stays. */
   restart(): void;
+  /** Duck's lease moved here (AM6.7): the next boot leaves the live runs going,
+   *  as the Rust side does after a promotion. */
+  leaseMoved: boolean;
   clock: { now: number };
   data: { runs: Map<string, Run>; tasks: Map<string, Task>; decisions: Map<string, Decision>; posts: Post[]; events: RunEvent[] };
 }
@@ -54,6 +57,7 @@ export function fakeRunBackend(): FakeRunBackend {
   const b: FakeRunBackend = {
     clock,
     data,
+    leaseMoved: false,
     restart() {},
     async create(projectId, brief, stopWhenDone, settings) {
       for (const r of data.runs.values())
@@ -68,6 +72,10 @@ export function fakeRunBackend(): FakeRunBackend {
       [...data.runs.values()].filter((r) => projectId === null || r.projectId === projectId).sort((a, b) => b.started - a.started).map(copy),
     act: async (runId, action, reason) => act(runId, action, reason),
     async boot() {
+      if (b.leaseMoved) {
+        b.leaseMoved = false;
+        return [];
+      }
       return [...data.runs.values()].filter((r) => r.state === "running" || r.state === "finishing").map((r) => act(r.id, "stop", null));
     },
     setSettings: async (runId, settings) => put({ ...must(runId), settings: copy(settings), updated: tick() }),

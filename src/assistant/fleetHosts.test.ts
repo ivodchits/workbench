@@ -87,6 +87,23 @@ function fakePort(projects: ProjectRef[], sessions: SessionRef[]) {
       calls.push(`fetch ${pid} ${b.sha} into ${into}`);
       return b.sha;
     },
+    // A run whose home is here, its orchestrator elsewhere (AM6.7).
+    async landBranch(pid: string, branch: string, target: string, fetched: boolean) {
+      calls.push(`land ${pid} ${branch} onto ${target}${fetched ? " (fetched)" : ""}`);
+      return { outcome: "landed", head: "abc1234", message: "" };
+    },
+    async readProjectFile(pid: string, path: string) {
+      calls.push(`read ${pid} ${path}`);
+      return `# ${path} on ${pid}`;
+    },
+    async grepProject(pid: string, pattern: string) {
+      calls.push(`grep ${pid} ${pattern}`);
+      return [{ path: "CLAUDE.md", line: 1, text: pattern }];
+    },
+    async projectFiles(pid: string) {
+      calls.push(`files ${pid}`);
+      return ["CLAUDE.md"];
+    },
   };
   return {
     port: port as unknown as WorkbenchPort,
@@ -199,6 +216,18 @@ describe("Duck's hosts across the fleet", () => {
     // Its own project's worker starts here.
     await fleet.startWorker({ projectId: "pd", runId: "r", taskId: "u", title: "level", slot: "w-slot-1", branch: "agent/r-u", base: null, model: "opus", effort: "medium", prompt: "go" });
     expect(desktop.calls).toContain("worker pd w-slot-1 from null");
+  });
+
+  it("lands and reads a run's project where it is: the laptop's there, this one's here (AM6.7)", async () => {
+    const { fleet, laptop, desktop } = pair();
+    await tick();
+    expect(await fleet.landBranch("pl", "agent/r-t", "main", false)).toMatchObject({ outcome: "landed", head: "abc1234" });
+    expect(await fleet.readProjectFile("pl", "CLAUDE.md")).toBe("# CLAUDE.md on pl");
+    expect(await fleet.grepProject("pl", "timer", [], 10)).toEqual([{ path: "CLAUDE.md", line: 1, text: "timer" }]);
+    expect(await fleet.projectFiles("pl", ["*.md"], 10)).toEqual(["CLAUDE.md"]);
+    expect(laptop.calls).toEqual(["land pl agent/r-t onto main", "read pl CLAUDE.md", "grep pl timer", "files pl"]);
+    await fleet.landBranch("pd", "agent/r-u", "main", true);
+    expect(desktop.calls).toEqual(["land pd agent/r-u onto main (fetched)"]);
   });
 
   it("passes on what a session on the laptop shows, with the laptop's id (AM6.6)", async () => {

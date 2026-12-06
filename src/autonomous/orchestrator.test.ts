@@ -138,7 +138,11 @@ interface SetupOptions {
 async function setup(replies: Reply[], opts: SetupOptions = {}) {
   const backend = fakeRunBackend();
   const store = createRunStore(backend, () => backend.clock.now);
-  const data: FakePortData = { projects: [PROJECT], sessions: opts.sessions ?? [] };
+  const data: FakePortData = {
+    projects: [PROJECT],
+    sessions: opts.sessions ?? [],
+    projectFiles: { p1: { "src/a.ts": "export {};", "CLAUDE.md": "# Game", "documentation/plan.md": "# Plan\n\nTests use fake timers.\n" } },
+  };
   const port = fakePort(data);
   // A worker's session comes up at once.
   const realStart = port.startWorker.bind(port);
@@ -192,12 +196,6 @@ async function setup(replies: Reply[], opts: SetupOptions = {}) {
       write: async (r, n, t) => (files.set(`${r}/${n}`, t), `/runs/${r}/${n}`),
       append: async (r, n, t) => (files.set(`${r}/${n}`, (files.get(`${r}/${n}`) ?? "") + t), `/runs/${r}/${n}`),
     },
-    readFile: async (p) => {
-      if (p === "/r/game/documentation/plan.md") return "# Plan\n\nTests use fake timers.\n";
-      throw new Error(`no file ${p}`);
-    },
-    grep: async () => [{ path: "documentation/plan.md", line: 3, text: "Tests use fake timers." }],
-    gitFiles: async () => ["src/a.ts", "CLAUDE.md", "documentation/plan.md"],
     spentToday: async () => opts.spent?.() ?? 1.5,
     ...(opts.brain && { brain: opts.brain }),
     ...(opts.monthCapped && { monthCapped: async () => opts.monthCapped!() }),

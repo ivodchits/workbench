@@ -1,6 +1,8 @@
 // Tasks on your other machines (autonomous plan AM6.4, "Which machine does the
-// work"). A run lives on its home machine: the one it was turned on at, which holds
-// its store, its orchestrator and its target branch. A task runs at home unless you
+// work"). A run's home is its project's machine, which holds its target branch;
+// its store and orchestrator are where Duck runs, which can be another machine
+// (AM6.7: a run on the laptop's project, or Duck's lease moved; `runMachines` is
+// the machines as such a run sees them). A task runs at home unless you
 // name another machine for it, in words (the orchestrator's `add_task` /
 // `update_task`, which only follow the user's) or from its machine chip's menu.
 //
@@ -44,8 +46,12 @@ export interface FleetMachine extends MachineRef {
 
 /** The user's machines, as a run at home sees them. */
 export interface RunMachines {
-  /** This machine: every run's home here. Null when there's no fleet. */
+  /** This machine: every run's home here. Null when there's no fleet. For one
+   *  run, its home (`runMachines`). */
   home(): MachineRef | null;
+  /** This machine with its projects (AM6.7): one of the others to a run whose
+   *  home is another machine. */
+  here?(): ConnectedMachine | null;
   /** The other machines connected to this one now, with their projects. */
   connected(): ConnectedMachine[];
   /** A machine's name by its id, connected or not (the fleet's members). */
@@ -66,6 +72,35 @@ export const NO_MACHINES: RunMachines = {
   wake: () => Promise.reject(new Error("there's no fleet here")),
   onChange: () => () => {},
 };
+
+/** The machines as the run whose home is `home` sees them (AM6.7): its home is
+ *  that machine, and this one (where Duck runs) is one of the others. A task with
+ *  no machine runs at the run's home, wherever Duck is: the fleet's port takes
+ *  its calls there by the project's id. Unchanged for a run at home here. */
+export function runMachines(machines: RunMachines, home: MachineRef | null | undefined): RunMachines {
+  const self = machines.home();
+  if (!home || !self || home.id === self.id) return machines;
+  const here = (): ConnectedMachine => machines.here?.() ?? { ...self, projects: [] };
+  const others = () => machines.connected().filter((m) => m.id !== home.id);
+  return {
+    home: () => ({ id: home.id, name: machines.name(home.id) ?? home.name }),
+    here: machines.here,
+    connected: () => [here(), ...others()],
+    name: (id) => (id === self.id ? self.name : (machines.name(id) ?? (id === home.id ? home.name : null))),
+    members: () => [
+      { ...here(), online: true, canWake: false },
+      ...machines.members().filter((m) => m.id !== home.id),
+    ],
+    wake: (id) => machines.wake(id),
+    onChange: (cb) => machines.onChange(cb),
+  };
+}
+
+/** The run's home when it's another machine than this one (AM6.7), else null. */
+export function homeAway(machines: RunMachines, home: MachineRef | null | undefined): MachineRef | null {
+  const self = machines.home();
+  return home && self && home.id !== self.id ? home : null;
+}
 
 /** Whether a machine connected now has the project, as `projectOn` finds it:
  *  `true`/`false`, or `null` for one that's off and whose projects aren't known. */
@@ -183,8 +218,8 @@ export async function sendBranch(port: BranchPort, from: string, to: string, bra
   return { branch: b.branch, sha: b.sha };
 }
 
-/** The run's project when it's on another machine (a run's home is the machine
- *  its orchestrator runs on: Duck's main, where every surface's view is served). */
+/** The run's project when it's on another machine: that machine is the run's
+ *  home (AM6.7), though its orchestrator runs where Duck does. */
 export function projectElsewhere(machines: RunMachines, projectId: string): MachineRef | null {
   const m = machines.connected().find((x) => x.projects.some((p) => p.id === projectId));
   return m ? { id: m.id, name: m.name } : null;

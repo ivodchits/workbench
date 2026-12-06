@@ -44,6 +44,8 @@ export interface FakePortData {
   branches?: Record<string, Record<string, string>>;
   /** Slots kept at a run's end, by `project/slot`, with why (AM6.5). */
   keptSlots?: Record<string, string>;
+  /** Each project's files by relative path (AM6.7: a run's reads at its home). */
+  projectFiles?: Record<string, Record<string, string>>;
   sessions?: SessionRef[];
   /** Transcript lines per session id, paged `pageLines` at a time. */
   transcripts?: Record<string, string[]>;
@@ -301,6 +303,30 @@ export function fakePort(data: FakePortData = {}): FakePort {
       record("clearSlot", projectId, slot, target, workers);
       const kept = data.keptSlots?.[`${projectId}/${slot}`];
       return { path: `${projectId}/${slot}`, outcome: kept ? "kept" : "removed", branch: null, why: kept ?? "" };
+    },
+    async landBranch(projectId, branch, target, fetched) {
+      record("landBranch", projectId, branch, target, fetched);
+      const heads = ((data.branches ??= {})[projectId] ??= {});
+      const sha = heads[branch] ?? `${branch}-head`;
+      heads[target] = sha;
+      return { outcome: "landed", head: sha, message: "" };
+    },
+    async readProjectFile(projectId, path) {
+      record("readProjectFile", projectId, path);
+      const text = data.projectFiles?.[projectId]?.[path];
+      if (text === undefined) throw new Error(`no file ${path}`);
+      return text;
+    },
+    async grepProject(projectId, pattern, paths, max) {
+      record("grepProject", projectId, pattern, paths, max);
+      const re = new RegExp(pattern, /[A-Z]/.test(pattern) ? "" : "i");
+      return Object.entries(data.projectFiles?.[projectId] ?? {}).flatMap(([path, text]) =>
+        text.split("\n").flatMap((l, n) => (re.test(l) ? [{ path, line: n + 1, text: l }] : [])),
+      ).slice(0, max);
+    },
+    async projectFiles(projectId, paths, max) {
+      record("projectFiles", projectId, paths, max);
+      return Object.keys(data.projectFiles?.[projectId] ?? {}).slice(0, max);
     },
     startSession(id) {
       sessionOf(id);

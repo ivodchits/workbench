@@ -11,7 +11,7 @@
 
 import type { Spend, WorkerSpec } from "../ipc/assistant";
 import type { PermissionDecision } from "../ipc/hooks";
-import type { BranchBundle, Branches, Commit, SlotClear, SlotResult, StatusEntry } from "../ipc/git";
+import type { BranchBundle, Branches, Commit, GrepHit, LandResult, SlotClear, SlotResult, StatusEntry } from "../ipc/git";
 import type { Note, NoteMeta } from "../ipc/notes";
 import type { PluginsDraft, PluginsText, PluginsView, Problem } from "../ipc/plugins";
 import type { TranscriptPage } from "../ipc/transcript";
@@ -224,6 +224,17 @@ export interface WorkbenchPort {
    *  is in `target`, after its sessions end, which must be among `workers` (the
    *  run's own); else kept, saying why. No branch is deleted. */
   clearSlot(projectId: string, slot: string, target: string, workers: string[]): Promise<SlotClear>;
+  /** Land a run's task (AM2.3) on the machine that has the project (AM6.7: a
+   *  run's home can be another machine): fast-forward `target` to `branch`, a
+   *  slot's (`fetched` false) or one that came as a bundle (true). */
+  landBranch(projectId: string, branch: string, target: string, fetched: boolean): Promise<LandResult>;
+  /** A text file of the project, by its path relative to the project's folder
+   *  (no `..`): a run's orchestrator reads its home's copy (AM6.7). */
+  readProjectFile(projectId: string, path: string): Promise<string>;
+  /** `git grep` in the project's tracked files (`gitGrep`). */
+  grepProject(projectId: string, pattern: string, paths: string[], max: number): Promise<GrepHit[]>;
+  /** The project's tracked files matching git pathspecs (`gitFiles`). */
+  projectFiles(projectId: string, paths: string[], max: number): Promise<string[]>;
   /** Open (or focus) a session's console, starting a fresh Claude Code session if
    *  none is running. */
   startSession(instanceId: string): void;

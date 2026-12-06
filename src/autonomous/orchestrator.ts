@@ -27,7 +27,7 @@ import { AUTONOMOUS_PURPOSE, createPump, createRunMeter, defaultLater, type Proj
 import { startShepherd } from "./shepherd";
 import type { RunStore } from "./store";
 import { startTaskWorker, taskBranch } from "./workers";
-import { homeBranch, NO_MACHINES, type RunMachines } from "./away";
+import { homeAway, homeBranch, NO_MACHINES, type RunMachines } from "./away";
 import { cleanUpRun } from "./cleanup";
 import { startMachineWatch } from "./offline";
 
@@ -78,10 +78,6 @@ export interface OrchestratorDeps {
   settings: () => DuckSettings;
   digest: RunHost["digest"];
   files: RunHost["files"];
-  readFile: RunHost["readFile"];
-  grep: RunHost["grep"];
-  /** Tracked files matching git pathspecs (the docs index). */
-  gitFiles(root: string, paths: string[], max: number): Promise<string[]>;
   spentToday: RunHost["spentToday"];
   /** The proxy's metered calls. */
   onUsage(cb: (r: UsageRecord) => void): () => void;
@@ -147,8 +143,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     },
     digest: deps.digest,
     files: deps.files,
-    readFile: deps.readFile,
-    grep: deps.grep,
     spentToday: deps.spentToday,
     ...(deps.limits && { limits: deps.limits }),
     ...(deps.machines && { machines: deps.machines }),
@@ -197,7 +191,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
   async function project(run: { projectId: string }): Promise<ProjectFacts | null> {
     const p = port.listProjects().find((x) => x.id === run.projectId);
     if (!p) return null;
-    const files = await deps.gitFiles(p.rootPath, DOC_PATHS, 2000).catch(() => [] as string[]);
+    // The docs at the run's home, wherever that is (AM6.7).
+    const files = await port.projectFiles(p.id, DOC_PATHS, 2000).catch(() => [] as string[]);
     const docs = [...new Set(files.filter((f) => /\.md$/i.test(f)))]
       .filter((f) => !/(^|\/)(node_modules|vendor|third_party)\//.test(f))
       .sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b))
@@ -235,7 +230,13 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
   });
   const offMachines = machines.onChange((id, online) => {
     void watch.changed(id, online).catch((e: unknown) => console.warn("autonomous: a machine's coming or going wasn't handled", e));
-    if (online) for (const r of store.runs()) if (store.settings(r.id).cleanup[id]?.length) void cleanUp(r.id, id);
+    if (!online) return;
+    for (const r of store.runs()) {
+      const s = store.settings(r.id);
+      if (s.cleanup[id]?.length) void cleanUp(r.id, id);
+      // The run's home, another machine than this one (AM6.7): its slots are "".
+      if (homeAway(machines, s.home)?.id === id && s.cleanup[""]?.length) void cleanUp(r.id, "");
+    }
   });
 
   // What your answers and the decisions' timers set going (AM4.1).

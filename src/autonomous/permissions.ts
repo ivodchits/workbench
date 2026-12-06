@@ -186,8 +186,17 @@ export function startPermissionAnswers(store: RunStore, port: AnswerPort): () =>
  *  fleet's link, and go to its run as at home, a decision with no default. That
  *  machine's trust watcher leaves them alone (it knows the session as a worker it
  *  started for a run elsewhere). Your answer goes back the same way
- *  (`startPermissionAnswers` on the fleet's port). Returns the stop. */
-export function startRemotePrompts(store: RunStore, port: Pick<WorkbenchPort, "choiceOf" | "onChoices" | "listSessions">): () => void {
+ *  (`startPermissionAnswers` on the fleet's port). Returns the stop.
+ *
+ *  `here`: whether a session is on this machine, where the trust watcher puts its
+ *  prompts to the run. Every other worker's are this one's to put, a home
+ *  worker's included when the run's home is another machine (AM6.7). Without it,
+ *  a worker with a machine is taken to be elsewhere. */
+export function startRemotePrompts(
+  store: RunStore,
+  port: Pick<WorkbenchPort, "choiceOf" | "onChoices" | "listSessions">,
+  here?: (sessionId: string) => boolean,
+): () => void {
   /** The prompts put to a run already, by prompt id. */
   const routed = new Set<string>();
   let stopped = false;
@@ -197,7 +206,7 @@ export function startRemotePrompts(store: RunStore, port: Pick<WorkbenchPort, "c
     for (const run of store.runs()) {
       if (stopped || run.state === "off") continue;
       for (const t of await store.tasks(run.id)) {
-        if (!t.machine || !t.session || !ACTIVE_STATES.includes(t.state)) continue;
+        if (!t.session || !ACTIVE_STATES.includes(t.state) || (here ? here(t.session) : !t.machine)) continue;
         const c = port.choiceOf(t.session);
         if (!c || c.kind !== "permission" || c.sent || routed.has(c.id)) continue;
         routed.add(c.id);

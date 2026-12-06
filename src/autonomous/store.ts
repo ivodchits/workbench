@@ -162,8 +162,13 @@ const STATE_LINES: Record<string, string> = {
   off: "Turned off.",
 };
 
-/** `home`: this machine, recorded on each run it starts (AM6.4). */
-export function createRunStore(backend: RunBackend, now: () => number = Date.now, home?: () => { id: string; name: string } | null): RunStore {
+/** `home`: the machine of a run's project (AM6.4; AM6.7: another machine's when
+ *  the project is there), recorded on each run it starts. */
+export function createRunStore(
+  backend: RunBackend,
+  now: () => number = Date.now,
+  home?: (projectId: string) => { id: string; name: string } | null,
+): RunStore {
   const runs = new Map<string, Run>();
   const listeners = new Set<(c: RunChange) => void>();
   const emit = (c: RunChange) => {
@@ -223,7 +228,7 @@ export function createRunStore(backend: RunBackend, now: () => number = Date.now
     async start(projectId, brief, stopWhenDone, settings, media = []) {
       const text = brief.trim();
       if (!text) throw new Error("Say what the run should do.");
-      const here = home?.() ?? null;
+      const here = home?.(projectId) ?? null;
       const r = keep(await backend.create(projectId, text, stopWhenDone, runSettings({ ...(settings ?? {}), home: here })));
       await post({ runId: r.id, kind: "brief", author: "you", body: text, media });
       await tell(r.id, "brief", { text, stopWhenDone, media });

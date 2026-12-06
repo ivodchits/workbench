@@ -58,9 +58,14 @@ pub fn assistant_auto_run_act(ctx: Db<'_>, run_id: String, action: Action, reaso
     store::transition(&lock(&ctx), &run_id, action, reason.as_deref(), now_ms())
 }
 
-/// At start: the runs that were live when the app quit, now paused.
+/// At start: the runs that were live when the app quit, now paused. When Duck's
+/// lease just moved here (AM6.7) they go on instead, and none is paused.
 #[tauri::command]
-pub fn assistant_auto_boot(ctx: Db<'_>) -> Result<Vec<Run>, String> {
+pub fn assistant_auto_boot(app: AppHandle, ctx: Db<'_>) -> Result<Vec<Run>, String> {
+    if let Some(machine) = folder::take_lease_moved(&runs_root(&app)?) {
+        store::carry_on_here(&lock(&ctx), &machine, now_ms())?;
+        return Ok(Vec::new());
+    }
     store::pause_live(&lock(&ctx), now_ms())
 }
 
@@ -156,30 +161,35 @@ pub fn assistant_auto_event_handled(ctx: Db<'_>, run_id: String, ids: Vec<i64>) 
     store::mark_handled(&lock(&ctx), &run_id, &ids, now_ms())
 }
 
-/// The run's folder (made if it's missing).
+/// The run's folder (made if it's missing), with every file Duck's database keeps
+/// for it (AM6.7: a run that came with Duck's lease from another machine).
 #[tauri::command]
-pub fn assistant_auto_folder(app: AppHandle, run_id: String) -> Result<String, String> {
-    Ok(folder::create(&runs_root(&app)?, &run_id)?.to_string_lossy().into_owned())
+pub fn assistant_auto_folder(app: AppHandle, ctx: Db<'_>, run_id: String) -> Result<String, String> {
+    let root = runs_root(&app)?;
+    let dir = folder::create(&root, &run_id)?;
+    folder::restore(&lock(&ctx), &root, &run_id)?;
+    Ok(dir.to_string_lossy().into_owned())
 }
 
-/// Write a file in the run's folder whole; returns its path.
+/// Write a file in the run's folder whole (and in Duck's database, AM6.7);
+/// returns its path.
 #[tauri::command]
-pub fn assistant_auto_file_write(app: AppHandle, run_id: String, name: String, text: String) -> Result<String, String> {
-    Ok(folder::write(&runs_root(&app)?, &run_id, &name, &text)?.to_string_lossy().into_owned())
+pub fn assistant_auto_file_write(app: AppHandle, ctx: Db<'_>, run_id: String, name: String, text: String) -> Result<String, String> {
+    Ok(folder::write_kept(&lock(&ctx), &runs_root(&app)?, &run_id, &name, &text)?.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
-pub fn assistant_auto_file_append(app: AppHandle, run_id: String, name: String, text: String) -> Result<String, String> {
-    Ok(folder::append(&runs_root(&app)?, &run_id, &name, &text)?.to_string_lossy().into_owned())
+pub fn assistant_auto_file_append(app: AppHandle, ctx: Db<'_>, run_id: String, name: String, text: String) -> Result<String, String> {
+    Ok(folder::append_kept(&lock(&ctx), &runs_root(&app)?, &run_id, &name, &text)?.to_string_lossy().into_owned())
 }
 
 /// The names of the run's files (its history, AM6.1).
 #[tauri::command]
-pub fn assistant_auto_file_list(app: AppHandle, run_id: String) -> Result<Vec<String>, String> {
-    folder::list(&runs_root(&app)?, &run_id)
+pub fn assistant_auto_file_list(app: AppHandle, ctx: Db<'_>, run_id: String) -> Result<Vec<String>, String> {
+    folder::list_kept(&lock(&ctx), &runs_root(&app)?, &run_id)
 }
 
 #[tauri::command]
-pub fn assistant_auto_file_read(app: AppHandle, run_id: String, name: String) -> Result<Option<String>, String> {
-    folder::read(&runs_root(&app)?, &run_id, &name)
+pub fn assistant_auto_file_read(app: AppHandle, ctx: Db<'_>, run_id: String, name: String) -> Result<Option<String>, String> {
+    folder::read_kept(&lock(&ctx), &runs_root(&app)?, &run_id, &name)
 }

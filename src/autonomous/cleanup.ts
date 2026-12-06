@@ -11,7 +11,7 @@
 import type { WorkbenchPort } from "../assistant/port";
 import type { SlotClear } from "../ipc/git";
 import type { Task } from "../ipc/autonomous";
-import { homeBranch, machineLabel, projectOn, sendBranch, type BranchPort, type RunMachines } from "./away";
+import { homeAway, homeBranch, machineLabel, projectOn, runMachines, sendBranch, type BranchPort, type RunMachines } from "./away";
 import { ACTIVE_STATES, REPORT } from "./scheduler";
 import type { RunSettings } from "./settings";
 import type { RunStore } from "./store";
@@ -52,10 +52,13 @@ const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
  *  machine that just connected). Posts what it did and adds it to the report;
  *  returns that text, or null when there was nothing to do. */
 export async function cleanUpRun(deps: CleanupDeps, runId: string, only?: string): Promise<string | null> {
-  const { store, machines, port } = deps;
+  const { store, port } = deps;
   const run = store.run(runId);
   if (!run) return null;
   const settings = store.settings(runId);
+  // As the run sees them: its home, maybe another machine than this one (AM6.7).
+  const machines = runMachines(deps.machines, settings.home);
+  const homeThere = homeAway(deps.machines, settings.home);
   const tasks = await store.tasks(runId);
   // What's owed from before, else everything the run used.
   const owed = only !== undefined ? { [only]: settings.cleanup[only] ?? [] } : runSlots(settings, tasks);
@@ -80,6 +83,11 @@ export async function cleanUpRun(deps: CleanupDeps, runId: string, only?: string
     if (!slots.length) continue;
     delete later[m];
     const keep = (slot: string, w: string) => kept.push({ machine: m, slot, why: w });
+    // The run's home on another machine that's off: owed until it connects.
+    if (!m && homeThere && !deps.machines.connected().some((x) => x.id === homeThere.id)) {
+      later[m] = slots;
+      continue;
+    }
     if (!home || !target) {
       for (const s of slots) keep(s, !home ? "the run's project isn't open here" : "the run never had a target branch");
       continue;

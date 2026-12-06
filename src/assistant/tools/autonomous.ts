@@ -27,7 +27,7 @@
 import { z } from "zod";
 
 import { readPlainText } from "../../transcript/plainText";
-import type { GrepHit } from "../../ipc/git";
+import { projectPath } from "../../util/projectPath";
 import type { Decision, Post, Run, Task } from "../../ipc/autonomous";
 import { CORRECTION_MAX, STANDING_MAX, type Away, type RunSettings } from "../../autonomous/settings";
 import { isWaits } from "../../autonomous/offline";
@@ -52,7 +52,7 @@ import type { AutopilotManager } from "../autopilot";
 import type { ProjectRef, WorkbenchPort } from "../port";
 import { filesLine, MAX_ATTACHMENTS } from "../attachments";
 import { findRunFiles } from "../../autonomous/inbox";
-import { cantMove, findMachine, machineLabel, machinesFor, NO_MACHINES, type MachineRef, type RunMachines } from "../../autonomous/away";
+import { cantMove, findMachine, machineLabel, machinesFor, NO_MACHINES, runMachines, type MachineRef, type RunMachines } from "../../autonomous/away";
 import { defineTool, type ToolDef } from "./registry";
 
 /** What the tools act through; `index.ts` gives the app's, tests give fakes. */
@@ -69,6 +69,8 @@ export interface RunHost {
     | "choiceOf"
     | "answerChoice"
     | "git"
+    | "readProjectFile"
+    | "grepProject"
   >;
   autopilot: Pick<AutopilotManager, "get" | "pause" | "resume" | "stop">;
   /** Start a queued task's worker and its shepherd; the task as started. */
@@ -83,8 +85,6 @@ export interface RunHost {
     write(runId: string, name: string, text: string): Promise<string>;
     append(runId: string, name: string, text: string): Promise<string>;
   };
-  readFile(path: string): Promise<string>;
-  grep(root: string, pattern: string, paths: string[], max: number): Promise<GrepHit[]>;
   /** Today's autonomous API spend, every run's. */
   spentToday(): Promise<number>;
   /** The subscription's windows (the run's throttle and pause line). */
@@ -116,6 +116,10 @@ function projectOf(host: RunHost, run: Run): ProjectRef {
   if (!p) throw new Error("the run's project isn't open in Workbench");
   return p;
 }
+
+/** The machines as the run sees them: its home (maybe another machine than the one
+ *  Duck runs on, AM6.7) and the others, this one included then. */
+const machinesOf = (host: RunHost, run: Run): RunMachines => runMachines(host.machines ?? NO_MACHINES, host.store.settings(run.id).home);
 
 async function taskOf(host: RunHost, run: Run, id: string): Promise<Task> {
   const t = (await host.store.tasks(run.id)).find((x) => x.id === id);
@@ -154,7 +158,7 @@ async function quoted(host: RunHost, run: Run, words: string, what: string) {
 /** A machine the user named for a task (AM6.4): set only from their own words, the
  *  brief or what they said this turn, as for the brain. Null is home. */
 async function machineSaid(host: RunHost, run: Run, said: string): Promise<MachineRef | null> {
-  const machine = findMachine(host.machines ?? NO_MACHINES, said);
+  const machine = findMachine(machinesOf(host, run), said);
   const words = (t: string) => ` ${t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
   const theirs = (await host.store.inbox(run.id))
     .filter((e) => e.dir === "in" && e.handled === null && (e.kind === "message" || (e.kind === "answer" && (e.data as { by?: string } | null)?.by === "you")))
@@ -198,13 +202,6 @@ const decisionLine = (d: Decision, now: number) => ({
   waitingMin: Math.round((now - d.created) / 60_000),
 });
 
-/** A path inside the project, relative, without `..`. */
-function projectPath(root: string, rel: string): string {
-  const clean = rel.trim().replace(/\\/g, "/").replace(/^\.\//, "");
-  if (!clean || clean.startsWith("/") || /^[a-z]:/i.test(clean) || clean.split("/").includes(".."))
-    throw new Error("give a path relative to the project's folder, without '..'");
-  return `${root.replace(/[\\/]+$/, "")}/${clean}`;
-}
 
 const taskId = z.string().min(1).describe("The task's id, from run_state or add_task.");
 
@@ -226,7 +223,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       const [tasks, open, today] = await Promise.all([store.tasks(run.id), store.decisions(run.id, true), host.spentToday().catch(() => null)]);
       // Every machine's: a worker elsewhere has that machine's project id (AM6.4).
       const sessions = host.port.listSessions();
-      const machines = host.machines ?? NO_MACHINES;
+      const machines = machinesOf(host, run);
       const busy = tasks.filter((t) => BUSY_STATES.includes(t.state));
       const limits = (await host.limits?.().catch(() => null)) ?? null;
       const line = pastPauseLine(limits, now(), settings.ignoreLimits);
@@ -289,7 +286,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     async run(i, ctx) {
       const run = runOf(host, ctx.threadId);
       const machine = i.machine ? await machineSaid(host, run, i.machine) : null;
-      const why = machine && cantMove({ state: "queued", title: i.title, machine: null }, machine, host.machines ?? NO_MACHINES, projectOf(host, run));
+      const why = machine && cantMove({ state: "queued", title: i.title, machine: null }, machine, machinesOf(host, run), projectOf(host, run));
       if (why) throw new Error(why);
       const t = await store.putTask({
         runId: run.id,
@@ -322,7 +319,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       const run = runOf(host, ctx.threadId);
       const t = await taskOf(host, run, i.task_id);
       if (FINISHED.has(t.state)) throw new Error(`"${t.title}" is ${t.state}`);
-      const machines = host.machines ?? NO_MACHINES;
+      const machines = machinesOf(host, run);
       let moved: MachineRef | null | undefined;
       if (i.machine !== undefined) {
         moved = await machineSaid(host, run, i.machine);
@@ -618,8 +615,9 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     tier: "read",
     async run({ path, from_line, lines }, ctx) {
       const run = runOf(host, ctx.threadId);
-      const root = projectOf(host, run).rootPath;
-      const text = await host.readFile(projectPath(root, path));
+      // The run's home's copy, wherever that is (AM6.7).
+      projectPath("", path);
+      const text = await host.port.readProjectFile(projectOf(host, run).id, path);
       const all = text.split(/\r?\n/);
       const from = (from_line ?? 1) - 1;
       const part = all.slice(from, from + (lines ?? 400));
@@ -637,7 +635,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     timeoutMs: 30_000,
     async run({ pattern, paths }, ctx) {
       const run = runOf(host, ctx.threadId);
-      const hits = await host.grep(projectOf(host, run).rootPath, pattern, paths ?? [], 101);
+      const hits = await host.port.grepProject(projectOf(host, run).id, pattern, paths ?? [], 101);
       return { hits: hits.slice(0, 100).map((h) => `${h.path}:${h.line}: ${h.text}`), ...(hits.length > 100 && { more: "over 100 hits: narrow the pattern or the paths" }) };
     },
   });
@@ -892,7 +890,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       const busy = (await store.tasks(run.id)).filter((t) => t.state === "running" || t.state === "landing" || t.state === "blocked");
       if (busy.length) throw new Error(`workers are still on ${busy.map((t) => `"${t.title}"`).join(", ")}: land, drop or stop them first`);
       // Where unlanded work is, always: Workbench's list follows the report.
-      const left = workLeft(await store.tasks(run.id), (id) => (host.machines ?? NO_MACHINES).name(id));
+      const left = workLeft(await store.tasks(run.id), (id) => (machinesOf(host, run)).name(id));
       const text = left.length ? `${report.trim()}\n\nWhere the work that didn't land is (nothing was deleted):\n${left.join("\n")}` : report.trim();
       const path = await host.files.write(run.id, REPORT, `${text}\n`);
       await store.post({ runId: run.id, kind: "report", author: "orchestrator", body: text });

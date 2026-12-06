@@ -146,6 +146,13 @@ export function createFleetPort(
     fetchBundle: (pid, bundle, into) => route(byProject(pid), "fetchBundle", [pid, bundle, into], () => local.fetchBundle(pid, bundle, into), REMOTE_BUNDLE_MS) as never,
     clearSlot: (pid, slot, target, workers) =>
       route(byProject(pid), "clearSlot", [pid, slot, target, workers], () => local.clearSlot(pid, slot, target, workers), REMOTE_BUNDLE_MS) as never,
+    // A run whose home is another machine (AM6.7): its landings and reads go there.
+    landBranch: (pid, branch, target, fetched) =>
+      route(byProject(pid), "landBranch", [pid, branch, target, fetched], () => local.landBranch(pid, branch, target, fetched), REMOTE_BUNDLE_MS) as never,
+    readProjectFile: (pid, path) => route(byProject(pid), "readProjectFile", [pid, path], () => local.readProjectFile(pid, path)) as never,
+    grepProject: (pid, pattern, paths, max) =>
+      route(byProject(pid), "grepProject", [pid, pattern, paths, max], () => local.grepProject(pid, pattern, paths, max)) as never,
+    projectFiles: (pid, paths, max) => route(byProject(pid), "projectFiles", [pid, paths, max], () => local.projectFiles(pid, paths, max)) as never,
     startSession: (id) => fire(bySession(id), "startSession", [id], () => local.startSession(id)),
     resumeSession: (id, sid) => route(bySession(id), "resumeSession", [id, sid], () => local.resumeSession(id, sid)) as never,
     answerChoice(id, choiceId, answer) {

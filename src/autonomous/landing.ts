@@ -22,11 +22,15 @@
 // bundles: the home target goes there before each landing turn (as
 // `agent/<run>-home`, which the worker rebases onto), and the ready branch comes
 // home under the task's branch name, where the target is fast-forwarded to it.
+//
+// A run's home can be another machine than the one Duck runs on (AM6.7): then the
+// fast-forward is the port's `landBranch` there, and "another machine" is any but
+// the run's home, this one included.
 
 import type { SessionPhase, WorkbenchPort } from "../assistant/port";
 import type { LandResult } from "../ipc/git";
 import type { Decision, Task } from "../ipc/autonomous";
-import { homeBranch, machineLabel, NO_MACHINES, placeOf, sendBranch, type BranchPort, type Place, type RunMachines } from "./away";
+import { homeBranch, machineLabel, NO_MACHINES, placeOf, runMachines, sendBranch, type BranchPort, type Place, type RunMachines } from "./away";
 import { ACTIVE_STATES } from "./workers";
 import { runSettings } from "./settings";
 import type { RunStore } from "./store";
@@ -75,10 +79,14 @@ export function readVerdict(reply: string | null): { ready: true } | { ready: fa
 
 export interface LanderDeps {
   store: RunStore;
-  port: Pick<WorkbenchPort, "sendPrompt" | "onPhase" | "lastResponse" | "listProjects" | "listSessions" | "stopSession"> & BranchPort;
-  land(repoRoot: string, branch: string, target: string): Promise<LandResult>;
-  /** Fast-forward the target to a branch fetched from another machine (AM6.4). */
-  landFetched?(repoRoot: string, branch: string, target: string): Promise<LandResult>;
+  port: Pick<WorkbenchPort, "sendPrompt" | "onPhase" | "lastResponse" | "listProjects" | "listSessions" | "stopSession"> &
+    BranchPort &
+    Partial<Pick<WorkbenchPort, "landBranch">>;
+  /** Fast-forward the run's project's target to a slot's branch; the port's
+   *  `landBranch` on the machine that has the project when absent (AM6.7). */
+  land?(projectId: string, branch: string, target: string): Promise<LandResult>;
+  /** The same for a branch fetched from another machine (AM6.4). */
+  landFetched?(projectId: string, branch: string, target: string): Promise<LandResult>;
   /** The user's other machines (AM6.4); none when absent. */
   machines?: RunMachines;
   /** Before the landing prompt goes in: its shepherd is stopped, so it doesn't
@@ -121,9 +129,17 @@ export function createLander(deps: LanderDeps): Lander {
       return () => clearTimeout(h);
     });
   const turnLimit = deps.turnLimitMs ?? TURN_LIMIT_MS;
-  const machines = deps.machines ?? NO_MACHINES;
+  /** The machines as the task's run sees them: its home, and the others (AM6.7). */
+  const machinesOf = (runId: string) => runMachines(deps.machines ?? NO_MACHINES, store.settings(runId).home);
   /** " on the laptop" for a task on another machine. */
-  const onMachine = (t: Task) => (t.machine ? ` on ${machineLabel(machines, t.machine)}` : "");
+  const onMachine = (t: Task) => (t.machine ? ` on ${machineLabel(machinesOf(t.runId), t.machine)}` : "");
+  /** The fast-forward, at the run's home. */
+  const fastForward = (projectId: string, branch: string, target: string, fetched: boolean): Promise<LandResult> => {
+    const own = fetched ? (deps.landFetched ?? deps.land) : deps.land;
+    if (own) return own(projectId, branch, target);
+    if (!port.landBranch) return Promise.reject(new Error("nothing here can land a branch"));
+    return port.landBranch(projectId, branch, target, fetched);
+  };
   /** Landings in flight, per project: one at a time. */
   const locks = new Map<string, Promise<unknown>>();
   const attempts = new Map<string, Attempt>();
@@ -228,7 +244,7 @@ export function createLander(deps: LanderDeps): Lander {
     if (!t.session || !t.branch) throw new Error(`"${t.title}" has no worker to land it`);
     if (!["running", "blocked", "landing"].includes(t.state)) throw new Error(`"${t.title}" is ${t.state}: there's nothing to land`);
     // Its machine's copy of the project (AM6.4): refused when it isn't connected.
-    const place: Place | null = t.machine ? placeOf(machines, project, t) : null;
+    const place: Place | null = t.machine ? placeOf(machinesOf(runId), project, t) : null;
     const away = place?.machine ?? null;
     const a = attempts.get(taskId) ?? { failures: 0, behind: 0, why: null, ready: false, toldBlocked: false };
     attempts.set(taskId, a);
@@ -266,8 +282,8 @@ export function createLander(deps: LanderDeps): Lander {
         if (away) {
           // Its branch comes home, under its own name, and lands from there.
           await sendBranch(port, place!.projectId, run.projectId, t.branch!, t.branch!);
-          r = await (deps.landFetched ?? deps.land)(project.rootPath, t.branch!, target);
-        } else r = await deps.land(project.rootPath, t.branch!, target);
+          r = await fastForward(project.id, t.branch!, target, true);
+        } else r = await fastForward(project.id, t.branch!, target, false);
       } catch (e) {
         r = { outcome: "failed", head: null, message: errorText(e) };
       }
@@ -317,7 +333,7 @@ export function createLander(deps: LanderDeps): Lander {
     }
     await store.putTask({ ...t, state: "failed", ended: Date.now() });
     await post(t, "unlanded", `Left "${t.title}" unlanded: its work stays on ${t.branch} in slot ${t.slot}${onMachine(t)}.`);
-    await store.tell(d.runId, "task_unlanded", { taskId: t.id, branch: t.branch, slot: t.slot, ...(t.machine && { machine: machineLabel(machines, t.machine) }) });
+    await store.tell(d.runId, "task_unlanded", { taskId: t.id, branch: t.branch, slot: t.slot, ...(t.machine && { machine: machineLabel(machinesOf(t.runId), t.machine) }) });
   }
 
   const off = store.subscribe((c) => {

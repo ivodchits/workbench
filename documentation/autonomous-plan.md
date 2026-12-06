@@ -1848,6 +1848,75 @@ unless changed.
 - **Done when:** a run on the laptop's project started from the desktop lands on
   the laptop (a test with fake machines); a lease move keeps a run going with its
   folder (a test); live test owed on both machines.
+- **Built (2026-12-06):**
+  - **A run's home is its project's machine.** The store records it at start
+    (`projectElsewhere`, else this machine). Starting a run on another machine's
+    project is no longer refused. You start it from that machine's window (its
+    project's Autonomous view), and the run lives at Duck's main.
+  - **The machines as a run sees them** (`runMachines` in `away.ts`): its home,
+    and the others. Duck's own machine (`here()`, with its projects) is one of the
+    others when the home is elsewhere. The workers, the lander, the cleanup, the
+    machine watch, the orchestrator's tools and the chip menu each take this view
+    per run.
+    - So a task with no machine starts and lands at the home, through the fleet
+      port by the project's id.
+    - A task put on Duck's own machine is the one that travels: it gets the home's
+      target as a bundle and comes back the same way.
+    - Machine names know this machine too, so a task here shows `@desktop`.
+  - **New port members** (local, served to the main, routed by project):
+    - `landBranch` (the fast-forward, a slot's or a fetched branch). The lander
+      uses it when it isn't given its own.
+    - `readProjectFile`, `grepProject` and `projectFiles` for the orchestrator's
+      `read_project_file`, `search_project` and its docs list. The path check moved
+      to `util/projectPath.ts`, and each side checks it.
+  - **Home workers on the laptop:**
+    - Their prompts reach the run by where the session is (`startRemotePrompts`
+      with `here`), not by whether the task has a machine.
+    - Their digests read the transcript over the fleet port: the summarizer is on
+      it now.
+    - The run's project name, for pushes and Duck's news, comes from every
+      machine's list.
+  - **A home that's off** (`offline.ts`): home tasks wait for it as for any
+    machine: woken when it can be, started when it connects, held when it goes
+    mid-task and picked up when it's back. After 30 minutes the question is wait
+    or drop only, since nothing can land anywhere else. Its slots' cleanup is owed
+    until it connects (`""` in `settings.cleanup`).
+  - **Duck's lease moving mid-run:**
+    - The runs' records were in `duck.db` already. Their folder now is too:
+      `auto_file_parts` (migration v24) holds each run file as parts: a write
+      replaces them, an append adds one. It rides the replication like every table.
+    - The database's copy is the file. The folder follows it on each read, and
+      `assistant_auto_folder` restores every kept file. The list is both.
+    - A file from before AM6.7 is read from the folder, and goes into the database
+      at its next append or write.
+    - `promote_here` leaves a mark (`lease-moved-here` in the runs' folder, never
+      replicated). The next start takes it, and the live runs go on with a post
+      ("Duck moved to laptop: the run goes on from there") instead of pausing as
+      after a restart. Their home stays where it was, so the old main's tasks are
+      now another machine's.
+  - **Checked by tests:**
+    - `elsewhere.test.ts`, with two fake machines and a router:
+      - a run on the laptop's project has the laptop for its home and the desktop
+        among the others;
+      - started from the desktop, its home task starts and lands on the laptop
+        with nothing sent, and a task put on the desktop gets the laptop's target
+        first and lands on the laptop as fetched;
+      - a home that's off makes the task wait, and it starts when the home
+        connects;
+      - after a lease move to the laptop, the run found in the same database isn't
+        paused, and its home task starts and lands on the desktop.
+    - Over the real fleet link (`fleetHosts.test.ts`): landing and the three reads
+      reach the laptop for its project, and stay here for this one's.
+    - Prompts by where the session is.
+    - Rust: a run's files reach the new main's folder from the database (read,
+      appended, restored); an older copy follows; a file from before goes in whole.
+      The lease mark is taken once, and the runs go on with their post.
+  - **Not done:** a file you attach and `send_to_worker` hands on is copied into
+    a folder on Duck's machine, so a worker elsewhere doesn't get it. That's true
+    of AM6.4's tasks too.
+  - **Live test owed:** a run started from the laptop's window on its project,
+    landing there; Duck's lease moved to the laptop mid-run, the run going on with
+    its notebook; the laptop off with home tasks queued.
 
 ## Phase AM7 — Calibration and 3.0.0
 
@@ -1900,6 +1969,6 @@ unless changed.
 - [x] AM6.4 Tasks on other machines (live test owed: a real run with one task on the laptop; off machines moved to AM6.5, the surfaces to AM6.6)
 - [x] AM6.5 Machines that are off (live test owed: the laptop off, gone mid-task and back, a prompt there, the cleanup on both machines)
 - [x] AM6.6 Everywhere, per machine (live test owed: the phone and Duck against a real run with a task on the laptop, a laptop worker's transcript and picture; runs elsewhere moved to AM6.7)
-- [ ] AM6.7 Runs that live elsewhere
+- [x] AM6.7 Runs that live elsewhere (live test owed: a run on the laptop's project landing there, the lease moved mid-run, the home off)
 - [ ] AM7.1 A first run on a small project
 - [ ] AM7.2 Normal autonomy on Workbench, and 3.0.0
