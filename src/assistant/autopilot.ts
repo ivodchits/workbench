@@ -435,6 +435,8 @@ export interface AutopilotCall<S extends z.ZodType> {
   purpose: "autopilot-review" | "autopilot-question" | "autopilot-stall";
   schema: S;
   signal?: AbortSignal;
+  /** The run its shepherd works for (AM7.1: the call's cost is counted on it). */
+  run?: RunRef | null;
 }
 
 export interface AutopilotBackend {
@@ -930,6 +932,7 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
           think: true,
           purpose: "autopilot-review",
           schema: Review,
+          run: a.run,
         });
       } catch (e) {
         log(id, { kind: "error", stepId: a.step, summary: `The review failed: ${errorText(e)}`, reason: null, compacted: null, prompt: null });
@@ -1149,6 +1152,7 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
           think: true,
           purpose: "autopilot-stall",
           schema: StallCheck,
+          run: a.run,
         });
       } catch (e) {
         console.warn("duck: an autopilot stall check failed", e);
@@ -1323,6 +1327,7 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
         think: true,
         purpose: "autopilot-question",
         schema: QuestionAnswer,
+        run: a.run,
       });
     } catch (e) {
       if (all.get(id)?.state === "running") pauseFor(id, `it couldn't settle a question (${errorText(e)})`, q.question, "");

@@ -47,6 +47,7 @@ import { briefFilesText, eventFiles, messageText } from "./inbox";
 import { briefingText } from "./briefing";
 import { handoffText, rotationDue, runRecord, SIZE_WHY } from "./rotation";
 import type { RunStore } from "./store";
+import { fromProxy } from "./usage";
 
 export const AUTONOMOUS_PURPOSE = "autonomous";
 export const BATCH_MS = 10 * 60_000;
@@ -503,18 +504,31 @@ export function createPump(deps: PumpDeps): Pump {
 
 /** Autonomous spend per run (AM3.1): each `autonomous` call the proxy meters goes to
  *  the runs thinking when it's made, split evenly when several are. The day's
- *  total, every run's, is the ledger's (`spendToday`). */
-export function createRunMeter(store: Pick<RunStore, "addSpend">) {
+ *  total, every run's, is the ledger's (`spendToday`). AM7.1 counts the same calls'
+ *  tokens on the run's `orchestrator` layer, and each turn on the subscription
+ *  brain on its `subscription` layer. */
+export function createRunMeter(store: Pick<RunStore, "addSpend"> & Partial<Pick<RunStore, "addUsage" | "settings">>) {
   const thinking = new Set<string>();
+  const warn = (what: string) => (e: unknown) => console.warn(`autonomous: a run's ${what} wasn't recorded`, e);
   return {
     turn(runId: string, on: boolean) {
       if (on) thinking.add(runId);
-      else thinking.delete(runId);
+      else if (thinking.delete(runId) && store.addUsage && store.settings?.(runId).brainNow === "subscription")
+        void store.addUsage(runId, "subscription", { calls: 1 }).catch(warn("usage"));
     },
-    usage(r: Pick<UsageRecord, "purpose" | "costUsd">) {
-      if (r.purpose !== AUTONOMOUS_PURPOSE || thinking.size === 0 || !(r.costUsd > 0)) return;
-      const share = r.costUsd / thinking.size;
-      for (const id of thinking) void store.addSpend(id, share).catch((e: unknown) => console.warn("autonomous: a run's spend wasn't recorded", e));
+    usage(r: Pick<UsageRecord, "purpose" | "costUsd" | "usage">) {
+      if (r.purpose !== AUTONOMOUS_PURPOSE || thinking.size === 0) return;
+      const n = thinking.size;
+      const share = r.costUsd > 0 ? r.costUsd / n : 0;
+      for (const id of thinking) {
+        if (share > 0) void store.addSpend(id, share).catch(warn("spend"));
+        if (store.addUsage) {
+          // Split like the spend: each run's share of the call.
+          const u = fromProxy(r.usage, share);
+          const part = { ...u, input: (u.input ?? 0) / n, output: (u.output ?? 0) / n, cacheRead: (u.cacheRead ?? 0) / n, cacheWrite: (u.cacheWrite ?? 0) / n };
+          void store.addUsage(id, "orchestrator", part).catch(warn("usage"));
+        }
+      }
     },
   };
 }

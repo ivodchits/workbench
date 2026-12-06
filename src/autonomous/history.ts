@@ -14,9 +14,12 @@
 //   disk shows as gone rather than failing when opened.
 // - **Each task's machine** (AM6.6), by name, for a task that ran on another
 //   machine than the run's home; its worker's transcript is read there.
+// - **Its numbers** (AM7.1, `metrics.ts`): escalations, overrules, landed tasks an
+//   hour, what its thinking cost by layer, rotations, idle worker-minutes.
 
 import type { StoredFile } from "../ipc/assistant";
 import type { Decision, Post, Run, Task } from "../ipc/autonomous";
+import { runMetrics, type RunMetrics } from "./metrics";
 import type { RunStore } from "./store";
 
 export interface WorkerRecord {
@@ -43,6 +46,8 @@ export interface RunHistory {
   /** The names of the machines its tasks ran on besides home, by fleet id, and
    *  home's under "". */
   machines: Record<string, string>;
+  /** Its numbers (AM7.1); none from a Duck before it. */
+  metrics?: RunMetrics;
 }
 
 export interface HistoryDeps {
@@ -54,6 +59,7 @@ export interface HistoryDeps {
   present(files: [string, string][]): Promise<string[]>;
   /** A machine's name by its fleet id, when it's one of the user's now. */
   machineName?(id: string): string | null;
+  now?(): number;
 }
 
 /** Posts read per page while looking for media. */
@@ -87,7 +93,8 @@ export function workersOf(tasks: readonly Task[], recorded: Readonly<Record<stri
 
 export async function runHistory(deps: HistoryDeps, runId: string): Promise<RunHistory> {
   const { store } = deps;
-  if (!store.run(runId)) throw new Error(`There is no run ${runId}.`);
+  const run = store.run(runId);
+  if (!run) throw new Error(`There is no run ${runId}.`);
   const [tasks, decisions, posts, files] = await Promise.all([
     store.tasks(runId),
     store.decisions(runId, false),
@@ -108,6 +115,7 @@ export async function runHistory(deps: HistoryDeps, runId: string): Promise<RunH
     files,
     workers: workersOf(tasks, settings.transcripts, deps.session),
     gone: [...media.keys()].filter((id) => !present.has(id)),
+    metrics: runMetrics(run, settings, tasks, decisions, posts, deps.now?.() ?? Date.now()),
   };
 }
 

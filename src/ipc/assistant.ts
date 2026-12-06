@@ -58,6 +58,8 @@ export interface UsageRecord {
   model: string;
   purpose: string;
   costUsd: number;
+  /** Its tokens (`usage.rs`'s `Usage`). */
+  usage?: { input?: number; output?: number; cache_write_5m?: number; cache_write_1h?: number; cache_read?: number };
 }
 
 export const getProxyInfo = (): Promise<ProxyInfo> =>

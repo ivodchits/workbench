@@ -15,6 +15,7 @@ export const POST_TAG: Record<string, string> = {
   problem: "problem",
   dropped: "dropped",
   report: "report",
+  numbers: "numbers",
   brain: "brain",
   limits: "limits",
   improvement: "improvement",

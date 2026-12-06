@@ -38,6 +38,7 @@ import type { WorkbenchPort } from "../assistant/port";
 import type { Run, Task, TaskSource, TaskState } from "../ipc/autonomous";
 import type { RateLimits } from "../ipc/usageLimits";
 import { pastPauseLine, shepherdLimits } from "./limits";
+import { recordNumbers } from "./metrics";
 import { isWaits } from "./offline";
 import type { RunSettings } from "./settings";
 import type { RunStore } from "./store";
@@ -284,6 +285,8 @@ export function startScheduler(deps: SchedulerDeps): () => void {
     }
     const reason = store.run(runId)?.endReason;
     await report(runId, tasks, !reason || reason === "you" ? "you turned it off" : reason);
+    // Its numbers (AM7.1), before the cleanup's section.
+    await recordNumbers(store, deps.files, REPORT, runId, now()).catch(warn("the run's numbers weren't recorded"));
     await deps.cleanUp?.(runId).catch(warn("the run's cleanup failed"));
   }
 

@@ -42,7 +42,16 @@ const PRICES: [prefix: string, input: number, output: number, read: number, writ
 /** A web search, on top of tokens. */
 const SEARCH_USD = 0.01;
 
-export function callCost(model: string, u: Anthropic.Beta.BetaUsage): number {
+/** The usage fields a call's cost reads (the beta's and the plain API's). */
+export interface CostUsage {
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  cache_read_input_tokens?: number | null;
+  cache_creation_input_tokens?: number | null;
+  server_tool_use?: { web_search_requests?: number | null } | null;
+}
+
+export function callCost(model: string, u: CostUsage): number {
   const p = PRICES.find(([prefix]) => model.startsWith(prefix));
   if (!p) return 0;
   const [, input, output, read, write] = p;

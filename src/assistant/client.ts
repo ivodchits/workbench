@@ -68,6 +68,8 @@ export interface StructuredRequest<S extends z.ZodType> {
   purpose: string;
   schema?: S;
   signal?: AbortSignal;
+  /** Told the call's model and the API's usage when it returns (AM7.1). */
+  onUsage?: (model: string, usage: Anthropic.Messages.Usage) => void;
 }
 
 /** The setting that turns up-front thinking off for `model`. Claude Sonnet 5.5
@@ -95,6 +97,7 @@ export async function structured<S extends z.ZodType = z.ZodString>(
     },
     { ...purpose(r.purpose), signal: r.signal },
   );
+  r.onUsage?.(msg.model, msg.usage);
   if (msg.stop_reason === "refusal") throw new Error(`${r.purpose}: refused`);
   // Cut-off JSON won't parse; cut-off text (a title) is still usable.
   if (msg.stop_reason === "max_tokens" && r.schema) throw new Error(`${r.purpose}: the reply was cut off`);

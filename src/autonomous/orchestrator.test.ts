@@ -482,7 +482,8 @@ describe("the tools", () => {
     expect(out[0]).toMatchObject({ is_error: true });
     expect(out[0].content).toContain("without '..'");
     expect(files.get(`${run!.id}/notebook.md`)).toMatch(/^# The orchestrator's notebook\n\n- .* · The user wants 30 s timers\.\n$/);
-    expect(files.get(`${run!.id}/report.md`)).toBe("Nothing to do.\n");
+    // The report, then its numbers (AM7.1).
+    expect(files.get(`${run!.id}/report.md`)).toMatch(/^Nothing to do\.\n\n## Numbers\n\n- On for /);
     expect(store.run(run!.id)!.state).toBe("off");
   });
 
@@ -1268,8 +1269,10 @@ describe("keeping busy (AM5.2)", () => {
     await flush();
     expect(eventOf(s.sent[0].params)).toContain("Every task of the brief is over");
     expect(s.store.run(runId)!.state).toBe("off");
-    // Then the cleanup's own section (AM6.5).
-    const [written, cleanup] = s.files.get(`${runId}/report.md`)!.split("\n\n## Cleanup\n\n");
+    // Its numbers (AM7.1), then the cleanup's own section (AM6.5).
+    const [report, cleanup] = s.files.get(`${runId}/report.md`)!.split("\n\n## Cleanup\n\n");
+    const [written, numbers] = report.split("\n\n## Numbers\n\n");
+    expect(numbers).toContain("- Tasks: 1 landed of 2, 1 failed");
     expect(`${written}\n`).toBe(`The timer landed; the fade failed its tests.\n\nWhere the work that didn't land is (nothing was deleted):\n- "Menu fade" (failed): its work is on agent/${runId}-f in slot game-slot-2.\n`);
     expect(cleanup).toContain("No branch was deleted");
     // Workbench didn't write one of its own.
@@ -1354,7 +1357,7 @@ describe("keeping busy (AM5.2)", () => {
     expect(s.autopilot.pilots.get("w1")!.state).toBe("stopped");
     expect(s.port.calls.filter((c) => c.name === "interruptSession").map((c) => c.args[0])).toEqual(["w1"]);
     expect(s.port.calls.some((c) => c.name === "stopSession")).toBe(false);
-    expect(`${s.files.get(`${runId}/report.md`)!.split("\n\n## Cleanup")[0]}\n`).toBe(
+    expect(`${s.files.get(`${runId}/report.md`)!.split("\n\n## Numbers")[0]}\n`).toBe(
       'The run is over: you turned it off. Workbench wrote this report.\n\nNothing landed.\n\nNot landed (1); nothing was deleted:\n- "Lobby timer" (running): its work is on agent/x in slot game-slot-1.\n',
     );
   });

@@ -1934,6 +1934,36 @@ unless changed.
   the feed bar. When a second machine is on, one of the run's tasks goes to it (AM6.4).
 - **Done when:** a day's run lands tasks, and the numbers are recorded here, with a
   task run on the second machine landed home, when there is one.
+- **Built so far (the metrics; the run itself is owed):**
+  - `src/autonomous/metrics.ts` computes a run's numbers from what it already
+    records:
+    - **escalations:** the decisions put to you, and how each ended (answered,
+      defaulted, withdrawn, open);
+    - **self-decisions:** the ones the orchestrator settled itself (its `decided`
+      posts), and the share escalated;
+    - **overrules:** `overrule` posts;
+    - **landed tasks an hour:** over the hours the run was on, with its stops (read
+      back from its `state` posts) left out; tasks on other machines and how many
+      of them landed home are counted too;
+    - **rotations;**
+    - **idle worker-minutes:** while the run was on, the chosen workers not busy (a
+      task's worker counts as busy from its start to its end). Apart from them,
+      **waiting worker-minutes:** workers sitting on a decision of theirs.
+  - **Tokens and $ by layer:** each run keeps a usage tally (`settings.usage`, its
+    own, in `usage.ts`), added one write at a time:
+    - **orchestrator (API):** the `autonomous` calls the proxy meters, split like
+      the spend;
+    - **orchestrator (subscription):** turns, counted only;
+    - **shepherds:** each call of a run's shepherd (the calls now carry their
+      `run`), read off the response's usage and priced like the API worker's card.
+    - The workers are Claude Code sessions on the subscription, so they aren't
+      metered.
+  - **Where the numbers show:**
+    - at the run's end, in the feed (a `numbers` post) and under the report's
+      `## Numbers`, before the cleanup's section;
+    - for a past run, in the history's new **numbers** tab.
+  - **Live test owed:** the run itself. It starts real workers and spends on the
+    API, so it waits for your go-ahead.
 
 ### Step AM7.2 — Normal autonomy on Workbench, and 3.0.0
 - **Goal:** Dogfood it on its own repo, then ship.

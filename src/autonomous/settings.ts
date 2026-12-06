@@ -2,6 +2,8 @@
 // Kept as JSON on the run; whatever is stored is read through `runSettings`, so a
 // run started by an older build gets today's defaults for what it lacks.
 
+import { runUsage, type RunUsage } from "./usage";
+
 export type Brain = "auto" | "api" | "subscription";
 /** Where the orchestrator's current thread thinks (AM3.2). */
 export type BrainNow = "api" | "subscription";
@@ -83,10 +85,12 @@ export interface RunSettings {
   /** What's left to clean up after the run ended, by machine ("" is home): the
    *  slots of a machine that was off, cleaned when it next connects (AM6.5). */
   cleanup: Record<string, string[]>;
+  /** What its thinking cost so far, by layer (AM7.1). */
+  usage: RunUsage;
 }
 
 /** The settings the run keeps for itself, never set from outside. */
-const OWN: readonly (keyof RunSettings)[] = ["slots", "target", "brainNow", "standing", "rotateNext", "rotations", "corrections", "reviews", "transcripts", "home", "away", "slotsAway", "cleanup"];
+const OWN: readonly (keyof RunSettings)[] = ["slots", "target", "brainNow", "standing", "rotateNext", "rotations", "corrections", "reviews", "transcripts", "home", "away", "slotsAway", "cleanup", "usage"];
 
 /** A change asked for from the view, the phone or the feed: the run's own
  *  bookkeeping left out. */
@@ -119,6 +123,7 @@ export const DEFAULT_SETTINGS: RunSettings = {
   away: {},
   slotsAway: {},
   cleanup: {},
+  usage: {},
 };
 
 /** A correction's most, and the most tasks with one. */
@@ -205,6 +210,7 @@ export function runSettings(raw: unknown, base: RunSettings = DEFAULT_SETTINGS):
     away: away(r.away, base.away),
     slotsAway: slotLists(r.slotsAway, base.slotsAway),
     cleanup: slotLists(r.cleanup, base.cleanup),
+    usage: runUsage(r.usage, base.usage),
   };
 }
 

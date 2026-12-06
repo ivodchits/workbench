@@ -1062,6 +1062,8 @@ describe("a shepherd: an autopilot reporting to a run (AM2.2)", () => {
     expect(t.calls("sendPrompt")).toEqual([["w", "continue the implementation"]]);
     quiet(t);
     expect(t.runLog[0]).toMatch(/^## Shepherd started on C:\/src\/p\/plan.md, until the plan is done/);
+    // Its calls name the run, so their cost is counted on it (AM7.1).
+    expect(t.asked[0]).toMatchObject({ purpose: "autopilot-review", run: RUN });
   });
 
   it("sends a pause and its question to the run", async () => {

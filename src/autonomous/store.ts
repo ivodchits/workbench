@@ -38,6 +38,7 @@ import {
 } from "../ipc/autonomous";
 import { messageData, overrules } from "./inbox";
 import { runSettings, type RunSettings } from "./settings";
+import { addUsage, type Layer, type LayerUsage } from "./usage";
 
 export interface RunBackend {
   create(projectId: string, brief: string, stopWhenDone: boolean, settings: RunSettings): Promise<Run>;
@@ -126,6 +127,9 @@ export interface RunStore {
   setSettings(runId: string, patch: Partial<RunSettings>): Promise<Run>;
   setThread(runId: string, threadId: string): Promise<Run>;
   addSpend(runId: string, usd: number): Promise<Run>;
+  /** Count a call (or turn) of the run's thinking on `layer` (AM7.1). The adds
+   *  are written one after another, so none is lost to another's. */
+  addUsage(runId: string, layer: Layer, add: Partial<LayerUsage>): Promise<void>;
   /** Your message to the run: a post in the feed and an event in the inbox. */
   say(runId: string, text: string, opts?: SayOptions): Promise<Post>;
   /** Put a decision to you (or keep one the orchestrator will settle). */
@@ -155,7 +159,8 @@ export interface RunStore {
 }
 
 /** The feed's line for a change of state, by the state it moved to. */
-const STATE_LINES: Record<string, string> = {
+/** The feed's line for each state a run moves to (AM7.1 reads them back). */
+export const STATE_LINES: Record<string, string> = {
   paused: "Stopped. Nothing new starts, and what you say now shapes what Continue sends.",
   running: "Continued.",
   finishing: "Turning off once the running steps finish.",
@@ -170,6 +175,8 @@ export function createRunStore(
   home?: (projectId: string) => { id: string; name: string } | null,
 ): RunStore {
   const runs = new Map<string, Run>();
+  /** The usage adds, in order (AM7.1). */
+  let usageChain: Promise<void> = Promise.resolve();
   const listeners = new Set<(c: RunChange) => void>();
   const emit = (c: RunChange) => {
     for (const l of listeners) {
@@ -251,6 +258,15 @@ export function createRunStore(
     },
     setThread: async (runId, threadId) => keep(await backend.setThread(runId, threadId)),
     addSpend: async (runId, usd) => keep(await backend.addSpend(runId, usd)),
+
+    addUsage(runId, layer, add) {
+      const next = usageChain.then(async () => {
+        if (!runs.has(runId)) return;
+        await store.setSettings(runId, { usage: addUsage(store.settings(runId).usage, layer, add) });
+      });
+      usageChain = next.catch(() => {});
+      return next;
+    },
 
     async say(runId, text, opts = {}) {
       const body = text.trim();

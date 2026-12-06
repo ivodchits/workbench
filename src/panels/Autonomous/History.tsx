@@ -9,7 +9,7 @@
 //   reviews.
 //
 // The feed beside it is the run's feed, with media that's gone from disk shown as
-// gone. AM6.4 adds each task's machine.
+// gone. AM6.4 adds each task's machine; AM7.1 the run's numbers.
 
 import { useEffect, useMemo, useState } from "react";
 
@@ -17,12 +17,13 @@ import "../../theme/autonomous.css";
 
 import { fileKey, openHistory, readRunFile, useAutoState } from "../../autonomous/client";
 import type { RunHistory } from "../../autonomous/history";
+import { metricsText } from "../../autonomous/metrics";
 import type { Decision, Run, Task } from "../../ipc/autonomous";
 import { boardRows, decisionOutcome, fileEntries, type BoardRow } from "./historyView";
 import PastTranscript from "./PastTranscript";
 import RunMedia from "./RunMedia";
 
-type Tab = "board" | "decisions" | "files";
+type Tab = "board" | "decisions" | "files" | "numbers";
 
 const TASK_LOOK: Record<Task["state"], { glyph: string; color: string }> = {
   queued: { glyph: "·", color: "var(--wb-textFaint)" },
@@ -60,7 +61,7 @@ export default function History({ run, tasks, gone }: { run: Run; tasks: Task[];
     <section className="wb-auto-panel" style={{ flex: "1 1 0" }}>
       <div className="wb-auto-heading">history</div>
       <div className="wb-auto-tabs" role="tablist">
-        {(["board", "decisions", "files"] as const).map((t) => (
+        {(["board", "decisions", "files", "numbers"] as const).map((t) => (
           <button
             key={t}
             type="button"
@@ -85,6 +86,7 @@ export default function History({ run, tasks, gone }: { run: Run; tasks: Task[];
           {tab === "board" && <Board run={run} tasks={tasks} history={history} onTranscript={(id, title, machine) => setTranscript({ id, title, machine })} />}
           {tab === "decisions" && <Decisions history={history} tasks={tasks} gone={gone} />}
           {tab === "files" && <Files run={run} tasks={tasks} history={history} />}
+          {tab === "numbers" && <Numbers history={history} />}
         </div>
       )}
     </section>
@@ -217,6 +219,14 @@ function Files({ run, tasks, history }: { run: Run; tasks: Task[]; history: RunH
       ))}
     </>
   );
+}
+
+/** The run's numbers (AM7.1): what to measure before trusting it. */
+function Numbers({ history }: { history: RunHistory | undefined }) {
+  if (!history) return <div className="wb-auto-empty">loading…</div>;
+  // A Duck from before AM7.1 sends none.
+  if (!history.metrics) return <div className="wb-auto-empty">no numbers for this run</div>;
+  return <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.55, color: "var(--wb-textDim2)", userSelect: "text" }}>{metricsText(history.metrics)}</div>;
 }
 
 /** A run file's text, read when shown. */

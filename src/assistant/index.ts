@@ -121,6 +121,8 @@ import { createHousekeeping, type GitLane, type Housekeeping } from "./housekeep
 import { backupCreate, backupPush, backupStatus, branchReview, housekeep, routineDelete, routineList, routinePut } from "../ipc/routines";
 import { createCoreHost } from "./core";
 import { createRunStore, ipcRunBackend, type RunStore } from "../autonomous/store";
+import { fromApi } from "../autonomous/usage";
+import { callCost } from "./apiWorker";
 import { isOwnWorker, routePermission, startPermissionAnswers, startRemotePrompts, workerOf } from "../autonomous/permissions";
 import { createShepherdSink, routeWorkerMedia } from "../autonomous/shepherd";
 import { createLander } from "../autonomous/landing";
@@ -1523,7 +1525,15 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
     port: d.fleetPort,
     backend: ipcAutopilotBackend,
     journal: decisionsLog,
-    call: (r) => structured(r),
+    // A run's shepherd's calls are counted on its run (AM7.1).
+    call: ({ run, ...r }) =>
+      structured({
+        ...r,
+        ...(run && {
+          onUsage: (model, u) =>
+            void runStore.addUsage(run.runId, "shepherd", fromApi(u, callCost(model, u))).catch((e: unknown) => console.warn("autonomous: a shepherd's usage wasn't recorded", e)),
+        }),
+      }),
     readFile,
     plans: ipcPlanStore,
     // A run's workers' shepherds report to the run (AM2.2).
