@@ -76,7 +76,10 @@ matching on the folder name; `spanish-lessons-anya` simply has no manifest here)
     "due":       ["python", "tools/srs.py", "due", "--json"],
     "grade":     ["python", "tools/srs.py", "review", "--id", "{id}", "--grade", "{grade}"]
   },
-  "extras": ["word-of-day"]         // tutor-specific features Workbench knows by name
+  "extras": ["word-of-day"],        // tutor-specific features Workbench knows by name
+  "games": [                        // drill games (T3.2): a deck in the repo, read by id
+    { "id": "gender", "title": "El / la", "type": "sort", "deck": "games/decks/gender.json" }
+  ]
 }
 ```
 
@@ -310,9 +313,40 @@ subject:
   `drillGame(id, json)` (`drill.ts`) for the tutor window to call. A test deck,
   `decks/spanish-gender.json`, opens with `?drill=spanish-gender` on the office page; checked
   in headless Chromium (Edge) from it (sorting by key, click and arrows, traps, a miss's `why`, the
-  results, the best kept). The office font gained Á É Í Ó Ú Ü Ñ ¡ ¿. Still to come: Type, the
-  manifest's `games` field and the tutor window's games list.
-  **Live test owed:** a gender deck from the Spanish repo (S1.3).
+  results, the best kept). The office font gained Á É Í Ó Ú Ü Ñ ¡ ¿.
+- **Built** (T3.2b, 2026-12-06):
+  - **Type** (`games/drill/type.ts`): a prompt (doubled when it fits) with a clock draining
+    under it; type and press Enter. Compared with `lenient.ts`'s `compare` against each of the
+    item's answers (a list, or alternatives split on `/` inside one). Exact scores 10, a trap 30,
+    times the combo (grown by answers in the first half of the clock); close shows "CLOSE: <the
+    answer>" and scores half, the combo starting again; wrong or out of time costs a life and
+    stops on the right answer, what you typed and the deck's `why`. Waves give less time each
+    (12 s, then 1.5 s less a wave, never under 6 s). Bests per deck as for Sort. A test deck,
+    `decks/spanish-present.json` (`?drill=spanish-present`). The office font gained `·`.
+  - **The manifest's `games`** (`remote/tutor.ts`): `[{ id, title, type: "sort"|"type", deck }]`,
+    up to 16, ids unique, default `[]`. `deck` is a relative path to a `.json` file in the repo
+    (`[A-Za-z0-9_.-]` parts split by `/`, none `.` or `..`); anything else is a reason, as for
+    the rest of the manifest.
+  - **Decks are read by id, like commands:** `POST /office/api/tutor/deck { tutor, game }`
+    (`remote/office/tutor.rs`) reads the path the manifest gives that game, checks it again,
+    reads it only from inside the project (canonical path under the root, so a link out isn't
+    followed), at most 256 KiB, and answers `{status: "ok", deck}` or `{status: "error",
+    message}`. The page checks the deck (`deck.ts`); `link.tutorDeck()` in `net.ts`.
+  - **The window's Games** (`tutor.ts`): under the menu, a button per game with its kind and
+    best (kept as `<tutor>/<game>`); a click fetches the deck, closes the window and opens the
+    game on the overlay under the manifest's title. A deck that can't be had or is wrong says
+    why in the window.
+  - Tests: `drill.test.ts` (type decks, `judge`, scoring, close, misses, the clock, waves,
+    keys, bests), `state/tutors.test.ts` (`games` valid and refused), `tutor.test.ts`
+    (`loadDrill`, `gameHint`), and Rust `tutor.rs` (deck paths; decks by game id, the first
+    game with an id winning; broken, too big, missing, escaping, unknown).
+  - Checked in headless Edge on a mock link (a fake Workbench serving the built page, a test
+    manifest naming both test decks): Fernando's window lists Gender gauntlet (Sort) and
+    Presente raid (Type); each fetched its deck by id and played on the overlay: Sort by keys
+    with traps and a miss's `why`; Type with a right answer (+20, x2), a close one ("CLOSE:
+    COMES +5"), a wrong one (the answer, "NOT COME", the `why`) and one run out ("TOO SLOW!");
+    the bests showed on the games' lines when the window reopened.
+  - **Live test owed: decks from the Spanish repo (S1.3).**
 
 ---
 
@@ -447,5 +481,5 @@ exists. Then T2.1, then T3.1, T3.2 and S1.3.
 - [ ] C1.2 Intake and the master plan (cpp-lessons)
 - [ ] T2.1 The C++ tutor's look and the test runner
 - [ ] T3.1 Answer sheets
-- [ ] T3.2 Data-driven drill games
+- [x] T3.2 Data-driven drill games (live test owed: decks from the Spanish repo, S1.3)
 - [ ] S1.3 Decks for the drill games (spanish-lessons)

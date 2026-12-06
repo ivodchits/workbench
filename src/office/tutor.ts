@@ -7,7 +7,8 @@
 // `sessionHint` session. A tutor whose manifest declares `due` and `grade` has Review
 // Cards (`review.ts`, T1.5). Under the menu, the sections the manifest's extras ask for:
 // the word of the day (`word-of-day`, Fernando's) at the learner's level
-// (`remote/spanish.ts`). T3.2's games list goes with them.
+// (`remote/spanish.ts`). Then the manifest's drill games (T3.2), each opening on the game
+// overlay from its deck in the tutor's repo (`games/drill/`), its best by it.
 //
 // A session started here opens right in the window, on the sidebar's session panel
 // (`panel.ts`): its transcript, a prompt box, interrupt and stop; ← goes back to the menu,
@@ -19,7 +20,7 @@
 
 import type { RemoteInstance, RemoteSnapshot } from "../remote/protocol";
 import type { SpanishInfo, WordOfDay } from "../remote/spanish";
-import { WORD_OF_DAY, type RemoteTutor, type TutorManifest, type TutorSession } from "../remote/tutor";
+import { WORD_OF_DAY, type RemoteTutor, type TutorGame, type TutorManifest, type TutorSession } from "../remote/tutor";
 import { el } from "../pwa/dom";
 import { createStatus, newRequestId } from "../pwa/format";
 import { tutorSprite } from "./art/tutors";
@@ -27,6 +28,9 @@ import { phaseText, titleOf } from "./describe";
 import type { Link } from "./net";
 import { createPanel } from "./panel";
 import { createReview, reviewClient, runOn, type RunCommand } from "./review";
+import type { GameDef } from "./games/game";
+import { pageBests, type DrillBests } from "./games/drill/best";
+import { drillGame } from "./games/drill/drill";
 
 /** With no word from Workbench this long after asking for a session, say so. */
 const SLOW_MS = 8000;
@@ -47,6 +51,8 @@ export interface TutorHooks {
   tutor(id: string): RemoteTutor | null;
   /** Tutor `id`'s session going now, if any. */
   current(id: string): RemoteInstance | null;
+  /** Plays a drill game on the game overlay; the window has closed. */
+  play(game: GameDef): void;
 }
 
 /** Today, local, `YYYY-MM-DD`. */
@@ -69,6 +75,26 @@ export function resumeOf(dashboard: unknown, m: TutorManifest): { label: string;
   const { label, sessionHint } = resume as { label?: unknown; sessionHint?: unknown };
   const session = m.sessions.find((s) => s.id === sessionHint);
   return typeof label === "string" && label && session ? { label, session } : null;
+}
+
+/** The key a tutor's game keeps its best under. */
+export const drillKey = (tutor: string, game: string): string => `${tutor}/${game}`;
+
+/** What a game's line says under its title. */
+export function gameHint(g: TutorGame, best: number): string {
+  const kind = g.type === "sort" ? "Sort: send each to its bin" : "Type: write the answer";
+  return best ? `${kind} · best ${best}` : kind;
+}
+
+/** Tutor `tutor`'s game `g`, from its deck in their repo, or why it can't be played. */
+export async function loadDrill(link: Pick<Link, "tutorDeck">, tutor: string, g: TutorGame, bests: DrillBests = pageBests): Promise<{ ok: true; game: GameDef } | { ok: false; error: string }> {
+  const a = await link.tutorDeck({ tutor, game: g.id });
+  if (!a) return { ok: false, error: "Workbench can't be reached" };
+  if (a.status === "error") return { ok: false, error: a.message };
+  const r = drillGame(drillKey(tutor, g.id), a.deck, bests);
+  if (!r.ok) return { ok: false, error: `${g.deck}: ${r.error}` };
+  // The manifest's title is the one the window showed.
+  return { ok: true, game: { ...r.game, title: g.title } };
 }
 
 /** A part of the menu under the sessions, for an extra the manifest names. */
@@ -174,8 +200,11 @@ function createTutorWindow(root: HTMLElement, link: Link, run: RunCommand, id: s
   const options = el("div", "options");
   const msg = el("p", "msg");
   const sections = el("div", "sections");
+  const gameList = el("div", "games-list");
+  const gamesRoot = el("section", "games");
+  gamesRoot.append(el("h3", "", "Games"), gameList);
   const menu = el("div", "menu");
-  menu.append(options, msg, sections);
+  menu.append(options, msg, sections, gamesRoot);
 
   // A session.
   const status = el("p", "status");
@@ -197,6 +226,9 @@ function createTutorWindow(root: HTMLElement, link: Link, run: RunCommand, id: s
   /** The manifest the menu was built from, as a key. */
   let built = "";
   let starts: { button: HTMLButtonElement; session: TutorSession }[] = [];
+  let games: { button: HTMLButtonElement; game: TutorGame }[] = [];
+  /** The game whose deck is on its way. */
+  let loading: string | null = null;
   let extras: Section[] = [];
   /** The learner's level, from the word of the day. */
   let level: string | null = null;
@@ -235,6 +267,37 @@ function createTutorWindow(root: HTMLElement, link: Link, run: RunCommand, id: s
     extras = m.extras.flatMap((x) => (EXTRAS[x] ? [EXTRAS[x](link, name, (l) => ((level = l), paintHead()))] : []));
     sections.replaceChildren(...extras.map((x) => x.root));
     if (isOpen) for (const x of extras) x.opened();
+    games = m.games.map((g) => {
+      const button = el("button", "option");
+      button.type = "button";
+      button.dataset.game = g.id;
+      button.onclick = () => void play(g);
+      return { button, game: g };
+    });
+    gameList.replaceChildren(...games.map((g) => g.button));
+    gamesRoot.hidden = !games.length;
+  }
+
+  /** Each game's line, with its best as it is now. */
+  function paintGames(): void {
+    for (const { button, game } of games) {
+      button.replaceChildren(el("b", "", game.title), el("span", "", loading === game.id ? "fetching the deck…" : gameHint(game, pageBests.get(drillKey(id, game.id)))));
+      button.disabled = !tutor() || !!loading;
+    }
+  }
+
+  /** Fetches a game's deck and plays it. */
+  async function play(g: TutorGame): Promise<void> {
+    if (loading) return;
+    loading = g.id;
+    say("");
+    paintGames();
+    const r = await loadDrill(link, id, g);
+    loading = null;
+    paintGames();
+    if (!r.ok) return say(`Can't play ${g.title}: ${r.error}.`, true);
+    if (!isOpen) return;
+    hooks.play(r.game);
   }
 
   function paintHead(): void {
@@ -255,6 +318,7 @@ function createTutorWindow(root: HTMLElement, link: Link, run: RunCommand, id: s
     for (const s of starts) s.button.disabled = !t || !!pending;
     carryOn.disabled = !t || !!pending;
     cards.disabled = !t;
+    paintGames();
     if (!t) say(`${name()} isn't in the office any more: their project's .workbench/tutor.json is gone or can't be used.`, true);
   }
 

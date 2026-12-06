@@ -13,6 +13,12 @@
 //!
 //! The answer is `{status: "ok", result, log?: {text, key?}}` or
 //! `{status: "error", message}`.
+//!
+//! `POST /office/api/tutor/deck` `{ tutor, game }` reads one of the drill decks the
+//! manifest's `games` names (tutors plan T3.2), also by id only: the path is the
+//! manifest's, checked by [`deck_path_ok`] and read only from inside the project, at
+//! most [`DECK_MAX`]. The answer is `{status: "ok", deck}` (the deck's JSON, for the
+//! page to check) or `{status: "error", message}`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -48,6 +54,8 @@ const TEST_SECS: u64 = 120;
 const OUTPUT_MAX: usize = 1024 * 1024;
 /// How much of a failed command's stderr goes into its error.
 const STDERR_KEPT: u64 = 2048;
+/// The largest drill deck read.
+const DECK_MAX: u64 = 256 * 1024;
 /// Grades this far apart are separate sittings, each with its own log line.
 const SITTING_GAP: Duration = Duration::from_secs(30 * 60);
 
@@ -58,6 +66,8 @@ struct Tutor {
     name: String,
     root: PathBuf,
     commands: HashMap<String, Vec<String>>,
+    /// Drill games' decks by the game's id: a path in the project.
+    games: HashMap<String, String>,
 }
 
 /// The tutor in `root`'s manifest, when it has a readable one with an id. Only what
@@ -84,7 +94,72 @@ fn read_manifest(root: &Path) -> Option<Tutor> {
                 .collect()
         })
         .unwrap_or_default();
-    Some(Tutor { id, name, root: root.to_path_buf(), commands })
+    let games = v
+        .get("games")
+        .and_then(Value::as_array)
+        .map(|gs| {
+            gs.iter()
+                .filter_map(|g| Some((g.get("id")?.as_str()?.to_string(), g.get("deck")?.as_str()?.to_string())))
+                .fold(HashMap::new(), |mut m, (id, deck)| {
+                    // The first game with an id is the one the page lists.
+                    m.entry(id).or_insert(deck);
+                    m
+                })
+        })
+        .unwrap_or_default();
+    Some(Tutor { id, name, root: root.to_path_buf(), commands, games })
+}
+
+/// A deck path a manifest may give: relative, `/` between parts of
+/// `[A-Za-z0-9_.-]`, none of them `.` or `..`, ending `.json`; at most 200 long.
+fn deck_path_ok(p: &str) -> bool {
+    p.len() <= 200
+        && p.ends_with(".json")
+        && p.split('/').all(|part| {
+            !part.is_empty() && part != "." && part != ".." && part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+        })
+}
+
+/// Game `game`'s deck from `tutor`'s project: its JSON, or why not.
+fn read_deck(tutor: &Tutor, game: &str) -> Result<Value, String> {
+    let path = tutor.games.get(game).ok_or_else(|| format!("{} has no game {game:?}", tutor.name))?;
+    if !deck_path_ok(path) {
+        return Err(format!("the deck path {path:?} isn't one the office reads"));
+    }
+    let root = std::fs::canonicalize(&tutor.root).map_err(|e| format!("can't find {}'s project: {e}", tutor.name))?;
+    let file = std::fs::canonicalize(root.join(path)).map_err(|_| format!("there's no deck at {path}"))?;
+    // A link out of the project isn't followed.
+    if !file.starts_with(&root) {
+        return Err(format!("{path} isn't in {}'s project", tutor.name));
+    }
+    let f = std::fs::File::open(&file).map_err(|e| format!("can't open {path}: {e}"))?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(f, DECK_MAX + 1), &mut bytes).map_err(|e| format!("can't read {path}: {e}"))?;
+    if bytes.len() as u64 > DECK_MAX {
+        return Err(format!("{path} is over {} KiB", DECK_MAX / 1024));
+    }
+    serde_json::from_slice(&bytes).map_err(|e| format!("{path} isn't JSON ({e})"))
+}
+
+#[derive(Deserialize)]
+struct DeckRequest {
+    tutor: String,
+    game: String,
+}
+
+/// The answer to a deck request's `body`, the projects being at `roots`.
+fn deck_answer(roots: &[PathBuf], body: &[u8]) -> Result<Value, StatusCode> {
+    if body.len() > REQUEST_MAX {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let req = serde_json::from_slice::<DeckRequest>(body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let Some(tutor) = find_tutor(roots, &req.tutor) else {
+        return Ok(error(format!("no tutor {:?}", req.tutor)));
+    };
+    Ok(match read_deck(&tutor, &req.game) {
+        Ok(deck) => json!({ "status": "ok", "deck": deck }),
+        Err(message) => error(message),
+    })
 }
 
 /// The tutor with `id` among the projects' roots, in the order they were registered:
@@ -373,6 +448,19 @@ pub(super) async fn run(State(state): State<Arc<RemoteState>>, headers: HeaderMa
     respond(&state.office.tutors, &roots, &body).await
 }
 
+/// `POST /office/api/tutor/deck`.
+pub(super) async fn deck(State(state): State<Arc<RemoteState>>, headers: HeaderMap, body: Bytes) -> Response {
+    if !state.office.valid(bearer(&headers).as_deref()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let roots = local_roots(&state);
+    match tokio::task::spawn_blocking(move || deck_answer(&roots, &body)).await {
+        Ok(Ok(answer)) => ([(header::CACHE_CONTROL, "no-store")], Json(answer)).into_response(),
+        Ok(Err(status)) => status.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
 /// The answer to a request's `body`, the projects being at `roots`.
 async fn respond(tutors: &Arc<Tutors>, roots: &[PathBuf], body: &[u8]) -> Response {
     if body.len() > REQUEST_MAX {
@@ -580,6 +668,57 @@ mod tests {
         assert_eq!(a["result"]["id"], "card-1");
         assert_eq!(b["result"]["id"], "card-2");
         assert_ne!(a["log"]["text"], b["log"]["text"], "each counted once");
+    }
+
+    #[test]
+    fn deck_paths_stay_in_the_repo() {
+        for ok in ["games/decks/gender.json", "gender.json", "a-b_c.d/x.json"] {
+            assert!(deck_path_ok(ok), "{ok}");
+        }
+        for bad in ["../x.json", "games/../../x.json", "/etc/x.json", "C:/x.json", "games\\x.json", "games/x.txt", "games/./x.json", "games//x.json", ""] {
+            assert!(!deck_path_ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn decks_are_read_by_game_id_from_the_project_only() {
+        let p = project("fernando", "Fernando");
+        let outside = project("otto", "Otto");
+        std::fs::write(outside.root.join("secret.json"), r#"{"secret":true}"#).unwrap();
+        std::fs::create_dir_all(p.root.join("games/decks")).unwrap();
+        std::fs::write(p.root.join("games/decks/gender.json"), r#"{"title":"El / la","type":"sort"}"#).unwrap();
+        std::fs::write(p.root.join("games/decks/broken.json"), "not json").unwrap();
+        std::fs::write(p.root.join("games/decks/big.json"), format!("\"{}\"", "a".repeat(DECK_MAX as usize))).unwrap();
+        let escape = format!("../{}/secret.json", outside.root.file_name().unwrap().to_str().unwrap());
+        let mut manifest: Value = serde_json::from_str(&std::fs::read_to_string(p.root.join(MANIFEST)).unwrap()).unwrap();
+        manifest["games"] = json!([
+            { "id": "gender", "title": "El / la", "type": "sort", "deck": "games/decks/gender.json" },
+            { "id": "gender", "title": "Again", "type": "sort", "deck": "games/decks/broken.json" },
+            { "id": "broken", "title": "x", "type": "type", "deck": "games/decks/broken.json" },
+            { "id": "big", "title": "x", "type": "type", "deck": "games/decks/big.json" },
+            { "id": "gone", "title": "x", "type": "type", "deck": "games/decks/gone.json" },
+            { "id": "escape", "title": "x", "type": "type", "deck": escape },
+        ]);
+        std::fs::write(p.root.join(MANIFEST), manifest.to_string()).unwrap();
+        let roots = vec![p.root.clone()];
+        let ask = |tutor: &str, game: &str| deck_answer(&roots, json!({ "tutor": tutor, "game": game }).to_string().as_bytes()).unwrap();
+
+        let ok = ask("fernando", "gender");
+        assert_eq!(ok["status"], "ok", "{ok}");
+        assert_eq!(ok["deck"]["title"], "El / la", "the first game with an id wins");
+        let why = |tutor: &str, game: &str| {
+            let a = ask(tutor, game);
+            assert_eq!(a["status"], "error", "{a}");
+            a["message"].as_str().unwrap().to_string()
+        };
+        assert!(why("fernando", "broken").contains("isn't JSON"));
+        assert!(why("fernando", "big").contains("KiB"));
+        assert!(why("fernando", "gone").contains("no deck"));
+        assert!(why("fernando", "escape").contains("isn't one the office reads"));
+        assert!(why("fernando", "nope").contains("no game"));
+        assert!(why("otto", "gender").contains("no tutor"));
+        assert_eq!(deck_answer(&roots, b"not json"), Err(StatusCode::BAD_REQUEST));
+        assert_eq!(deck_answer(&roots, "x".repeat(REQUEST_MAX + 1).as_bytes()), Err(StatusCode::PAYLOAD_TOO_LARGE));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

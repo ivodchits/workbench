@@ -22,7 +22,7 @@ describe("font", () => {
   });
 
   it("has Spanish's marked letters, lower case drawn as upper", () => {
-    for (const ch of "áéíóúüñ¡¿") expect(textBitmap(ch, "#ffffff").data, ch).not.toEqual(textBitmap("?", "#ffffff").data);
+    for (const ch of "áéíóúüñ¡¿·") expect(textBitmap(ch, "#ffffff").data, ch).not.toEqual(textBitmap("?", "#ffffff").data);
     expect(textBitmap("ñ", "#ffffff").data).toEqual(textBitmap("Ñ", "#ffffff").data);
   });
 

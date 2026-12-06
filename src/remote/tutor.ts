@@ -25,6 +25,22 @@ const SessionSchema = z.object({
   default: z.boolean().optional(),
 });
 
+/** A deck's path in the repo: relative, forward slashes, a `.json` file, never out of
+ *  the repo (no `..`). Workbench's core checks it again before reading it. */
+const DeckPath = z
+  .string()
+  .max(200)
+  .regex(/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*\.json$/, "a deck is a relative path to a .json file, with / between folders")
+  .refine((p) => !p.split("/").some((part) => part === ".." || part === "."), "a deck's path stays in the repo (no . or ..)");
+
+/** A drill game on the office's overlay (T3.2): Sort or Type, from a deck in the repo. */
+const GameSchema = z.object({
+  id: z.string().regex(ID, "a game's id is lowercase letters, digits and dashes"),
+  title: text(40),
+  type: z.enum(["sort", "type"]),
+  deck: DeckPath,
+});
+
 /** One command's argv, run in the repo root with no shell (T1.3). */
 const ArgvSchema = z.array(z.string().min(1).max(400)).min(1).max(32);
 
@@ -50,10 +66,17 @@ export const TutorManifestSchema = z.object({
   commands: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,31}$/, "a command's id is lowercase letters, digits and dashes"), ArgvSchema).default({}),
   /** Tutor-specific features Workbench knows by name (`word-of-day`). */
   extras: z.array(z.string().min(1).max(32)).max(16).default([]),
+  /** Drill games, in the window's order (T3.2). */
+  games: z
+    .array(GameSchema)
+    .max(16)
+    .refine((gs) => new Set(gs.map((g) => g.id)).size === gs.length, "two games share an id")
+    .default([]),
 });
 
 export type TutorManifest = z.infer<typeof TutorManifestSchema>;
 export type TutorSession = TutorManifest["sessions"][number];
+export type TutorGame = TutorManifest["games"][number];
 
 /** A tutor, as the office sees it: the manifest and the project it came from. */
 export interface RemoteTutor {

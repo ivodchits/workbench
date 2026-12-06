@@ -75,6 +75,8 @@ export const GLYPHS: Readonly<Record<string, readonly string[]>> = {
   Ñ: G("oooo", "o..o", "oo.o", "o.oo", "o..o"),
   "¡": G("o", ".", "o", "o", "o"),
   "¿": G(".o.", "...", ".o.", "o..", ".oo"),
+  // The middle dot drill decks put between a person and a verb ("yo · hablar").
+  "·": G(".", ".", "o", ".", "."),
 };
 
 /** The glyph for `ch`; anything the font lacks shows as `?` rather than breaking a bubble. */

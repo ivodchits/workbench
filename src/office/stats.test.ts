@@ -30,7 +30,7 @@ describe("showStats", () => {
           {
             projectId: "es",
             projectName: "spanish-test",
-            manifest: { schema: 1, id: "fernando", name: "Fernando", role: "Spanish teacher", sprite: "fernando", spot: "lounge", sessions: [{ id: "open", label: "Open", prompt: null }], commands: {}, extras: ["word-of-day"] },
+            manifest: { schema: 1, id: "fernando", name: "Fernando", role: "Spanish teacher", sprite: "fernando", spot: "lounge", sessions: [{ id: "open", label: "Open", prompt: null }], commands: {}, extras: ["word-of-day"], games: [] },
           },
         ],
         problems: [{ projectId: "x", projectName: "broken-test", reason: "sprite: Too small" }],

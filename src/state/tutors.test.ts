@@ -66,6 +66,42 @@ describe("tutor manifest", () => {
   });
 });
 
+describe("a manifest's games", () => {
+  const GAMES = [
+    { id: "gender", title: "El / la", type: "sort", deck: "games/decks/gender.json" },
+    { id: "present", title: "Presente", type: "type", deck: "games/decks/present.json" },
+  ];
+  const why = (games: unknown) => {
+    const r = parseTutorManifest(JSON.stringify({ ...OTTO, games }));
+    return r.ok ? null : r.reason;
+  };
+
+  it("are none unless named", () => {
+    const r = parseTutorManifest(JSON.stringify(OTTO));
+    expect(r.ok && r.manifest.games).toEqual([]);
+  });
+
+  it("are read in order", () => {
+    const r = parseTutorManifest(JSON.stringify({ ...FERNANDO, games: GAMES }));
+    expect(r.ok && r.manifest.games.map((g) => [g.id, g.type, g.deck])).toEqual([
+      ["gender", "sort", "games/decks/gender.json"],
+      ["present", "type", "games/decks/present.json"],
+    ]);
+    expect(why([{ ...GAMES[0], deck: "gender.json" }])).toBeNull();
+  });
+
+  it("are refused with a reason when they're wrong", () => {
+    expect(why([{ ...GAMES[0], type: "quiz" }])).toMatch(/^games\.0\.type: /);
+    expect(why([{ ...GAMES[0], id: "El La" }])).toMatch(/^games\.0\.id: .*lowercase/);
+    expect(why([{ ...GAMES[0], title: "" }])).toMatch(/^games\.0\.title: /);
+    expect(why([{ ...GAMES[0], deck: undefined }])).toMatch(/^games\.0\.deck: /);
+    expect(why([GAMES[0], GAMES[0]])).toMatch(/^games: two games share an id/);
+    expect(why({ gender: GAMES[0] })).toMatch(/^games: /);
+    for (const deck of ["../other/x.json", "games/../../x.json", "/etc/x.json", "C:/x.json", "games\\x.json", "games/x.txt", "games/./x.json", "games//x.json"])
+      expect(why([{ ...GAMES[0], deck }]), deck).toMatch(/^games\.0\.deck: /);
+  });
+});
+
 describe("tutorsFrom", () => {
   it("finds a tutor in each project with a valid manifest, in the registry's order", () => {
     const t = tutorsFrom(projects("es", "plain", "cpp"), new Map<string, ManifestRead>([

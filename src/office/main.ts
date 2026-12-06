@@ -15,7 +15,8 @@
 // console (games/console/, O5.3a), and while you play on it idle workers come to watch.
 // Clicking a tutor (Fernando, the Spanish teacher in the lounge, and whoever else a
 // project's manifest brings, tutors plan T1.2) opens their classroom over the office
-// (tutor.ts): the sessions their manifest declares, and its extras (the word of the day).
+// (tutor.ts): the sessions their manifest declares, its extras (the word of the day) and
+// its drill games, which open on the game overlay (games/drill/, T3.2).
 // Clicking a bookshelf opens the project notes in the sidebar (notesPanel.ts).
 // Clicking Anya, who's visiting, sends up a heart; clicking Lupa, the office dog, pets
 // her. Her ball can be picked up, dragged and thrown: drag it onto her and she plays
@@ -240,6 +241,10 @@ const tutors = createTutorOverlay(document.querySelector<HTMLElement>("#tutor")!
   closed: () => loop.invalidate(),
   tutor: tutorById,
   current: tutorSession,
+  play: (game) => {
+    tutors.close();
+    games.show(game);
+  },
 });
 const notes = createNotesPanel(document.querySelector<HTMLElement>("#notes")!, link, () => select(null));
 const duckChat = createDuckChat(document.querySelector<HTMLElement>("#duck")!, link, () => select(null), (turn) => {

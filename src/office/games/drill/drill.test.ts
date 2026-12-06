@@ -4,6 +4,7 @@ import { readPad, type Pad } from "../pad";
 import { drillBests } from "./best";
 import { dealWaves, parseDeck, type Deck } from "./deck";
 import { TEST_DECKS, drillGame } from "./drill";
+import { TYPED_MAX, TYPE_H, TYPE_W, POINTS as TYPE_POINTS, TRAP_POINTS as TYPE_TRAP, answerText, clockSteps, judge, keyType, pointerType, stepType, typeGame, typeState, type TypeState } from "./type";
 import { BIN_Y, POINTS, SORT_H, SORT_W, TRAP_POINTS, fallSteps, keySort, pointerSort, sendSort, sortGame, sortState, stepSort, type SortState } from "./sort";
 
 const still: Pad = readPad(new Set());
@@ -65,17 +66,20 @@ describe("a deck", () => {
     expect(dealWaves(deck()).map((w) => w.length)).toEqual([3]);
   });
 
-  it("in the repo, plays as Sort", () => {
+  it("in the repo, plays as its kind", () => {
+    const kinds: Record<string, string> = {};
     for (const [id, json] of Object.entries(TEST_DECKS)) {
       const r = drillGame(id, json, drillBests(() => ({}), () => {}));
       expect(r.ok, id).toBe(true);
-      if (r.ok) expect(r.game.make()).toMatchObject({ w: SORT_W, h: SORT_H });
+      kinds[id] = (json as { type: string }).type;
+      if (r.ok) expect(r.game.make()).toMatchObject(kinds[id] === "sort" ? { w: SORT_W, h: SORT_H } : { w: TYPE_W, h: TYPE_H });
     }
+    expect(kinds).toEqual({ "spanish-gender": "sort", "spanish-present": "type" });
   });
 
-  it("of the type kind isn't played yet", () => {
-    const r = drillGame("raid", { title: "Raid", type: "type", items: [{ prompt: "a", answer: "b" }] });
-    expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/type games/) });
+  it("that's wrong isn't played", () => {
+    const r = drillGame("raid", { title: "Raid", type: "type", items: [] });
+    expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/items/) });
   });
 });
 
@@ -256,5 +260,193 @@ describe("the bests", () => {
     expect(game.score).toBeGreaterThan(0);
     game.stop?.();
     expect(bests.get("gender")).toBe(game.score);
+  });
+});
+
+// Type.
+
+const typeDeck = (over: Partial<Deck> = {}): Deck => {
+  const r = parseDeck({
+    title: "Presente",
+    type: "type",
+    items: [
+      { prompt: "yo · hablar", answer: "hablo", why: "-ar: -o" },
+      { prompt: "nosotros · abrir", answer: ["abrimos", "nosotros abrimos"] },
+      { prompt: "yo · tener", answer: "tengo", trap: true, why: "a g" },
+    ],
+    ...over,
+  });
+  if (!r.ok) throw new Error(r.error);
+  return r.deck;
+};
+
+/** A Type game past its title and first wave banner, on its first item. */
+function asking(d = typeDeck(), best = 0): TypeState {
+  const s = typeState(d, best, first);
+  stepType(s, still);
+  stepType(s, press({ start: true }));
+  expect(s.phase).toBe("wave");
+  while (s.phase === "wave") stepType(s, still);
+  expect(s.phase).toBe("ask");
+  return s;
+}
+
+const typeIn = (s: TypeState, text: string, done?: (s: TypeState) => void) => {
+  for (const ch of text) expect(keyType(s, ch, done)).toBe(true);
+  return keyType(s, "Enter", done);
+};
+
+describe("a type deck", () => {
+  it("is read with one answer or a list, and needs no bins", () => {
+    expect(typeDeck().items[1].answer).toEqual(["abrimos", "nosotros abrimos"]);
+    expect(parseDeck({ title: "x", type: "type", items: [{ prompt: "a", answer: [] }] }).ok).toBe(false);
+    expect(parseDeck({ title: "x", type: "type", items: [{ prompt: "a", answer: "" }] }).ok).toBe(false);
+    expect(parseDeck({ title: "x", type: "type", items: [{ prompt: "a" }] }).ok).toBe(false);
+  });
+
+  it("judges leniently, against any of an item's answers", () => {
+    const [hablar, abrir] = typeDeck().items;
+    expect(judge("Hablo", hablar)).toBe("exact");
+    expect(judge("hablo.", hablar)).toBe("exact");
+    expect(judge("hablp", hablar)).toBe("close");
+    expect(judge("hablas", hablar)).toBe("different");
+    expect(judge("como", hablar)).toBe("different");
+    expect(judge("Nosotros abrimos", abrir)).toBe("exact");
+    expect(judge("abrimos", abrir)).toBe("exact");
+    expect(judge("abrimso", abrir)).toBe("close");
+    expect(judge("bebéis", { prompt: "x", answer: "bebeis / bebéis" })).toBe("exact");
+    expect(answerText(abrir)).toBe("abrimos / nosotros abrimos");
+  });
+});
+
+describe("Type", () => {
+  it("asks the deck's items in turn, scoring right answers times the combo", () => {
+    const s = asking();
+    expect(s.item?.prompt).toBe("yo · hablar");
+    expect(typeIn(s, "hablo")).toBe(true);
+    expect(s.score).toBe(TYPE_POINTS * 2);
+    expect(s.combo).toBe(2);
+    expect(s.flash?.text).toMatch(/RIGHT/);
+    expect(s.item?.prompt).toBe("nosotros · abrir");
+    typeIn(s, "abrimos");
+    expect(s.combo).toBe(3);
+    expect(s.item?.trap).toBe(true);
+    typeIn(s, "TENGO");
+    expect(s.score).toBe(TYPE_POINTS * 2 + TYPE_POINTS * 3 + TYPE_TRAP * 4);
+    expect([s.right, s.seen, s.trapsRight, s.trapsSeen]).toEqual([3, 3, 1, 1]);
+    expect(s.phase).toBe("over");
+    expect(s.cleared).toBe(true);
+  });
+
+  it("takes letters, accents and spaces while asking, not named keys or a leading space", () => {
+    const s = asking();
+    expect(keyType(s, " ")).toBe(true);
+    expect(s.typed).toBe("");
+    for (const k of ["a", "ñ", " ", "É", "1"]) keyType(s, k);
+    expect(s.typed).toBe("añ É1");
+    expect(keyType(s, "Backspace")).toBe(true);
+    expect(s.typed).toBe("añ É");
+    expect(keyType(s, "Shift")).toBe(false);
+    expect(keyType(s, "ArrowLeft")).toBe(false);
+    expect(keyType(s, "Dead")).toBe(false);
+    for (let n = 0; n < TYPED_MAX + 5; n++) keyType(s, "x");
+    expect([...s.typed].length).toBe(TYPED_MAX);
+  });
+
+  it("ignores Enter on nothing typed, and keys off the asking", () => {
+    const s = asking();
+    expect(keyType(s, "Enter")).toBe(true);
+    expect([s.phase, s.seen]).toEqual(["ask", 0]);
+    const t = typeState(typeDeck(), 0, first);
+    expect(keyType(t, "a")).toBe(false);
+    expect(keyType(t, "Enter")).toBe(false);
+  });
+
+  it("shows a close answer as close, with the answer, for half and no combo", () => {
+    const s = asking();
+    typeIn(s, "hablo");
+    typeIn(s, "abrimso");
+    expect(s.close).toBe(1);
+    expect(s.combo).toBe(1);
+    expect(s.score).toBe(TYPE_POINTS * 2 + TYPE_POINTS / 2);
+    expect(s.flash?.text).toBe(`CLOSE: ABRIMOS +${TYPE_POINTS / 2}`);
+    expect(s.lives).toBe(3);
+    expect(s.phase).toBe("ask");
+    typeIn(s, "tengp");
+    expect(s.score).toBe(TYPE_POINTS * 2 + TYPE_POINTS / 2 + TYPE_TRAP / 2);
+  });
+
+  it("costs a life for a wrong answer and stops on the right one and the deck's why", () => {
+    const s = asking();
+    typeIn(s, "como");
+    expect(s.phase).toBe("miss");
+    expect(s.lives).toBe(2);
+    expect(s.missed).toMatchObject({ typed: "como", item: { prompt: "yo · hablar", why: "-ar: -o" } });
+    // Held keys and early presses don't skip the card.
+    stepType(s, press({ start: true }));
+    expect(s.phase).toBe("miss");
+    for (let n = 0; n < 40; n++) stepType(s, still);
+    stepType(s, press({ start: true }));
+    expect(s.phase).toBe("ask");
+    expect(s.item?.prompt).toBe("nosotros · abrir");
+  });
+
+  it("runs out of time on whatever was typed, quicker each wave", () => {
+    expect(clockSteps(1)).toBeLessThan(clockSteps(0));
+    expect(clockSteps(50)).toBe(clockSteps(49));
+    const s = asking();
+    keyType(s, "h");
+    for (let n = 0; n < clockSteps(0); n++) stepType(s, still);
+    expect(s.phase).toBe("miss");
+    expect(s.missed?.typed).toBe("");
+    expect(s.lives).toBe(2);
+  });
+
+  it("keeps the combo only for quick answers", () => {
+    const s = asking();
+    for (let n = 0; n < clockSteps(0) * 0.6; n++) stepType(s, still);
+    typeIn(s, "hablo");
+    expect(s.combo).toBe(1);
+    expect(s.score).toBe(TYPE_POINTS);
+  });
+
+  it("is over when the lives run out, and goes again from the results with the best", () => {
+    const s = asking(typeDeck({ lives: 1 }), 5);
+    typeIn(s, "nope");
+    for (let n = 0; n < 40; n++) stepType(s, still);
+    let ended: TypeState | null = null;
+    pointerType(s, (e) => (ended = e));
+    expect(ended).toBe(s);
+    expect(s.phase).toBe("over");
+    expect(s.cleared).toBe(false);
+    for (let n = 0; n < 40; n++) stepType(s, still);
+    pointerType(s);
+    expect(s.phase).toBe("wave");
+    expect([s.score, s.lives, s.best]).toEqual([0, 1, 5]);
+  });
+
+  it("deals waves of the deck's size", () => {
+    const items = Array.from({ length: 10 }, (_, n) => ({ prompt: `p${n}`, answer: `a${n}` }));
+    const s = asking(typeDeck({ items, wave: 4, waves: 2 }));
+    expect(s.waves.map((w) => w.length)).toEqual([4, 4]);
+    for (let n = 0; n < 4; n++) typeIn(s, s.item!.answer as string);
+    expect(s.phase).toBe("wave");
+    expect(s.wave).toBe(1);
+  });
+
+  it("keeps its best per deck, a game left midway too", () => {
+    const saved: Record<string, number>[] = [];
+    const bests = drillBests(() => ({ "fernando/present": 10 }), (b) => saved.push(b));
+    const game = typeGame("fernando/present", typeDeck(), bests, first).make();
+    for (let n = 0; n < 2; n++) game.step(still);
+    game.step(press({ start: true }));
+    // Past the wave's banner.
+    for (let n = 0; n < 100; n++) game.step(still);
+    for (const ch of "hablo") game.key!(ch, false);
+    expect(game.key!("Enter", false)).toBe(true);
+    expect(game.key!("z", true)).toBe(false);
+    expect(game.score).toBe(TYPE_POINTS * 2);
+    game.stop!();
+    expect(saved).toEqual([{ "fernando/present": 20 }]);
   });
 });

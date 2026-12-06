@@ -1,0 +1,26 @@
+{
+  "title": "Presente",
+  "type": "type",
+  "about": "Conjugate in the present. Person, then verb: type the form.",
+  "items": [
+    { "prompt": "yo · hablar", "answer": "hablo", "why": "-ar, yo: -o. Hablo." },
+    { "prompt": "tú · comer", "answer": "comes", "why": "-er, tú: -es. Comes." },
+    { "prompt": "nosotros · abrir", "answer": ["abrimos", "nosotros abrimos"], "why": "-ir, nosotros: -imos. Abrimos." },
+    { "prompt": "ella · vivir", "answer": "vive", "why": "-ir, él/ella: -e. Vive." },
+    { "prompt": "ellos · trabajar", "answer": "trabajan", "why": "-ar, ellos: -an. Trabajan." },
+    { "prompt": "vosotros · beber", "answer": "bebéis", "why": "-er, vosotros: -éis. Bebéis." },
+    { "prompt": "usted · escribir", "answer": "escribe", "why": "Usted takes él's form: escribe." },
+    { "prompt": "nosotros · aprender", "answer": "aprendemos", "why": "-er, nosotros: -emos. Aprendemos." },
+    { "prompt": "yo · tener", "answer": "tengo", "trap": true, "why": "Trap: yo tengo, with a g. Then tienes, tiene." },
+    { "prompt": "yo · hacer", "answer": "hago", "trap": true, "why": "Trap: yo hago, with a g." },
+    { "prompt": "tú · querer", "answer": "quieres", "trap": true, "why": "Trap: e → ie when stressed. Quieres." },
+    { "prompt": "nosotros · querer", "answer": "queremos", "trap": true, "why": "Trap: no ie for nosotros; the stress moves off. Queremos." },
+    { "prompt": "ella · poder", "answer": "puede", "trap": true, "why": "Trap: o → ue when stressed. Puede." },
+    { "prompt": "yo · ser", "answer": "soy", "trap": true, "why": "Trap: ser is its own: soy, eres, es." },
+    { "prompt": "ellos · ir", "answer": "van", "trap": true, "why": "Trap: ir goes by v-: voy, vas, va, vamos, vais, van." },
+    { "prompt": "yo · estar", "answer": "estoy", "trap": true, "why": "Trap: estoy, like soy and voy." }
+  ],
+  "wave": 4,
+  "waves": 4,
+  "lives": 3
+}

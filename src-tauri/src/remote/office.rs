@@ -29,6 +29,8 @@
 //!   word of the day ([`spanish`]).
 //! - `POST /office/api/tutor/run` — one of a tutor's declared commands, by id
 //!   (tutors plan T1.3, [`tutor`]).
+//! - `POST /office/api/tutor/deck` — a drill deck a tutor's manifest names, by
+//!   game id (tutors plan T3.2, [`tutor`]).
 //! - `/office/api/notes…` — project notes, opened from the bookshelves: the phone's
 //!   notes API on this listener ([`notes`]).
 //! - `/office/api/core/…`, `/office/api/library…` — the TV's Library (O5.3d,
@@ -248,6 +250,7 @@ fn router(state: Arc<RemoteState>, port: u16) -> Router {
         .route("/office/api/standup", post(standup::ask))
         .route("/office/api/spanish", post(spanish::ask))
         .route("/office/api/tutor/run", post(tutor::run))
+        .route("/office/api/tutor/deck", post(tutor::deck))
         .route("/office/api/notes", get(notes::counts))
         .route("/office/api/notes/list", get(notes::list))
         .route("/office/api/notes/read", get(notes::read))

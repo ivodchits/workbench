@@ -20,7 +20,7 @@ describe("officeSpanish", () => {
     const tutor = (projectId: string, id: string, extras: string[]): RemoteTutor => ({
       projectId,
       projectName: projectId,
-      manifest: { schema: 1, id, name: id, role: "teacher", sprite: id, spot: "lounge", sessions: [{ id: "open", label: "Open", prompt: null }], commands: {}, extras } satisfies TutorManifest,
+      manifest: { schema: 1, id, name: id, role: "teacher", sprite: id, spot: "lounge", sessions: [{ id: "open", label: "Open", prompt: null }], commands: {}, extras, games: [] } satisfies TutorManifest,
     });
     expect(spanishProjectId({ found: [], problems: [] })).toBeNull();
     expect(spanishProjectId({ found: [tutor("cpp", "otto", [])], problems: [] })).toBeNull();

@@ -33,3 +33,15 @@ export interface TutorRunLog {
 export type TutorRunAnswer =
   | { status: "ok"; result: unknown; log?: TutorRunLog }
   | { status: "error"; message: string };
+
+/** A drill deck the tutor's manifest lists under `games` (tutors plan T3.2), asked of
+ *  `/office/api/tutor/deck` by the game's id: Workbench reads the path the manifest gives,
+ *  from inside the tutor's project. */
+export interface TutorDeckRequest {
+  tutor: string;
+  /** A `games` entry's `id`. */
+  game: string;
+}
+
+/** `deck` is the file's JSON, for the page to check (`office/games/drill/deck.ts`). */
+export type TutorDeckAnswer = { status: "ok"; deck: unknown } | { status: "error"; message: string };
