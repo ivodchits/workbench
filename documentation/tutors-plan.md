@@ -127,6 +127,16 @@ subject:
   `src/state/officeSpanish.ts`.
 - **Done when:** tests cover valid, invalid and duplicate manifests; the office lists the tutors;
   with `spanish-lessons`' manifest in place (S1.1), Fernando behaves exactly as before.
+- **Done (2026-12-06):** `src/remote/tutor.ts` (schema 1; `commands` and `extras` default to
+  empty), `src/state/tutors.ts` (read by `RemoteMirror` from the start and on every change to the
+  local projects; a missing file is no tutor, any other read error is a problem), the snapshot's
+  `tutors: { found, problems }`, a **Tutors** section in the office's stats (problems in the
+  needs-you colour), and Fernando's project found by `spanishProjectId`. Tests: `tutors.test.ts`
+  (the plan's example, refusals with reasons, duplicates), `officeSpanish.test.ts`,
+  `office/stats.test.ts` (the listing).
+  **Live test owed: with spanish-lessons' S1.1 manifest**, in the real app: the office's stats list
+  Fernando, a broken test manifest shows its reason, and Fernando's window, word of the day and
+  seated sessions behave as before. Not run here: another dev app held the shared dev data.
 
 ### Step T1.2 — Tutors in the office
 - **Depends on:** T1.1.
@@ -364,7 +374,7 @@ exists. Then T2.1, then T3.1, T3.2 and S1.3.
 ## Progress tracker
 
 - [ ] S1.1 Manifest, JSON tools, dashboard (spanish-lessons)
-- [ ] T1.1 The manifest and finding tutors
+- [x] T1.1 The manifest and finding tutors (live test owed: with spanish-lessons' S1.1 manifest)
 - [ ] T1.2 Tutors in the office
 - [ ] T1.3 Declared commands
 - [ ] T1.4 The classroom dashboard

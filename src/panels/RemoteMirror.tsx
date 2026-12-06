@@ -9,8 +9,8 @@
 // consoles (is it running?), account usage limits, the phone's own `create`
 // requests (step R7) and pending prompts (step R5) — and re-push on any
 // change. The office (office plan O0.3) adds each session's activity, Duck's
-// state and each project's latest commit time, and AM6.2 the live autonomous
-// runs. Pushes are debounced to coalesce
+// state and each project's latest commit time, AM6.2 the live autonomous
+// runs, and tutors plan T1.1 the tutors. Pushes are debounced to coalesce
 // the ~2 s token ticks; gated on the server actually running so we don't do
 // needless IPC while remote access is off (the default). Mounted once from
 // `App.tsx` (main window only).
@@ -38,6 +38,7 @@ import { startOfficeChatter } from "../state/officeChatter";
 import { startOfficePictionary } from "../state/officePictionary";
 import { startOfficeStandup } from "../state/officeStandup";
 import { startOfficeSpanish } from "../state/officeSpanish";
+import { startTutors, useTutors } from "../state/tutors";
 import { useDuckState } from "./Assistant/duckState";
 import { useSpeechState } from "./Assistant/replySpeech";
 import { useUsageLimits } from "../state/usageLimits";
@@ -170,6 +171,9 @@ export default function RemoteMirror(): null {
   useEffect(() => (office ? startOfficePictionary() : undefined), [office]);
   useEffect(() => (office ? startOfficeStandup() : undefined), [office]);
   useEffect(() => (office ? startOfficeSpanish() : undefined), [office]);
+  // The tutors' manifests, read from the start and on every registry change.
+  useEffect(() => startTutors(), []);
+  const tutors = useTutors();
   const duckStore = useDuckState();
   const speech = useSpeechState();
   // Kept as a string so a streaming reply, which changes the store many times a
@@ -264,6 +268,7 @@ export default function RemoteMirror(): null {
         duckThreads: JSON.parse(duckThreadsKey) as { id: string; updated: number; seen?: number; news?: number }[],
         created: [...created],
         runs: JSON.parse(runsKey) as RemoteSnapshot["runs"],
+        tutors,
       };
       void remotePushSnapshot(JSON.stringify(snapshot)).catch(() => {});
     }, PUSH_DEBOUNCE_MS);
@@ -273,7 +278,7 @@ export default function RemoteMirror(): null {
         timer.current = null;
       }
     };
-  }, [running, registry, consoles, statuses, limits, alerts, notif, created, choices, commits, latest, duckKey, duckThreadsKey, remotesVersion, runsKey]);
+  }, [running, registry, consoles, statuses, limits, alerts, notif, created, choices, commits, latest, duckKey, duckThreadsKey, remotesVersion, runsKey, tutors]);
 
   return null;
 }

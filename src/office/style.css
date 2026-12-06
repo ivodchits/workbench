@@ -598,6 +598,11 @@ body.below #side {
   font-size: 11px;
 }
 
+/* A tutor manifest turned away (T1.1): why. */
+#stats .row .problem {
+  color: var(--needs);
+}
+
 #stats .bar {
   flex: 1;
   min-width: 40px;

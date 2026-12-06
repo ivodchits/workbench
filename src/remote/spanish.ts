@@ -1,12 +1,12 @@
 // Fernando's Spanish lessons: what the office page asks of `/office/api/spanish` and
 // what comes back. Workbench's Rust core hands the request to the webview
-// (`state/officeSpanish.ts`), which finds the Spanish lessons' project (a registered
-// project whose folder is `spanish-lessons`) and, when asked, the word of the day:
+// (`state/officeSpanish.ts`), which finds the Spanish lessons' project (the tutor whose
+// manifest names the `word-of-day` extra, `remote/tutor.ts`) and, when asked, the word of the day:
 // one word a day at the learner's level (read from the project's `state/profile.json`),
 // picked by Haiku and kept by the Rust core for the rest of the day.
 
-/** The project's folder name: the project whose root is this folder is Fernando's. */
-export const SPANISH_FOLDER = "spanish-lessons";
+/** What to say when no tutor has the word of the day: Fernando's project isn't in Workbench. */
+export const NO_SPANISH = "Add your spanish-lessons folder, with its .workbench/tutor.json, to Workbench as a project first.";
 
 /** What starts a new lesson: the project's own lesson prompt (`prompts/lesson.md`),
  *  which reads the day's directive and the plans itself. */

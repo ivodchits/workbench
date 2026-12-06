@@ -76,6 +76,11 @@ export function getRegistry(): RegistryState {
   return state;
 }
 
+/** Call `cb` on every registry change, outside React, until the returned function is called. */
+export function onRegistry(cb: () => void): () => void {
+  return subscribe(cb);
+}
+
 /** Reload the whole tree from the backend. Safe to call after any mutation. */
 export async function loadRegistry(): Promise<void> {
   try {

@@ -1,6 +1,7 @@
 // The sidebar with nobody picked (office plan O1.6): the sessions by phase, the usage
-// limits, the fullest contexts, today's sessions and commits, what Workbench costs
-// (O0.4), and the activity log. Rebuilt on every snapshot and every few seconds; it
+// limits, the fullest contexts, today's sessions and commits, the tutors and the
+// manifests turned away (tutors plan T1.1), what Workbench costs (O0.4), and the
+// activity log. Rebuilt on every snapshot and every few seconds; it
 // holds nothing a rebuild would lose.
 
 import type { RateWindow } from "../ipc/usageLimits";
@@ -109,6 +110,21 @@ export function showStats(root: HTMLElement, s: Stats): void {
     for (const i of ctx) {
       const r = row(s.nameOf(i.id), bar(i.ctxTokens / top), el("span", "value", formatTokens(i.ctxTokens)));
       r.title = `${i.projectName} · ${titleOf(i)}`;
+      parts.push(r);
+    }
+  }
+
+  const tutors = s.snapshot.tutors;
+  if (tutors && (tutors.found.length || tutors.problems.length)) {
+    head("Tutors");
+    for (const t of tutors.found) {
+      const r = row(t.manifest.name, el("span", "value", t.manifest.role), el("span", "muted", t.projectName));
+      r.title = `${t.manifest.name} · ${t.manifest.role} · ${t.projectName}`;
+      parts.push(r);
+    }
+    for (const p of tutors.problems) {
+      const r = row(p.projectName, el("span", "value problem", p.reason));
+      r.title = `${p.projectName}'s .workbench/tutor.json isn't used: ${p.reason}`;
       parts.push(r);
     }
   }

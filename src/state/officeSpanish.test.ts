@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { cleanWord, input, isSpanishRoot, learnerOf } from "./officeSpanish";
+import { cleanWord, input, learnerOf, spanishProjectId } from "./officeSpanish";
+import type { RemoteTutor, TutorManifest } from "../remote/tutor";
 
 const PROFILE = JSON.stringify({
   name: "Igor",
@@ -15,11 +16,15 @@ const SRS = JSON.stringify({ items: [{ id: "v1", front: "por favor" }, { id: "v2
 const PROGRESS = JSON.stringify({ currentTopic: { id: "0005", planPath: "plans/topics/0005-hay-numbers-quantities.md" } });
 
 describe("officeSpanish", () => {
-  it("finds the project by its folder, not its name", () => {
-    expect(isSpanishRoot("C:\\Users\\me\\repos\\spanish-lessons")).toBe(true);
-    expect(isSpanishRoot("/home/me/Spanish-Lessons/")).toBe(true);
-    expect(isSpanishRoot("C:\\Users\\me\\repos\\spanish-lessons-anya")).toBe(false);
-    expect(isSpanishRoot("C:\\Users\\me\\repos\\workbench")).toBe(false);
+  it("finds the project by the tutor with the word of the day, not by its folder", () => {
+    const tutor = (projectId: string, id: string, extras: string[]): RemoteTutor => ({
+      projectId,
+      projectName: projectId,
+      manifest: { schema: 1, id, name: id, role: "teacher", sprite: id, spot: "lounge", sessions: [{ id: "open", label: "Open", prompt: null }], commands: {}, extras } satisfies TutorManifest,
+    });
+    expect(spanishProjectId({ found: [], problems: [] })).toBeNull();
+    expect(spanishProjectId({ found: [tutor("cpp", "otto", [])], problems: [] })).toBeNull();
+    expect(spanishProjectId({ found: [tutor("cpp", "otto", []), tutor("es", "fernando", ["word-of-day"]), tutor("es2", "ana", ["word-of-day"])], problems: [] })).toBe("es");
   });
 
   it("reads the learner from the state files", () => {

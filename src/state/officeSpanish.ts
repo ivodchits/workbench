@@ -2,7 +2,8 @@
 // lessons' project and the word of the day (`remote/spanish.ts`); Workbench's Rust core
 // sends it here as an `office-spanish` event, with the word it kept for today if any.
 //
-// The project is the registered one whose folder is `spanish-lessons`. Its state says
+// The project is the tutor's whose manifest names the `word-of-day` extra (tutors plan
+// T1.1; `remote/tutor.ts`), the first such when there are more. Its state says
 // who's learning: `state/profile.json` the level, the dialect, the interests and the
 // words known from before, `state/srs.json` the words studied since, and
 // `state/progress.json` the topic in hand. The word of the day is new to them but at
@@ -15,8 +16,10 @@ import { z } from "zod";
 import { capMessage, errorMessage, getClient, purpose } from "../assistant/client";
 import { PRIMITIVE_MODEL } from "../assistant/prompt";
 import { readFile } from "../ipc/fs";
-import { SPANISH_FOLDER, type SpanishAsk, type SpanishInfo, type SpanishReply, type WordOfDay } from "../remote/spanish";
+import { NO_SPANISH, type SpanishAsk, type SpanishInfo, type SpanishReply, type WordOfDay } from "../remote/spanish";
+import { WORD_OF_DAY, type RemoteTutors } from "../remote/tutor";
 import { getRegistry } from "./registry";
+import { currentTutors } from "./tutors";
 
 export const PURPOSE = "office_spanish";
 const MAX_TOKENS = 600;
@@ -146,10 +149,9 @@ export function cleanWord(raw: z.infer<typeof WordSchema>): WordOfDay | null {
   };
 }
 
-/** Whether `rootPath` is the Spanish lessons' folder. */
-export function isSpanishRoot(rootPath: string): boolean {
-  const name = rootPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
-  return name.toLowerCase() === SPANISH_FOLDER;
+/** The project of the first tutor with the word of the day, if any. */
+export function spanishProjectId(tutors: RemoteTutors): string | null {
+  return tutors.found.find((t) => t.manifest.extras.includes(WORD_OF_DAY))?.projectId ?? null;
 }
 
 const pick = <T>(xs: readonly T[]): T => xs[Math.floor(Math.random() * xs.length)] ?? xs[0];
@@ -182,10 +184,11 @@ async function wordOfDay(l: Learner, recent: readonly string[], today: string): 
 const readOr = (path: string) => readFile(path).catch(() => null);
 
 async function answer(ask: SpanishAsk): Promise<SpanishReply> {
-  const project = getRegistry().projects.find((p) => p.remoteSshDest == null && isSpanishRoot(p.rootPath)) ?? null;
+  const id = spanishProjectId(await currentTutors());
+  const project = getRegistry().projects.find((p) => p.id === id && p.remoteSshDest == null) ?? null;
   const info: SpanishInfo = { projectId: project?.id ?? null, projectName: project?.name ?? null, level: null, word: null, wordError: null };
   if (!project) {
-    if (ask.word) info.wordError = `No ${SPANISH_FOLDER} project in Workbench`;
+    if (ask.word) info.wordError = NO_SPANISH;
     return { result: info };
   }
   const root = project.rootPath.replace(/[\\/]+$/, "");

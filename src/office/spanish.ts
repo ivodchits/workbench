@@ -11,7 +11,7 @@
 // lessons' sessions sit with Fernando, not at a desk (`liveOffice.ts`).
 
 import type { RemoteInstance, RemoteSnapshot } from "../remote/protocol";
-import { LESSON_PROMPT, SPANISH_FOLDER, type SpanishInfo, type WordOfDay } from "../remote/spanish";
+import { LESSON_PROMPT, NO_SPANISH, type SpanishInfo, type WordOfDay } from "../remote/spanish";
 import { el } from "../pwa/dom";
 import { createStatus, newRequestId } from "../pwa/format";
 import { phaseText, titleOf } from "./describe";
@@ -74,7 +74,8 @@ export function createSpanishOverlay(root: HTMLElement, link: Link, hooks: Spani
   const lesson = el("button", "option main");
   lesson.append(el("b", "", "New Lesson"), el("span", "", "Fernando starts today's lesson"));
   const blank = el("button", "option");
-  blank.append(el("b", "", "Open Session"), el("span", "", `an empty session in ${SPANISH_FOLDER}`));
+  const blankWhere = el("span", "", "an empty session in the lessons' project");
+  blank.append(el("b", "", "Open Session"), blankWhere);
   const resume = el("button", "option resume");
   const cards = el("button", "option");
   cards.append(el("b", "", "Review Cards"), el("span", "", "the cards due, without a lesson"));
@@ -156,10 +157,11 @@ export function createSpanishOverlay(root: HTMLElement, link: Link, hooks: Spani
       resume.replaceChildren(el("b", "", "↩ Back to your lesson"), el("span", "", `${titleOf(going)} · ${phaseText(going)}`));
     }
     const none = !!info && !info.projectId;
+    if (info?.projectName) blankWhere.textContent = `an empty session in ${info.projectName}`;
     lesson.disabled = none || !!pending;
     blank.disabled = none || !!pending;
     cards.disabled = none;
-    if (none) say(`Add your ${SPANISH_FOLDER} folder to Workbench as a project first.`, true);
+    if (none) say(NO_SPANISH, true);
     paintWord();
   }
 
@@ -196,7 +198,7 @@ export function createSpanishOverlay(root: HTMLElement, link: Link, hooks: Spani
   function start(withPrompt: boolean): void {
     if (!info) return say("Fernando is still looking for the lessons: a moment…");
     const projectId = info.projectId;
-    if (!projectId) return say(`Add your ${SPANISH_FOLDER} folder to Workbench as a project first.`, true);
+    if (!projectId) return say(NO_SPANISH, true);
     const requestId = newRequestId();
     if (!link.send({ type: "create", requestId, projectId, ...(withPrompt && { text: LESSON_PROMPT }) })) return say("Not connected to Workbench.", true);
     say("");

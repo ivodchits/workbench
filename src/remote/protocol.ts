@@ -16,6 +16,7 @@ import type { RateLimits } from "../ipc/usageLimits";
 import type { Activity } from "../state/activity";
 import type { ChoiceKind, ChoiceOption, ChoiceQuestion } from "../state/pendingChoice";
 import type { StatusPhase } from "../state/status";
+import type { RemoteTutors } from "./tutor";
 
 /** What a "needs you" instance is asking (step R5): the desktop's pending prompt
  *  (`state/pendingChoice`), as much as the phone needs to show it and answer. */
@@ -174,6 +175,9 @@ export interface RemoteSnapshot {
   duckThreads?: { id: string; updated: number; seen?: number; news?: number }[];
   /** The live autonomous runs (AM6.2); absent from older desktops. */
   runs?: RemoteRun[];
+  /** The tutors found in the local projects' manifests, and the manifests turned
+   *  away (tutors plan T1.1); absent from older desktops. */
+  tutors?: RemoteTutors;
 }
 
 /** The action set a remote client can drive (design §11 "Expose:"). */
