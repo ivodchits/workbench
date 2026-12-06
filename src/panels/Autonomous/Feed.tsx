@@ -41,18 +41,26 @@ export default function Feed({
   snapshot,
   readOnly,
   gone,
+  about: aboutProp,
+  onAbout,
 }: {
   run: Run;
   snapshot: RunSnapshot | undefined;
   readOnly: boolean;
   /** A past run's media no longer on disk (AM6.1). */
   gone?: ReadonlySet<string>;
+  /** The task whose posts alone show, when the view holds it (the now strip picks
+   *  it too); else the feed keeps its own. */
+  about?: string | null;
+  onAbout?(taskId: string | null): void;
 }) {
   const posts = useMemo(() => snapshot?.posts ?? [], [snapshot]);
   const tasks = useMemo(() => snapshot?.tasks ?? [], [snapshot]);
   const byId = useMemo(() => new Map(posts.map((p) => [p.id, p])), [posts]);
   const [replyTo, setReplyTo] = useState<Post | null>(null);
-  const [about, setAbout] = useState<string | null>(null);
+  const [ownAbout, setOwnAbout] = useState<string | null>(null);
+  const about = aboutProp !== undefined ? aboutProp : ownAbout;
+  const setAbout = onAbout ?? setOwnAbout;
   const shown = postsAbout(posts, about);
   const aboutTask = about ? tasks.find((t) => t.id === about) : undefined;
   const standing = useMemo(() => new Set(runSettings(run.settings).standing), [run.settings]);
@@ -118,7 +126,7 @@ export default function Feed({
           type="button"
           className="wb-auto-tag wb-auto-tag-task"
           title={about === id ? "every post" : `only the posts about "${t?.title ?? id}"`}
-          onClick={() => setAbout((a) => (a === id ? null : id))}
+          onClick={() => setAbout(about === id ? null : id)}
         >
           {t?.title ?? "a task"}
         </button>

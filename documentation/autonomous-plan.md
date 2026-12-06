@@ -1,6 +1,6 @@
 # Autonomous mode — Design and Development Plan
 
-> **Status: design agreed (2026-12-05); AM1.1–AM6.4 built (2026-12-05).** The three big
+> **Status: design agreed (2026-12-05); AM1.1–AM6.4 and AM4.3 built (2026-12-05/06).** The three big
 > questions are settled (see "Settled decisions"). The proposed defaults stand unless
 > changed.
 
@@ -358,6 +358,9 @@ so its API and sessions keep working):
     - for worker questions, which worker is waiting and for how long
 
     Answered decisions leave the panel and are recorded in the feed.
+  - **Now (top, AM4.3).** Under the header, always in view: each task a worker has
+    in hand, what it's doing, where, for how long and the last thing posted about
+    it, then the rest of the board counted.
   - **Feed (right).** A chat-like stream. Each post is tagged with its task, can carry
     media, and has a reply button (which puts "replying to …" over the composer).
     The orchestrator's own decisions are marked "decided — reply to overrule". At the
@@ -1006,6 +1009,32 @@ unless changed.
     tags, quotes, an overrule, an image, and the unread count and divider.
   - **Live test owed:** in a real run, an overrule reaching a real worker, a real
     pasted image reaching a worker and being read by it, and the unread marks.
+
+### Step AM4.3 — What it's on now (added 2026-12-06)
+
+- **Asked for:** "I should always be able to see exactly what the autonomous mode is
+  working on at the moment." The live view had only the decisions and the feed; the
+  board showed only in a past run's history.
+- **Build:** a "now" strip under the run's header, on the desktop and the phone.
+- **Built (2026-12-06):**
+  - **What it shows** (`autonomous/nowView.ts`, shared by both):
+    - one line per task a worker has in hand, in the board's order: what it's doing
+      (working, landing, waits on you, held), its title, its machine (`@laptop`, on
+      the desktop), how long since its worker started, and the first line of the
+      newest post about it by the run (not you);
+    - the rest of the board counted: "3 queued · 4 landed";
+    - when no worker has a task, why: stopped, decisions waiting for you,
+      finishing, nothing queued yet, or the board still empty.
+  - **Desktop** (`NowStrip.tsx`): always in view under the header, while the run is
+    live. Clicking a task shows only its posts in the feed (the feed's task filter,
+    now held by the view, so the strip and the feed's tags pick the same one);
+    clicking it again shows every post. The times move every 30 s.
+  - **Phone:** the same lines under the header of the run screen, above the
+    Decide / Feed switch, redrawn with the run and every 30 s.
+  - **Checked by tests:** `nowView.test.ts` (the order and words, the last post, the
+    machine, each idle reason). All 1919 tests pass; tsc, eslint (the old warning)
+    and the build are clean. No Rust changed.
+  - **Live test owed:** the strip on a real run, desktop and phone.
 
 ## Phase AM5 — Long runs
 
@@ -1697,6 +1726,7 @@ unless changed.
 - [x] AM3.2 The daily cap and the brain switch (live test owed: one switch in a real run, its tools over `/duck/mcp`)
 - [x] AM4.1 The decision panel (live test owed: a real worker's question answered from the panel, a real next-task follow-up, the OS notification)
 - [x] AM4.2 The feed and the composer (live test owed: a real overrule reaching a worker, a real pasted image read by a worker, the unread marks)
+- [x] AM4.3 What it's on now (added 2026-12-06; live test owed: the strip on a real run, desktop and phone)
 - [x] AM5.1 The ledger and rotation (live test owed: a real run rotating by size)
 - [x] AM5.2 Keeping busy (live test owed: the one-minute rule, Stop/Continue with a correction, the finish, the throttle under real limits)
 - [x] AM5.3 Improvement sessions (live test owed: a real review judged, and a passing fix built and landed)

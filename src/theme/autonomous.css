@@ -378,3 +378,66 @@
   color: var(--wb-textDim2);
   border-style: dashed;
 }
+
+/* The now strip (AM4.3): what the run is on, under its header. */
+.wb-auto-now {
+  margin-top: 8px;
+  padding: 6px 12px 8px;
+  background: var(--wb-panel);
+  border: 1px solid var(--wb-border);
+  font: 11.5px var(--wb-mono);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 40%;
+  overflow: auto;
+  flex: 0 0 auto;
+}
+.wb-auto-now-head {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  color: var(--wb-textDim2);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 10.5px;
+  margin-bottom: 2px;
+}
+.wb-auto-now-idle {
+  color: var(--wb-textDim2);
+}
+.wb-auto-now-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  padding: 2px 4px;
+  margin: 0 -4px;
+  background: none;
+  border: 0;
+  color: var(--wb-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wb-auto-now-row:hover {
+  background: var(--wb-sel);
+}
+.wb-auto-now-row.on {
+  outline: 1px solid var(--wb-accent);
+}
+.wb-auto-now-title {
+  flex: 0 1 auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-auto-now-last {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--wb-textFaint);
+}

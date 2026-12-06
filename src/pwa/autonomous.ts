@@ -17,11 +17,15 @@
 //   with files (📎) uploaded first as Duck's are (`uploads.ts`).
 // - Stop and Continue in the header; starting, settings and Turn Off stay on the
 //   desktop.
+// - **Now** (AM4.3): under the header, what the run is on right now: each task a
+//   worker has in hand, what it's doing and for how long, and the last thing
+//   posted about it; then the rest of the board counted (`nowView.ts`).
 // - Each task's machine and moving a task to another machine come with AM6.4.
 
 import type { AttachmentRef } from "../assistant/attachments";
 import { sizeText } from "../assistant/attachments";
 import type { DuckEvent } from "../assistant/protocol";
+import { nowView } from "../autonomous/nowView";
 import { defaultMark, dueWords, clock, KIND_WORD, minutesWords, ownHint, whoWaits } from "../autonomous/decisionWords";
 import type { Decision, Post, Task } from "../ipc/autonomous";
 import { markSeen, POST_TAG, replyWord, seenOf, unread } from "../panels/Autonomous/feedView";
@@ -207,8 +211,28 @@ function draw(prepended = false): void {
   $("auto-feed").classList.toggle("hidden", pane !== "feed");
   $("auto-dock").classList.toggle("hidden", pane !== "feed" || view.run?.state === "off");
   if (view.run?.state === "off") status("This run is off. Its history is on the desktop.");
+  drawNow();
   drawDecisions();
   drawFeed(prepended);
+}
+
+/** The now strip: what the run is on right now (AM4.3). */
+function drawNow(): void {
+  const box = $("auto-now");
+  box.replaceChildren();
+  if (!view?.run || view.run.state === "off" || !view.ready) return;
+  const now = Date.now();
+  const v = nowView(view.run, view.tasks, view.decisions, view.posts);
+  const glyph = { running: "●", landing: "⇣", blocked: "‖" } as const;
+  for (const t of v.tasks) {
+    const row = el("div", "row");
+    row.append(el("span", `word ${t.state}`, `${glyph[t.state]} ${t.word}`), el("span", "name", t.title));
+    if (t.since != null) row.append(el("span", "for", minutesWords(now - t.since)));
+    box.append(row);
+    if (t.last) box.append(el("div", "last", t.last));
+  }
+  if (v.idle) box.append(el("div", "rest", v.idle));
+  if (v.rest) box.append(el("div", "rest", v.rest));
 }
 
 interface CardEl {
@@ -307,6 +331,7 @@ function buildCard(d: Decision): CardEl {
  *  applies, and whether an answer from here is on its way. */
 function tick(): void {
   if (!view) return;
+  drawNow();
   const now = Date.now();
   for (const d of view.decisions) {
     const c = cards.get(d.id);

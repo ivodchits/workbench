@@ -1,8 +1,8 @@
 // The control room (autonomous plan AM1.2): what a project in autonomous mode shows
 // in place of the dock. Before a run, the start screen: one prompt box, the "turn
 // off when done" checkbox, the settings line and the past runs. During a run, two
-// panels under a header with Stop / Continue and Turn Off: Decide on the left,
-// the Feed on the right. A past run opens read-only in the same panels.
+// panels under a header with Stop / Continue and Turn Off, and the now strip
+// (`NowStrip.tsx`, AM4.3) of what it's on: Decide on the left, the Feed on the right. A past run opens read-only in the same panels.
 //
 // The decision panel (`DecisionPanel.tsx`, AM4.1) and the feed (`Feed.tsx`, AM4.2)
 // are their own. A past run shows its history (`History.tsx`, AM6.1) in the
@@ -32,6 +32,7 @@ import BrainChip from "./BrainChip";
 import DecisionPanel from "./DecisionPanel";
 import Feed from "./Feed";
 import History from "./History";
+import NowStrip from "./NowStrip";
 import RunComposer from "./RunComposer";
 
 interface Props {
@@ -252,7 +253,12 @@ function RunRoom({ run, snapshot, onBack }: { run: Run; snapshot: RunSnapshot | 
   const settings = runSettings(run.settings);
   const [offMenu, setOffMenu] = useState(false);
   // A past run's media that's gone from disk (its history says, AM6.1).
-  const goneIds = useAutoState().histories[run.id]?.gone;
+  const auto = useAutoState();
+  const goneIds = auto.histories[run.id]?.gone;
+  // The task whose posts alone the feed shows; the now strip and the feed's tags
+  // both pick it.
+  const [about, setAbout] = useState<string | null>(null);
+  useEffect(() => setAbout(null), [run.id]);
   const gone = useMemo(() => new Set(goneIds ?? []), [goneIds]);
 
   return (
@@ -315,13 +321,14 @@ function RunRoom({ run, snapshot, onBack }: { run: Run; snapshot: RunSnapshot | 
           </>
         )}
       </div>
+      {!readOnly && <NowStrip run={run} snapshot={snapshot} names={auto.machines[run.id]?.names} about={about} onAbout={setAbout} />}
       <div style={{ flex: 1, minHeight: 0, display: "flex", gap: 14, padding: "12px 0 0" }}>
         {readOnly ? (
           <History run={run} tasks={snapshot?.tasks ?? []} gone={gone} />
         ) : (
           <DecisionPanel run={run} decisions={snapshot?.decisions ?? []} tasks={snapshot?.tasks ?? []} readOnly={readOnly} />
         )}
-        <Feed run={run} snapshot={snapshot} readOnly={readOnly} gone={gone} />
+        <Feed run={run} snapshot={snapshot} readOnly={readOnly} gone={gone} about={about} onAbout={setAbout} />
       </div>
     </div>
   );
