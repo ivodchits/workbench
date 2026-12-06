@@ -1964,6 +1964,61 @@ unless changed.
     - for a past run, in the history's new **numbers** tab.
   - **Live test owed:** the run itself. It starts real workers and spends on the
     API, so it waits for your go-ahead.
+- **The run: how to start it** (on your go, not before):
+  1. **The project.** A small repo of your choice, already a Workbench project. It
+     needs 3–6 independent tasks a worker can each finish in under an hour, and
+     tests that run in under a minute, so landings are checked quickly. A brief of
+     5–10 lines, naming the tasks and what "done" means for each. Name one task as
+     a good one for the laptop (no exclusive resource, no Duck-only folder).
+  2. **The build.** `npm run tauri:dev` in `A:\repos\workbench`, waited for as in
+     the memory note (count `debug.workbench.exe` lines). The run lives in the dev
+     Duck, so its record is in `%APPDATA%\com.workbench.app\duck.dev.db`. The
+     installed app stays untouched.
+  3. **The laptop, if it's on.** Its Workbench is joined to Duck and shows in the
+     machine chip (AM6.4). If it's off, the run goes on without it, and "landed
+     home" is left out of Done.
+  4. **The start screen** (you, in the dev window; I don't drive it):
+     - the project's autonomous switch → the control room;
+     - settings line: **workers 2**, **ceiling 3**, opus · **medium**, "ignore the
+       limits" **off**, "one at a time" filled in only if the project has a dev
+       server or device;
+     - brain **auto**, daily cap **$7** (the defaults): the first 3–4 hours on
+       the API, then the subscription, so both orchestrator layers get numbers;
+     - "turn off when done" **on**, so the run ends itself and writes its numbers;
+     - the brief in the box → **start**.
+  5. **During the run:**
+     - You answer what reaches the Decide panel as you normally would, and say
+       so in the feed when you'd rather it had decided by itself. Those are the
+       escalation-bar data. A reply that overrules counts as an overrule.
+     - I watch without touching the window: screenshots of the dev window only,
+       and the dev DB read every 30–60 minutes (`auto_runs.settings` → `usage`,
+       `rotations`; `auto_tasks` states; `auto_decisions` by `answered_by`;
+       `auto_posts` kinds `decided`, `overrule`, `state`). Anything that goes
+       wrong is noted with the time and the post's id.
+     - If spend runs well past the estimate (over $4 in an hour), I tell you and
+       the run is stopped, not left to the cap.
+  6. **The end:** the run turns itself off when the brief is done, or you press
+     Turn Off at the end of the day. Its `## Numbers` and the history's
+     **numbers** tab then hold the final figures.
+- **What to record here, after the run** (a "First run" note under this step):
+  - the project (by kind, not name), the brief's task count, hours on, the date;
+  - the numbers block as the report gives it;
+  - **against the estimate** (the cost note above):
+    - $ per orchestrator call (estimate $0.12–0.15);
+    - calls an active hour (10–20);
+    - $ an active hour on the API ($1.5–3);
+    - shepherd $ an hour (estimate $0.3–0.5 for 3 workers; 2 here);
+    - the hour the cap was reached, if it was;
+  - escalation share and overrule share, and **which** decisions you'd have
+    rather it settled, and which it settled that should have reached you;
+  - idle worker-minutes against waiting worker-minutes, and what caused the idle
+    (no tasks queued, a resource held, a slot stuck);
+  - the laptop task: sent, landed home, or why not;
+  - every bug or rough edge seen, each with what fixed it (the fixes are their
+    own commits);
+  - the tuning done after it: each change to the orchestrator's prompt, the
+    escalation bar or the feed bar, with the number that prompted it.
+  - Then AM7.1 is ticked.
 
 ### Step AM7.2 — Normal autonomy on Workbench, and 3.0.0
 - **Goal:** Dogfood it on its own repo, then ship.
