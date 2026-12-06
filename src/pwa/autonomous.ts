@@ -223,7 +223,7 @@ function drawNow(): void {
   if (!view?.run || view.run.state === "off" || !view.ready) return;
   const now = Date.now();
   const v = nowView(view.run, view.tasks, view.decisions, view.posts);
-  const glyph = { running: "●", landing: "⇣", blocked: "‖" } as const;
+  const glyph = { running: "●", landing: "⇣", blocked: "‖", waiting: "◌" } as const;
   for (const t of v.tasks) {
     const row = el("div", "row");
     row.append(el("span", `word ${t.state}`, `${glyph[t.state]} ${t.word}`), el("span", "name", t.title));

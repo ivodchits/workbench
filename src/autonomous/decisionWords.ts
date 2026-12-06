@@ -13,6 +13,7 @@ export const KIND_WORD: Record<Decision["kind"], string> = {
   overrule_followup: "the started work",
   permission: "permission",
   landing: "landing",
+  machine: "a machine",
 };
 
 export function minutesWords(ms: number): string {

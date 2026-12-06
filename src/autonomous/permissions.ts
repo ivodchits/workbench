@@ -14,6 +14,7 @@ import type { ChoiceRef, SessionRef, WorkbenchPort } from "../assistant/port";
 import type { Decision as TrustDecision } from "../assistant/trust/decide";
 import { callLine, pickYes } from "../assistant/trust/session";
 import type { Decision } from "../ipc/autonomous";
+import { goneAway } from "./offline";
 import type { RunStore } from "./store";
 import { ACTIVE_STATES, taskPrompt } from "./workers";
 
@@ -51,6 +52,12 @@ export async function workerOf(store: RunStore, instanceId: string): Promise<Run
     if (t) return { runId: run.id, taskId: t.id, task: taskPrompt(t) };
   }
   return null;
+}
+
+/** Whether `instanceId` was ever one of this machine's runs' workers. */
+export async function isOwnWorker(store: RunStore, instanceId: string): Promise<boolean> {
+  for (const run of store.runs()) if ((await store.tasks(run.id)).some((t) => t.session === instanceId)) return true;
+  return false;
 }
 
 /** Put a worker's permission prompt to the run: a decision with no default, the
@@ -100,7 +107,7 @@ export function startPermissionAnswers(store: RunStore, port: AnswerPort): () =>
   const open = new Map<string, { decision: Decision; origin: Origin }>();
 
   const unblock = async (d: Decision) => {
-    if (!d.taskId) return;
+    if (!d.taskId || goneAway(store, d.runId, d.taskId)) return;
     const t = (await store.tasks(d.runId)).find((x) => x.id === d.taskId);
     if (t?.state === "blocked") await store.putTask({ ...t, state: "running" });
   };
@@ -143,6 +150,8 @@ export function startPermissionAnswers(store: RunStore, port: AnswerPort): () =>
   /** Withdraw the decisions whose prompt is gone. */
   const sweep = () => {
     for (const [id, { decision, origin }] of open) {
+      // Its machine went away with the prompt: it's still open there (AM6.5).
+      if (goneAway(store, decision.runId, decision.taskId)) continue;
       const c = port.choiceOf(origin.instanceId);
       if (c && c.id === origin.choiceId && !c.sent) continue;
       open.delete(id);
@@ -170,5 +179,51 @@ export function startPermissionAnswers(store: RunStore, port: AnswerPort): () =>
     off();
     offChoices();
     open.clear();
+  };
+}
+
+/** A worker on another machine (AM6.5): its permission prompts come over the
+ *  fleet's link, and go to its run as at home, a decision with no default. That
+ *  machine's trust watcher leaves them alone (it knows the session as a worker it
+ *  started for a run elsewhere). Your answer goes back the same way
+ *  (`startPermissionAnswers` on the fleet's port). Returns the stop. */
+export function startRemotePrompts(store: RunStore, port: Pick<WorkbenchPort, "choiceOf" | "onChoices" | "listSessions">): () => void {
+  /** The prompts put to a run already, by prompt id. */
+  const routed = new Set<string>();
+  let stopped = false;
+  let looking: Promise<void> = Promise.resolve();
+
+  async function look() {
+    for (const run of store.runs()) {
+      if (stopped || run.state === "off") continue;
+      for (const t of await store.tasks(run.id)) {
+        if (!t.machine || !t.session || !ACTIVE_STATES.includes(t.state)) continue;
+        const c = port.choiceOf(t.session);
+        if (!c || c.kind !== "permission" || c.sent || routed.has(c.id)) continue;
+        routed.add(c.id);
+        const title = port.listSessions().find((s) => s.id === t.session)?.title ?? t.title;
+        await routePermission(store, { runId: run.id, taskId: t.id, task: taskPrompt(t) }, { id: t.session, title }, c, null);
+      }
+    }
+  }
+  const again = () => {
+    looking = looking.then(look).catch((e: unknown) => console.warn("autonomous: a worker's prompt on another machine didn't reach its run", e));
+  };
+  // Those put already (a restart): not again.
+  void (async () => {
+    for (const run of store.runs()) {
+      if (run.state === "off") continue;
+      for (const d of await store.decisions(run.id, true)) {
+        const o = d.kind === "permission" ? originOf(d) : null;
+        if (o) routed.add(o.choiceId);
+      }
+    }
+  })()
+    .catch(() => {})
+    .then(again);
+  const off = port.onChoices(again);
+  return () => {
+    stopped = true;
+    off();
   };
 }

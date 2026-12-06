@@ -27,7 +27,9 @@ import { AUTONOMOUS_PURPOSE, createPump, createRunMeter, defaultLater, type Proj
 import { startShepherd } from "./shepherd";
 import type { RunStore } from "./store";
 import { startTaskWorker, taskBranch } from "./workers";
-import { homeBranch, type RunMachines } from "./away";
+import { homeBranch, NO_MACHINES, type RunMachines } from "./away";
+import { cleanUpRun } from "./cleanup";
+import { startMachineWatch } from "./offline";
 
 /** The docs the first turn lists: markdown the project tracks, at most this many. */
 const DOCS_MAX = 150;
@@ -107,6 +109,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
   const guide = async () => (await deps.config?.current().catch(() => null))?.prompts.improvement ?? IMPROVEMENT_GUIDE;
 
   async function startWorker(runId: string, taskId: string, steps: PlanStep[] | null) {
+    // A task on a machine that's off waits for it, or comes to you (AM6.5).
+    await watch.beforeStart(runId, taskId);
     const before = (await store.tasks(runId)).find((t) => t.id === taskId);
     if (!before) throw new Error(`no task ${taskId}`);
     const settings = store.settings(runId);
@@ -214,6 +218,26 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     now,
   });
 
+  // Machines that are off or go away (AM6.5), and the cleanup after a run on
+  // each machine it used, owed to one that was off until it connects.
+  const machines = deps.machines ?? NO_MACHINES;
+  const cleanupDeps = { store, machines, port, files: deps.files };
+  const cleanUp = (runId: string, only?: string) =>
+    cleanUpRun(cleanupDeps, runId, only).catch((e: unknown) => console.warn("autonomous: a run's cleanup failed", e));
+  const watch = startMachineWatch({
+    store,
+    machines,
+    port,
+    autopilot,
+    startWorker: (runId, taskId) => startWorker(runId, taskId, null),
+    later: deps.later ?? defaultLater,
+    now,
+  });
+  const offMachines = machines.onChange((id, online) => {
+    void watch.changed(id, online).catch((e: unknown) => console.warn("autonomous: a machine's coming or going wasn't handled", e));
+    if (online) for (const r of store.runs()) if (store.settings(r.id).cleanup[id]?.length) void cleanUp(r.id, id);
+  });
+
   // What your answers and the decisions' timers set going (AM4.1).
   const offKeeper = startDecisionKeeper({
     store,
@@ -233,6 +257,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     thinking: (runId) => pump.thinking(runId),
     limits: () => deps.limits?.() ?? Promise.resolve(null),
     files: deps.files,
+    cleanUp: (runId) => cleanUp(runId),
     later: deps.later ?? defaultLater,
     now,
   });
@@ -241,6 +266,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     engine,
     pump,
     dispose() {
+      offMachines();
+      watch.stop();
       offScheduler();
       offKeeper();
       pump.dispose();

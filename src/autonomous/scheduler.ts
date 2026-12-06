@@ -28,14 +28,17 @@
 // - **Stop:** every worker's turn is interrupted (Esc; its conversation is kept)
 //   and its shepherd held. **Continue:** each worker gets its own next message,
 //   the correction the orchestrator drafted for it while stopped, or "carry on".
-// - **Turn Off:** the shepherds stop (the sessions stay), and the report lists
-//   where every unlanded task's work is.
+// - **Turn Off:** the shepherds stop, and the report lists where every unlanded
+//   task's work is. Then the run's slots are cleaned up (AM6.5, `cleanup.ts`): a
+//   slot whose work landed goes with its worker's session; one whose work didn't
+//   stays, with its session.
 
 import type { AutopilotManager } from "../assistant/autopilot";
 import type { WorkbenchPort } from "../assistant/port";
 import type { Run, Task, TaskSource, TaskState } from "../ipc/autonomous";
 import type { RateLimits } from "../ipc/usageLimits";
 import { pastPauseLine, shepherdLimits } from "./limits";
+import { isWaits } from "./offline";
 import type { RunSettings } from "./settings";
 import type { RunStore } from "./store";
 
@@ -95,6 +98,12 @@ export const sameMachine = (a: Pick<Task, "machine">, b: Pick<Task, "machine">) 
 
 export function cantStart(task: Task, tasks: readonly Task[], settings: RunSettings, ctx: StartContext = {}): string | null {
   if (task.state !== "queued") return `it is ${task.state}, not queued`;
+  // It waits for its machine, or for you to say where it runs (AM6.5).
+  const away = settings.away[task.id];
+  if (away)
+    return away.why === "project"
+      ? "its machine doesn't have the project: the user decides where it runs"
+      : "it waits for its machine, which is off; it starts when that machine connects";
   const busy = tasks.filter((t) => t.id !== task.id && BUSY_STATES.includes(t.state));
   if (busy.length >= settings.ceiling) return `the run is at its ceiling of ${settings.ceiling} workers`;
   const at = ctx.at ?? Date.now();
@@ -155,6 +164,8 @@ export interface SchedulerDeps {
     read(runId: string, name: string): Promise<string | null>;
     write(runId: string, name: string, text: string): Promise<string>;
   };
+  /** Clean up after a run that turned off (AM6.5, `cleanup.ts`): after its report. */
+  cleanUp?(runId: string): Promise<unknown>;
   later(ms: number, fn: () => void): () => void;
   now(): number;
 }
@@ -268,6 +279,7 @@ export function startScheduler(deps: SchedulerDeps): () => void {
     }
     const reason = store.run(runId)?.endReason;
     await report(runId, tasks, !reason || reason === "you" ? "you turned it off" : reason);
+    await deps.cleanUp?.(runId).catch(warn("the run's cleanup failed"));
   }
 
   /** The report, unless the orchestrator wrote one. */
@@ -363,7 +375,7 @@ export function startScheduler(deps: SchedulerDeps): () => void {
       if (!tasks.some((x) => ACTIVE_STATES.includes(x.state))) await finish(runId, "it was turned off once the running steps finished");
       return;
     }
-    const settings = store.settings(runId);
+    let settings = store.settings(runId);
     const limits = await deps.limits().catch(() => null);
     const line = pastPauseLine(limits, t, settings.ignoreLimits);
     if (line && !w.paused)
@@ -397,6 +409,7 @@ export function startScheduler(deps: SchedulerDeps): () => void {
     if (wanted && !deps.thinking(runId)) {
       const ctx = { limits, at: t, stopWhenDone: run.stopWhenDone };
       let started = 0;
+      let waits = 0;
       for (let i = 0; i < wanted; i++) {
         const next = nextTask(tasks, settings, ctx);
         if (!next) break;
@@ -405,6 +418,13 @@ export function startScheduler(deps: SchedulerDeps): () => void {
         try {
           await deps.startWorker(runId, next.id);
         } catch (e) {
+          // It waits for its machine now (posted): the next in the queue instead.
+          if (isWaits(e) && waits++ < 20) {
+            tasks = await store.tasks(runId);
+            settings = store.settings(runId);
+            i--;
+            continue;
+          }
           await store.post({ runId, taskId: next.id, kind: "problem", author: "system", body: `"${next.title}" didn't start: ${why(e)}.` }).catch(() => {});
           break;
         }

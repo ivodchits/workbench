@@ -12,7 +12,7 @@ use serde_json::Value;
 
 pub const TASK_STATES: &[&str] = &["queued", "running", "blocked", "landing", "landed", "dropped", "failed"];
 pub const TASK_SOURCES: &[&str] = &["brief", "plan", "user", "proposal", "improvement"];
-pub const DECISION_KINDS: &[&str] = &["worker_question", "ask", "next_task", "overrule_followup", "permission", "landing"];
+pub const DECISION_KINDS: &[&str] = &["worker_question", "ask", "next_task", "overrule_followup", "permission", "landing", "machine"];
 pub const DECISION_STATES: &[&str] = &["open", "answered", "defaulted", "withdrawn"];
 pub const AUTHORS: &[&str] = &["you", "orchestrator", "system"];
 pub const EVENT_DIRS: &[&str] = &["in", "out"];

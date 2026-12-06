@@ -64,7 +64,9 @@ export interface WatcherDeps {
   /** Autonomous runs (AM2.1): which session is a run's worker, and where its
    *  prompts go instead of being answered. */
   runs?: {
-    workerOf(instanceId: string): Promise<{ task: string } | null>;
+    /** `elsewhere`: a worker of a run on another machine (AM6.5), whose prompts
+     *  that machine puts to the user; here they're left alone. */
+    workerOf(instanceId: string): Promise<{ task: string; elsewhere?: boolean } | null>;
     route(instanceId: string, choice: ChoiceRef, assessment: Decision | null): Promise<unknown>;
   };
   now?: () => number;
@@ -222,6 +224,12 @@ export function startTrustWatcher(deps: WatcherDeps): () => void {
       home: ctx.home ?? undefined,
     };
     const worker = deps.runs ? await deps.runs.workerOf(s.id).catch(() => null) : null;
+    if (worker?.elsewhere) {
+      release(s, choice);
+      log(s, choice, { outcome: "ask", layer: "run", reason: "a worker of a run on another machine; put to the user there", shadow: false });
+      port.noteSession(s.id, { text: "put to you in its run, on the machine it runs from", acted: false });
+      return true;
+    }
     if (worker) return toRun(s, choice, req, ctx, worker.task);
     const first = decidePrompt(req, trust.config());
     if (!first) return true;

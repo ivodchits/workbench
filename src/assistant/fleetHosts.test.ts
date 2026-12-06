@@ -133,10 +133,12 @@ function pair() {
   const hosts = createHosts(() => new Set(["media_control"]), () => ({ id: "D", name: "desktop" }));
   connectLocal(hosts, "pc", { media_control: () => "desktop paused" });
   const fleet = createFleetPort(desktop.port, () => "desktop", () => hub.ports());
+  const comings: string[] = [];
   const hub = createFleetHub({
     hosts,
     send: (_to, text) => queueMicrotask(() => serving?.receive(text)),
     events: (n, a) => fleet.dispatch(n, a),
+    workbench: (id, up) => comings.push(`${id} ${up ? "up" : "down"} ${fleet.machines().find((m) => m.id === id)?.projects.length ?? 0}`),
   });
   serving = serveFleet({
     main: "D",
@@ -145,7 +147,7 @@ function pair() {
     port: laptop.port,
     send: (_to, text) => queueMicrotask(() => hub.receive("L", text)),
   });
-  return { desktop, laptop, hosts, fleet, hub };
+  return { desktop, laptop, hosts, fleet, hub, comings };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -191,6 +193,15 @@ describe("Duck's hosts across the fleet", () => {
     // Its own project's worker starts here.
     await fleet.startWorker({ projectId: "pd", runId: "r", taskId: "u", title: "level", slot: "w-slot-1", branch: "agent/r-u", base: null, model: "opus", effort: "medium", prompt: "go" });
     expect(desktop.calls).toContain("worker pd w-slot-1 from null");
+  });
+
+  it("says when the laptop's Workbench is here with its projects, and when it went (AM6.5)", async () => {
+    const { hub, comings } = pair();
+    await tick();
+    expect(comings).toEqual(["L up 1"]);
+    hub.gone("L");
+    hub.gone("L");
+    expect(comings).toEqual(["L up 1", "L down 0"]);
   });
 
   it("hears the laptop's phases, and routes git by folder", async () => {

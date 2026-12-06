@@ -13,8 +13,9 @@
 //   branch name, and the home target is fast-forwarded to it under the land lock.
 //
 // The machines are the fleet's: the ones connected to this machine (Duck's main
-// holds a link to each), with the projects each one shows. A machine that's off
-// waits for AM6.5; here it's refused with the reason.
+// holds a link to each), with the projects each one shows, and the members that
+// are off (AM6.5: a task waits for one, `offline.ts`), with the projects they last
+// showed.
 
 import type { ProjectRef, WorkbenchPort } from "../assistant/port";
 import type { Task } from "../ipc/autonomous";
@@ -31,6 +32,16 @@ export interface ConnectedMachine extends MachineRef {
   projects: ProjectRef[];
 }
 
+/** One of the user's other machines, on or off (AM6.5). */
+export interface FleetMachine extends MachineRef {
+  online: boolean;
+  /** It may be woken, and can be (F4.1). */
+  canWake: boolean;
+  /** Its projects: now when it's connected, else as it last showed them; null
+   *  when it hasn't been seen since Workbench started. */
+  projects: ProjectRef[] | null;
+}
+
 /** The user's machines, as a run at home sees them. */
 export interface RunMachines {
   /** This machine: every run's home here. Null when there's no fleet. */
@@ -39,9 +50,31 @@ export interface RunMachines {
   connected(): ConnectedMachine[];
   /** A machine's name by its id, connected or not (the fleet's members). */
   name(id: string): string | null;
+  /** Every other machine of the fleet, on or off. */
+  members(): FleetMachine[];
+  /** Send a machine that's off its wake packet (F4.1): what happened, in words. */
+  wake(id: string): Promise<string>;
+  /** A machine connected to this one (true) or went (false). Returns the stop. */
+  onChange(cb: (id: string, online: boolean) => void): () => void;
 }
 
-export const NO_MACHINES: RunMachines = { home: () => null, connected: () => [], name: () => null };
+export const NO_MACHINES: RunMachines = {
+  home: () => null,
+  connected: () => [],
+  name: () => null,
+  members: () => [],
+  wake: () => Promise.reject(new Error("there's no fleet here")),
+  onChange: () => () => {},
+};
+
+/** Whether a machine connected now has the project, as `projectOn` finds it:
+ *  `true`/`false`, or `null` for one that's off and whose projects aren't known. */
+export function hasProject(machines: RunMachines, home: Pick<ProjectRef, "name" | "gitRemote">, id: string): boolean | null {
+  const on = machines.connected().find((m) => m.id === id);
+  if (on) return projectOn(home, on.projects) !== null;
+  const m = machines.members().find((x) => x.id === id);
+  return m?.projects ? projectOn(home, m.projects) !== null : null;
+}
 
 /** The run's target as last sent to another machine: its tasks there start from it
  *  and rebase onto it. */
@@ -64,20 +97,19 @@ export function projectOn(home: Pick<ProjectRef, "name" | "gitRemote">, theirs: 
 /** What the user calls home: the home machine's name, or a word for it. */
 const HOME_WORDS = new Set(["home", "here", "this machine", "this computer", "this pc"]);
 
-/** A machine the user named, by its name (case aside) or id; null for home.
- *  Throws, listing the machines, for one it doesn't know. */
+/** A machine the user named, by its name (case aside) or id; null for home. One
+ *  that's off counts: the task waits for it (AM6.5). Throws, listing the machines,
+ *  for one it doesn't know. */
 export function findMachine(machines: RunMachines, said: string): MachineRef | null {
   const want = lower(said).replace(/^@/, "");
   const home = machines.home();
   if (!want || HOME_WORDS.has(want) || (home && (lower(home.name) === want || home.id === said.trim()))) return null;
-  const all = machines.connected();
+  const all: MachineRef[] = [...machines.connected(), ...machines.members().filter((m) => !machines.connected().some((c) => c.id === m.id))];
   const hit = all.find((m) => m.id === said.trim()) ?? all.find((m) => lower(m.name) === want);
   if (hit) return { id: hit.id, name: hit.name };
   const names = all.map((m) => m.name);
   throw new Error(
-    names.length
-      ? `no machine "${said}" is connected; the user's other machines now: ${names.join(", ")}`
-      : `no machine "${said}" is connected: none of the user's other machines is`,
+    names.length ? `no machine "${said}" is one of the user's; their other machines: ${names.join(", ")}` : `no machine "${said}" is one of the user's: they have no other`,
   );
 }
 
@@ -105,27 +137,36 @@ export function placeOf(machines: RunMachines, home: ProjectRef, task: Pick<Task
   return { machine: { id: m.id, name: m.name }, projectId: there.id, rootPath: there.rootPath };
 }
 
+/** A machine a task can be put on: `off` when it isn't connected now (the task
+ *  then waits for it, AM6.5). */
+export type MachineChoice = MachineRef & { home: boolean; off?: boolean };
+
 /** The machines that can take one of the run's tasks: home first, then each
- *  connected machine that has the project (the chip's menu, `run_state`). */
-export function machinesFor(machines: RunMachines, home: Pick<ProjectRef, "name" | "gitRemote">): (MachineRef & { home: boolean })[] {
+ *  connected machine that has the project, then those that are off, unless they
+ *  last showed no such project (the chip's menu, `run_state`). */
+export function machinesFor(machines: RunMachines, home: Pick<ProjectRef, "name" | "gitRemote">): MachineChoice[] {
   const h = machines.home();
+  const on = machines.connected();
   return [
     { id: "", name: h?.name ?? "this machine", home: true },
+    ...on.filter((m) => projectOn(home, m.projects)).map((m) => ({ id: m.id, name: m.name, home: false })),
     ...machines
-      .connected()
-      .filter((m) => projectOn(home, m.projects))
-      .map((m) => ({ id: m.id, name: m.name, home: false })),
+      .members()
+      .filter((m) => !on.some((c) => c.id === m.id) && hasProject(machines, home, m.id) !== false)
+      .map((m) => ({ id: m.id, name: m.name, home: false, off: true })),
   ];
 }
 
 /** Why a task's machine can't be set to `machine` now, or null. Only a task that
- *  hasn't started moves (a started one is stopped and requeued first). */
+ *  hasn't started moves (a started one is stopped and requeued first). A machine
+ *  that's off is fine (the task waits for it) unless it last showed no such
+ *  project. */
 export function cantMove(task: Pick<Task, "state" | "title" | "machine">, machine: MachineRef | null, machines: RunMachines, home: ProjectRef): string | null {
   if (task.state !== "queued") return `"${task.title}" is ${task.state}: only a task that hasn't started can move to another machine`;
   if (!machine) return null;
-  const m = machines.connected().find((x) => x.id === machine.id);
-  if (!m) return `${machine.name} isn't connected`;
-  if (!projectOn(home, m.projects)) return `${m.name} doesn't have the project ${home.name}`;
+  const known = machines.connected().some((x) => x.id === machine.id) || machines.members().some((x) => x.id === machine.id);
+  if (!known) return `${machine.name} isn't one of your machines`;
+  if (hasProject(machines, home, machine.id) === false) return `${machine.name} doesn't have the project ${home.name}`;
   return null;
 }
 
@@ -153,7 +194,7 @@ export function projectElsewhere(machines: RunMachines, projectId: string): Mach
  *  then each connected machine with the project) and the names of every machine a
  *  task is on. */
 export interface MachinesView {
-  choices: (MachineRef & { home: boolean })[];
+  choices: MachineChoice[];
   names: Record<string, string>;
 }
 
@@ -186,11 +227,12 @@ export async function moveTask(deps: MoveDeps, runId: string, taskId: string, ma
   if (want === (t.machine ?? null)) return t;
   const m = want ? deps.machines.connected().find((x) => x.id === want) : null;
   const to: MachineRef | null = want ? { id: want, name: m?.name ?? machineLabel(deps.machines, want) } : null;
+  const off = !!want && !m;
   const why = cantMove(t, to, deps.machines, home);
   if (why) throw new Error(why.charAt(0).toUpperCase() + why.slice(1) + ".");
   const saved = await deps.store.putTask({ id: t.id, runId, title: t.title, source: t.source, machine: to?.id ?? null });
   const where = to ? to.name : `${deps.machines.home()?.name ?? "this machine"} (home)`;
-  await deps.store.post({ runId, taskId: t.id, kind: "moved", author: "you", body: `You moved "${t.title}" to ${where}.` });
+  await deps.store.post({ runId, taskId: t.id, kind: "moved", author: "you", body: `You moved "${t.title}" to ${where}${off ? ", which is off: it waits for it" : ""}.` });
   await deps.store.tell(runId, "task_machine", { taskId: t.id, machine: to?.name ?? null });
   return saved;
 }

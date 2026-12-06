@@ -91,6 +91,8 @@ export const REMOTE_METHODS = new Set<string>([
   "gitHeads",
   "bundleBranch",
   "fetchBundle",
+  // Its slots when the run ends (AM6.5).
+  "clearSlot",
 ]);
 
 /** How often the host side looks for changes besides the events. */

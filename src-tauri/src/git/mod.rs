@@ -364,6 +364,88 @@ pub fn prepare_slot(
     Ok(SlotResult { path: path_str, branch, base, created: true })
 }
 
+/// What became of a slot at a run's end (autonomous plan AM6.5).
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SlotClear {
+    pub path: String,
+    /// `removed`; `clear` (a dry run: it would be removed); `kept` (`why` says why);
+    /// `absent` (no such slot).
+    pub outcome: String,
+    /// The branch it had out, if any.
+    pub branch: Option<String>,
+    pub why: String,
+}
+
+/// Remove a run's slot `name` when it ends (autonomous plan AM6.5), only when
+/// nothing would be lost: it must be one of this repo's linked worktrees, clean,
+/// not mid-rebase, and every commit it has out must be in `target` (the run's
+/// target, or the copy of it sent to this machine). Otherwise it's kept, saying
+/// why. Its folder goes the link-safe way (`delete_tree`), then git's record of
+/// it; no branch is deleted. `dry_run` only says what it would do.
+#[tauri::command]
+pub fn clear_slot(repo_root: String, base_dir: Option<String>, name: String, target: String, dry_run: bool) -> Result<SlotClear, String> {
+    let root = Path::new(&repo_root);
+    if !root.join(".git").is_dir() {
+        return Err(format!("not a git repository's main folder: {repo_root}"));
+    }
+    if name.is_empty() || name.len() > 80 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(format!("'{name}' isn't a slot name"));
+    }
+    let dir = match base_dir.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+        Some(b) => PathBuf::from(b),
+        None => default_worktree_base(root),
+    };
+    let path = dir.join(&name);
+    let path_str = path.to_string_lossy().into_owned();
+    let key = path_key(&path_str);
+    let known = worktrees_of(root)?.into_iter().find(|w| path_key(&w.path) == key);
+    let kept = |branch: Option<String>, why: String| Ok(SlotClear { path: path_str.clone(), outcome: "kept".into(), branch, why });
+    let Some(w) = known else {
+        if path.exists() {
+            return kept(None, format!("{path_str} isn't a worktree of this repo"));
+        }
+        return Ok(SlotClear { path: path_str, outcome: "absent".into(), branch: None, why: String::new() });
+    };
+    if w.is_main {
+        return kept(None, "it's the project's own folder".into());
+    }
+    if w.locked {
+        return kept(w.branch, "it's locked".into());
+    }
+    if !w.missing {
+        let Some(dirty) = git_stdout(&path, &["status", "--porcelain"]) else {
+            return kept(w.branch, "its status couldn't be read".into());
+        };
+        if !dirty.trim().is_empty() {
+            return kept(w.branch, "it has uncommitted changes".into());
+        }
+        if let Some(b) = rebasing(&path) {
+            return kept(w.branch, format!("a rebase of {b} is in progress there"));
+        }
+        if git_output(root, &["rev-parse", "--verify", "--quiet", &format!("{target}^{{commit}}")]).is_none() {
+            return kept(w.branch, format!("{target} isn't in this repo, so whether its work landed can't be told"));
+        }
+        let ahead = git_output(&path, &["rev-list", "--count", "HEAD", "--not", &target]).and_then(|n| n.parse::<u32>().ok());
+        match ahead {
+            Some(0) => {}
+            Some(n) => {
+                let on = w.branch.clone().unwrap_or_else(|| "its detached HEAD".into());
+                return kept(w.branch, format!("{n} commit{} on {on} didn't land on {target}", if n == 1 { "" } else { "s" }));
+            }
+            None => return kept(w.branch, "its commits couldn't be compared".into()),
+        }
+    }
+    if dry_run {
+        return Ok(SlotClear { path: path_str, outcome: "clear".into(), branch: w.branch, why: String::new() });
+    }
+    if path.exists() {
+        delete_tree(&path).map_err(|e| format!("couldn't delete {path_str}: {e}"))?;
+    }
+    git_run(root, &["worktree", "prune"])?;
+    Ok(SlotClear { path: path_str, outcome: "removed".into(), branch: w.branch, why: String::new() })
+}
+
 /// How a landing went (autonomous plan AM2.3).
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -3582,6 +3664,48 @@ mod tests {
         assert!(git_output(&dir, &["log", "-1", "--format=%s", "agent/r1-t1"]).unwrap().contains("task one"));
         assert!(prep("agent/r1-t3").is_ok());
         assert!(prepare_slot(root.clone(), base.clone(), "../x".into(), "agent/x".into(), None).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_slot_is_cleared_only_when_nothing_would_be_lost() {
+        let dir = temp_dir("slotclear");
+        if !init_repo(&dir) {
+            std::fs::remove_dir_all(&dir).ok();
+            return;
+        }
+        let root = dir.to_string_lossy().into_owned();
+        let base = Some(dir.join("slots").to_string_lossy().into_owned());
+        let main = git_output(&dir, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap();
+        let clear = |n: &str, dry: bool| clear_slot(root.clone(), base.clone(), n.into(), main.clone(), dry).unwrap();
+        let landed = PathBuf::from(prepare_slot(root.clone(), base.clone(), "s1".into(), "agent/r-t1".into(), None).unwrap().path);
+        let open = PathBuf::from(prepare_slot(root.clone(), base.clone(), "s2".into(), "agent/r-t2".into(), None).unwrap().path);
+        let dirty = PathBuf::from(prepare_slot(root.clone(), base.clone(), "s3".into(), "agent/r-t3".into(), None).unwrap().path);
+        // t1 lands (main fast-forwards to it); t2 commits but doesn't land; t3 has a stray file.
+        git_run(&landed, &["commit", "--allow-empty", "-q", "-m", "t1"]).unwrap();
+        git_run(&dir, &["merge", "-q", "--ff-only", "agent/r-t1"]).unwrap();
+        git_run(&open, &["commit", "--allow-empty", "-q", "-m", "t2"]).unwrap();
+        std::fs::write(dirty.join("stray.txt"), "x").unwrap();
+
+        assert_eq!(clear("s1", true).outcome, "clear");
+        assert!(landed.exists(), "a dry run deletes nothing");
+        let r = clear("s1", false);
+        assert_eq!((r.outcome.as_str(), r.branch.as_deref()), ("removed", Some("agent/r-t1")));
+        assert!(!landed.exists());
+        assert!(git_output(&dir, &["rev-parse", "--verify", "--quiet", "agent/r-t1"]).is_some(), "the landed branch stays");
+        let k = clear("s2", false);
+        assert_eq!(k.outcome, "kept");
+        assert!(k.why.contains("1 commit on agent/r-t2"), "{}", k.why);
+        assert!(open.exists());
+        assert!(clear("s3", false).why.contains("uncommitted"));
+        assert!(dirty.exists());
+        assert_eq!(clear("s9", false).outcome, "absent");
+        assert!(clear_slot(root.clone(), base.clone(), "s2".into(), "nope".into(), false).unwrap().why.contains("can't be told"));
+        assert!(clear_slot(root.clone(), base.clone(), "../x".into(), main.clone(), false).is_err());
+        // The project's own folder is never a slot.
+        let own = clear_slot(root.clone(), Some(dir.parent().unwrap().to_string_lossy().into_owned()), dir.file_name().unwrap().to_string_lossy().into_owned(), main.clone(), false).unwrap();
+        assert_eq!(own.outcome, "kept");
+        assert!(dir.join(".git").is_dir());
         std::fs::remove_dir_all(&dir).ok();
     }
 

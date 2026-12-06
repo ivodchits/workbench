@@ -15,6 +15,19 @@ export interface Review {
   judged: boolean;
 }
 
+/** A task waiting for its machine (AM6.5): off when it was to start (`off`), gone
+ *  while its worker was at work (`gone`), or there without the project
+ *  (`project`). `since` is when it began to wait; `decision` the one put to you
+ *  about it, once asked. */
+export interface Away {
+  machine: string;
+  why: "off" | "gone" | "project";
+  since: number;
+  decision: string | null;
+  /** Its shepherd was held when the machine went (`gone`): it goes on when it's back. */
+  held: boolean;
+}
+
 export interface RunSettings {
   /** Workers for the work the run chose (plans beyond the brief, proposals). */
   workers: number;
@@ -62,10 +75,18 @@ export interface RunSettings {
   /** The machine the run lives on (AM6.4): its fleet id and name, set at start.
    *  Its tasks run there unless you name another machine. Null without a fleet. */
   home: { id: string; name: string } | null;
+  /** The tasks waiting for their machine, by task (AM6.5). */
+  away: Record<string, Away>;
+  /** The slots the run's workers used on other machines, by machine (AM6.5: what
+   *  the run cleans up there when it ends). */
+  slotsAway: Record<string, string[]>;
+  /** What's left to clean up after the run ended, by machine ("" is home): the
+   *  slots of a machine that was off, cleaned when it next connects (AM6.5). */
+  cleanup: Record<string, string[]>;
 }
 
 /** The settings the run keeps for itself, never set from outside. */
-const OWN: readonly (keyof RunSettings)[] = ["slots", "target", "brainNow", "standing", "rotateNext", "rotations", "corrections", "reviews", "transcripts", "home"];
+const OWN: readonly (keyof RunSettings)[] = ["slots", "target", "brainNow", "standing", "rotateNext", "rotations", "corrections", "reviews", "transcripts", "home", "away", "slotsAway", "cleanup"];
 
 /** A change asked for from the view, the phone or the feed: the run's own
  *  bookkeeping left out. */
@@ -95,6 +116,9 @@ export const DEFAULT_SETTINGS: RunSettings = {
   reviews: [],
   transcripts: {},
   home: null,
+  away: {},
+  slotsAway: {},
+  cleanup: {},
 };
 
 /** A correction's most, and the most tasks with one. */
@@ -178,7 +202,42 @@ export function runSettings(raw: unknown, base: RunSettings = DEFAULT_SETTINGS):
     reviews: reviews(r.reviews, base.reviews),
     transcripts: transcripts(r.transcripts, base.transcripts),
     home: machineRef(r.home, base.home),
+    away: away(r.away, base.away),
+    slotsAway: slotLists(r.slotsAway, base.slotsAway),
+    cleanup: slotLists(r.cleanup, base.cleanup),
   };
+}
+
+const AWAY_WHY = new Set<Away["why"]>(["off", "gone", "project"]);
+
+function away(raw: unknown, fallback: Record<string, Away>): Record<string, Away> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fallback;
+  const out: Record<string, Away> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, 200)) {
+    const a = (v ?? {}) as Partial<Record<keyof Away, unknown>>;
+    if (k.length > 64 || typeof a.machine !== "string" || !a.machine || a.machine.length > 100 || !AWAY_WHY.has(a.why as Away["why"])) continue;
+    if (typeof a.since !== "number" || !Number.isFinite(a.since)) continue;
+    out[k] = {
+      machine: a.machine,
+      why: a.why as Away["why"],
+      since: a.since,
+      decision: typeof a.decision === "string" && a.decision ? a.decision : null,
+      held: a.held === true,
+    };
+  }
+  return out;
+}
+
+/** Slot names by machine. */
+function slotLists(raw: unknown, fallback: Record<string, string[]>): Record<string, string[]> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fallback;
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, 20)) {
+    if (k.length > 100) continue;
+    const list = names(v, [], 40);
+    if (list.length) out[k] = list;
+  }
+  return out;
 }
 
 function machineRef(raw: unknown, fallback: RunSettings["home"]): RunSettings["home"] {

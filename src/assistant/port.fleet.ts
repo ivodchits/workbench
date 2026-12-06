@@ -132,6 +132,8 @@ export function createFleetPort(
     gitHeads: (pid) => route(byProject(pid), "gitHeads", [pid], () => local.gitHeads(pid), REMOTE_BUNDLE_MS) as never,
     bundleBranch: (pid, b, have) => route(byProject(pid), "bundleBranch", [pid, b, have], () => local.bundleBranch(pid, b, have), REMOTE_BUNDLE_MS) as never,
     fetchBundle: (pid, bundle, into) => route(byProject(pid), "fetchBundle", [pid, bundle, into], () => local.fetchBundle(pid, bundle, into), REMOTE_BUNDLE_MS) as never,
+    clearSlot: (pid, slot, target, workers) =>
+      route(byProject(pid), "clearSlot", [pid, slot, target, workers], () => local.clearSlot(pid, slot, target, workers), REMOTE_BUNDLE_MS) as never,
     startSession: (id) => fire(bySession(id), "startSession", [id], () => local.startSession(id)),
     resumeSession: (id, sid) => route(bySession(id), "resumeSession", [id, sid], () => local.resumeSession(id, sid)) as never,
     answerChoice(id, choiceId, answer) {

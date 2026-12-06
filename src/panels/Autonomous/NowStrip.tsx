@@ -15,6 +15,7 @@ const LOOK: Record<NowTask["state"], { glyph: string; color: string }> = {
   running: { glyph: "●", color: "var(--wb-working)" },
   landing: { glyph: "⇣", color: "var(--wb-accent)" },
   blocked: { glyph: "‖", color: "var(--wb-needs)" },
+  waiting: { glyph: "◌", color: "var(--wb-needs)" },
 };
 
 /** The elapsed times move on this often. */

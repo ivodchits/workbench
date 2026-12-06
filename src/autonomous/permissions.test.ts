@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AnswerPort } from "./permissions";
 import type { ChoiceRef } from "../assistant/port";
 import { fakeRunBackend } from "./fakeBackend.test-util";
-import { ALLOW_ONCE, DENY, routePermission, startPermissionAnswers, workerOf } from "./permissions";
+import { ALLOW_ONCE, DENY, routePermission, startPermissionAnswers, startRemotePrompts, workerOf } from "./permissions";
 import { createRunStore } from "./store";
 
 const settle = async () => {
@@ -134,6 +134,46 @@ describe("a run worker's permission prompt", () => {
     expect(answered).toEqual([]);
     const posts = await store.posts(run.id, null, 20);
     expect(posts.some((p) => /answer it in the worker's terminal/.test(p.body))).toBe(true);
+    stop();
+  });
+});
+
+describe("a worker's permission prompt on another machine (AM6.5)", () => {
+  it("reaches the run's decision panel, once, and your answer goes back to it", async () => {
+    const { store, port, setChoice, answered, run } = await setup();
+    const there = await store.putTask({ runId: run.id, title: "the shader", source: "brief", state: "running", session: "lw1", slot: "s-1", machine: "L" });
+    const stop = startRemotePrompts(store, { ...port, listSessions: () => [{ id: "lw1", title: "shader worker" } as never] });
+    const answers = startPermissionAnswers(store, port);
+    await settle();
+    // Home's own go through the trust watcher there: only the laptop's here.
+    setChoice("w1", prompt("c-home"));
+    setChoice("lw1", prompt("c1"));
+    await settle();
+    setChoice("lw1", { ...prompt("c1") });
+    await settle();
+    const open = await store.decisions(run.id, true);
+    expect(open.map((d) => [d.kind, d.taskId, d.question, d.defaultOption])).toEqual([
+      ["permission", there.id, "shader worker asks permission: Bash: git push --force", null],
+    ]);
+    expect((await store.tasks(run.id)).find((t) => t.id === there.id)?.state).toBe("blocked");
+    await store.answer(open[0].id, ALLOW_ONCE);
+    await settle();
+    expect(answered).toEqual([["lw1", "c1", 1]]);
+    expect((await store.tasks(run.id)).find((t) => t.id === there.id)?.state).toBe("running");
+    stop();
+    answers();
+  });
+
+  it("isn't put twice after a restart", async () => {
+    const { store, port, setChoice, run } = await setup();
+    const there = await store.putTask({ runId: run.id, title: "the shader", source: "brief", state: "running", session: "lw1", slot: "s-1", machine: "L" });
+    setChoice("lw1", prompt("c1"));
+    await routePermission(store, { runId: run.id, taskId: there.id, task: "the shader" }, { id: "lw1", title: "w" }, prompt("c1"), null);
+    const stop = startRemotePrompts(store, { ...port, listSessions: () => [] });
+    await settle();
+    setChoice("lw1", prompt("c1"));
+    await settle();
+    expect(await store.decisions(run.id, true)).toHaveLength(1);
     stop();
   });
 });

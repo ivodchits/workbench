@@ -59,6 +59,7 @@ import {
   type WorktreeUse,
 } from "../state/worktree";
 import {
+  clearSlot as clearSlotAt,
   gitBranchBundle,
   gitFetchBundle,
   gitOriginUrl,
@@ -299,6 +300,11 @@ function show(i: Instance): void {
   activatePanel(i.id);
 }
 
+/** The sessions `startWorker` started here: a run's workers, this machine's runs'
+ *  or another machine's (AM6.5: those are its to put to you). */
+const runWorkerSessions = new Set<string>();
+export const isRunWorkerSession = (id: string) => runWorkerSessions.has(id);
+
 export const localPort: WorkbenchPort = {
   listProjects() {
     const { projects, groups } = getRegistry();
@@ -448,12 +454,39 @@ export const localPort: WorkbenchPort = {
       },
       background: true,
     });
+    runWorkerSessions.add(i.id);
     return { id: i.id, title: i.title, slot: made, message };
   },
   // A run's branches between machines (AM6.4).
   gitHeads: async (projectId) => gitRefHeads(localProject(projectId).rootPath),
   bundleBranch: async (projectId, branch, have) => gitBranchBundle(localProject(projectId).rootPath, branch, have),
   fetchBundle: async (projectId, bundle, into) => gitFetchBundle(localProject(projectId).rootPath, bundle, into),
+  // A run's slot when the run ends (AM6.5): its own workers' sessions there end
+  // first; anyone else's keeps it.
+  async clearSlot(projectId, slot, target, workers) {
+    const root = localProject(projectId).rootPath;
+    const baseDir = (await getPref("worktreeBasePath", "")).trim() || undefined;
+    const look = await clearSlotAt(root, slot, target, { baseDir, dryRun: true });
+    if (look.outcome !== "clear") return look;
+    const there = getRegistry().instances.filter((i) => sameDir(i.workingDir, look.path));
+    const other = there.find((i) => !workers.includes(i.id));
+    if (other) return { ...look, outcome: "kept", why: `"${other.title}" works there, and isn't one of the run's workers` };
+    for (const i of there) {
+      closeConsole(i.id);
+      release(i.id);
+      closeDiff(diffIdFor(i.id));
+      await deleteInstance(i.id);
+      forgetMandate(i.id);
+    }
+    if (there.length) await renumberInstances(projectId);
+    try {
+      return await clearSlotAt(root, slot, target, { baseDir });
+    } catch {
+      // A process that just ended can hold its folder for a moment (Windows).
+      await new Promise((r) => setTimeout(r, 2000));
+      return clearSlotAt(root, slot, target, { baseDir });
+    }
+  },
   startSession(id) {
     show(instance(id));
   },

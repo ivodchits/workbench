@@ -1,18 +1,21 @@
 // What a run is on right now (the "now" strip, AM4.3): every task a worker has in
 // hand, in the board's order, with what it's doing, for how long, where, and the
 // last thing posted about it; then a count of the rest. When no worker has a task,
-// a line says why (stopped, waiting on you, nothing queued). The desktop's run view
-// shows it under its header and the phone's under its own; both draw from this.
+// a line says why (stopped, waiting on you, nothing queued). A task waiting for its
+// machine (AM6.5) shows too: "waits for laptop". The desktop's run view shows it
+// under its header and the phone's under its own; both draw from this.
 
 import type { Decision, Post, Run, Task } from "../ipc/autonomous";
+import { runSettings } from "./settings";
 
 const firstLine = (text: string) => text.split("\n").find((l) => l.trim())?.trim() ?? "";
 
 export interface NowTask {
   id: string;
   title: string;
-  state: "running" | "blocked" | "landing";
-  /** What it's doing, in words: working, landing, waits on you, held. */
+  /** `waiting`: for its machine, which is off or went away (AM6.5). */
+  state: "running" | "blocked" | "landing" | "waiting";
+  /** What it's doing, in words: working, landing, waits on you, held, waits for laptop. */
   word: string;
   /** When its worker started on it. */
   since: number | null;
@@ -41,7 +44,7 @@ const REST: [Task["state"], string][] = [
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 export function nowView(
-  run: Pick<Run, "state">,
+  run: Pick<Run, "state"> & Partial<Pick<Run, "settings">>,
   tasks: readonly Task[],
   decisions: readonly Pick<Decision, "taskId">[],
   posts: readonly Pick<Post, "taskId" | "author" | "body">[],
@@ -55,21 +58,31 @@ export function nowView(
     const line = firstLine(p.body);
     if (line) lastOf.set(p.taskId, line);
   }
+  const away = runSettings(run.settings).away;
+  const where = (id: string) => machineName(id) ?? "another machine";
+  const word = (t: Task) => {
+    const a = away[t.id];
+    if (a && a.why !== "project") return `waits for ${where(a.machine)}`;
+    if (t.state === "landing") return "landing";
+    if (t.state === "running") return "working";
+    return waiting.has(t.id) ? "waits on you" : "held";
+  };
+  const shown = (t: Task) => ACTIVE.has(t.state) || (t.state === "queued" && !!away[t.id]);
   const live = tasks
-    .filter((t) => ACTIVE.has(t.state))
+    .filter(shown)
     .sort((a, b) => a.ord - b.ord)
     .map(
       (t): NowTask => ({
         id: t.id,
         title: t.title,
-        state: t.state as NowTask["state"],
-        word: t.state === "landing" ? "landing" : t.state === "running" ? "working" : waiting.has(t.id) ? "waits on you" : "held",
-        since: t.started,
-        machine: t.machine ? (machineName(t.machine) ?? "another machine") : null,
+        state: away[t.id] && away[t.id].why !== "project" ? "waiting" : t.state === "queued" ? "blocked" : (t.state as NowTask["state"]),
+        word: word(t),
+        since: away[t.id]?.why === "off" ? away[t.id].since : t.started,
+        machine: t.machine ? where(t.machine) : null,
         last: lastOf.get(t.id) ?? null,
       }),
     );
-  const rest = REST.map(([s, word]) => [tasks.filter((t) => t.state === s).length, word] as const)
+  const rest = REST.map(([s, word]) => [tasks.filter((t) => t.state === s && !shown(t)).length, word] as const)
     .filter(([n]) => n > 0)
     .map(([n, word]) => `${n} ${word}`)
     .join(" · ");

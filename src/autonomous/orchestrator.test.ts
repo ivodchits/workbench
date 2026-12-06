@@ -19,6 +19,7 @@ import { createOrchestrator, workerPrompt } from "./orchestrator";
 import { BATCH_MAX, BATCH_MS, createRunMeter, eventText, HEARTBEAT_MS, RETRY_MS } from "./pump";
 import { CARRY_ON, FINISH_GRACE_MS, LIMITS_POLL_MS } from "./scheduler";
 import { createRunStore } from "./store";
+import { NO_MACHINES, type RunMachines } from "./away";
 
 type Msg = Anthropic.Beta.BetaMessage;
 type Block = Msg["content"][number];
@@ -130,6 +131,8 @@ interface SetupOptions {
   attachments?: AttachmentHost;
   /** The quiet run goes on past its brief (the checkbox off). */
   beyond?: boolean;
+  /** The user's other machines (AM6.4, AM6.5). */
+  machines?: RunMachines;
 }
 
 async function setup(replies: Reply[], opts: SetupOptions = {}) {
@@ -200,6 +203,7 @@ async function setup(replies: Reply[], opts: SetupOptions = {}) {
     ...(opts.monthCapped && { monthCapped: async () => opts.monthCapped!() }),
     ...(opts.limits && { limits: async () => opts.limits!() }),
     ...(opts.attachments && { attachments: opts.attachments }),
+    ...(opts.machines && { machines: opts.machines }),
     onUsage: (cb) => {
       usage.add(cb);
       return () => usage.delete(cb);
@@ -1178,6 +1182,29 @@ describe("keeping busy (AM5.2)", () => {
     expect(s.sent).toHaveLength(0);
   });
 
+  it("skips a task whose machine is off: it waits for it, and the next in the queue starts (AM6.5)", async () => {
+    const machines: RunMachines = {
+      ...NO_MACHINES,
+      home: () => ({ id: "D", name: "desktop" }),
+      name: (id) => (id === "L" ? "laptop" : null),
+      members: () => [{ id: "L", name: "laptop", online: false, canWake: false, projects: null }],
+    };
+    const s = await setup([], { quiet: true, machines });
+    const tick = ticker(s);
+    const runId = s.run!.id;
+    const shader = await s.store.putTask({ runId, title: "Shader", source: "brief", machine: "L" });
+    const fade = await s.store.putTask({ runId, title: "Menu fade", source: "brief" });
+    await flush();
+    await tick(30_000);
+    await tick(30_000);
+    expect((await taskOf(s.store, runId, shader.id)).state).toBe("queued");
+    expect((await taskOf(s.store, runId, fade.id)).state).toBe("running");
+    const posts = (await s.store.posts(runId, null, 20)).map((p) => p.body);
+    expect(posts).toContain('"Shader" waits for laptop, which is off. It starts when laptop connects; the next task goes meanwhile.');
+    expect(posts).toContain('No worker was busy for a minute: started "Menu fade", next in the queue.');
+    expect(posts.some((p) => p.includes("didn't start"))).toBe(false);
+  });
+
   it("past its brief, asks the orchestrator for more work when nothing is busy or queued for a minute", async () => {
     const s = await setup([say("Queuing the plan's next step.")], { quiet: true, beyond: true });
     const tick = ticker(s);
@@ -1243,7 +1270,10 @@ describe("keeping busy (AM5.2)", () => {
     await flush();
     expect(eventOf(s.sent[0].params)).toContain("Every task of the brief is over");
     expect(s.store.run(runId)!.state).toBe("off");
-    expect(s.files.get(`${runId}/report.md`)).toBe(`The timer landed; the fade failed its tests.\n\nWhere the work that didn't land is (nothing was deleted):\n- "Menu fade" (failed): its work is on agent/${runId}-f in slot game-slot-2.\n`);
+    // Then the cleanup's own section (AM6.5).
+    const [written, cleanup] = s.files.get(`${runId}/report.md`)!.split("\n\n## Cleanup\n\n");
+    expect(`${written}\n`).toBe(`The timer landed; the fade failed its tests.\n\nWhere the work that didn't land is (nothing was deleted):\n- "Menu fade" (failed): its work is on agent/${runId}-f in slot game-slot-2.\n`);
+    expect(cleanup).toContain("No branch was deleted");
     // Workbench didn't write one of its own.
     expect((await s.store.posts(runId, null, 30)).filter((p) => p.kind === "report").map((p) => p.author)).toEqual(["orchestrator"]);
   });
@@ -1326,7 +1356,7 @@ describe("keeping busy (AM5.2)", () => {
     expect(s.autopilot.pilots.get("w1")!.state).toBe("stopped");
     expect(s.port.calls.filter((c) => c.name === "interruptSession").map((c) => c.args[0])).toEqual(["w1"]);
     expect(s.port.calls.some((c) => c.name === "stopSession")).toBe(false);
-    expect(s.files.get(`${runId}/report.md`)).toBe(
+    expect(`${s.files.get(`${runId}/report.md`)!.split("\n\n## Cleanup")[0]}\n`).toBe(
       'The run is over: you turned it off. Workbench wrote this report.\n\nNothing landed.\n\nNot landed (1); nothing was deleted:\n- "Lobby timer" (running): its work is on agent/x in slot game-slot-1.\n',
     );
   });

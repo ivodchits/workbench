@@ -42,6 +42,8 @@ export interface FakePortData {
   /** Each project's branches and their commits (AM6.4's bundles); `main` is its
    *  checkout's branch. */
   branches?: Record<string, Record<string, string>>;
+  /** Slots kept at a run's end, by `project/slot`, with why (AM6.5). */
+  keptSlots?: Record<string, string>;
   sessions?: SessionRef[];
   /** Transcript lines per session id, paged `pageLines` at a time. */
   transcripts?: Record<string, string[]>;
@@ -294,6 +296,11 @@ export function fakePort(data: FakePortData = {}): FakePort {
       record("fetchBundle", projectId, bundle, into);
       ((data.branches ??= {})[projectId] ??= {})[into] = bundle.sha;
       return bundle.sha;
+    },
+    async clearSlot(projectId, slot, target, workers) {
+      record("clearSlot", projectId, slot, target, workers);
+      const kept = data.keptSlots?.[`${projectId}/${slot}`];
+      return { path: `${projectId}/${slot}`, outcome: kept ? "kept" : "removed", branch: null, why: kept ?? "" };
     },
     startSession(id) {
       sessionOf(id);

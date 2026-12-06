@@ -29,7 +29,8 @@ import { z } from "zod";
 import { readPlainText } from "../../transcript/plainText";
 import type { GrepHit } from "../../ipc/git";
 import type { Decision, Post, Run, Task } from "../../ipc/autonomous";
-import { CORRECTION_MAX, STANDING_MAX, type RunSettings } from "../../autonomous/settings";
+import { CORRECTION_MAX, STANDING_MAX, type Away, type RunSettings } from "../../autonomous/settings";
+import { isWaits } from "../../autonomous/offline";
 import { BUSY_STATES, chosenMax, REPORT, workLeft, YOURS } from "../../autonomous/scheduler";
 import {
   barRefusal,
@@ -170,7 +171,7 @@ async function machineSaid(host: RunHost, run: Run, said: string): Promise<Machi
 
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
-const taskLine = (t: Task, machines: RunMachines = NO_MACHINES) => ({
+const taskLine = (t: Task, machines: RunMachines = NO_MACHINES, away?: Away) => ({
   id: t.id,
   title: t.title,
   state: t.state,
@@ -182,6 +183,9 @@ const taskLine = (t: Task, machines: RunMachines = NO_MACHINES) => ({
   ...(t.slot && { slot: t.slot }),
   ...(t.branch && { branch: t.branch }),
   ...(t.machine && { machine: machineLabel(machines, t.machine) }),
+  // AM6.5: it waits for its machine (off, or gone mid-task), or for the user to say
+  // where it runs (that machine hasn't the project); either way it's skipped.
+  ...(away && { waits: away.why === "project" ? "its machine doesn't have the project: the user decides where it runs" : away.why === "gone" ? "its machine went away mid-task" : "its machine is off" }),
 });
 
 const decisionLine = (d: Decision, now: number) => ({
@@ -246,9 +250,9 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
           target: settings.target,
           // Home first; a task runs at home unless the user names another (AM6.4).
           ...(settings.home && { home: settings.home.name }),
-          machines: machinesFor(machines, projectOf(host, run)).map((m) => (m.home ? `${m.name} (home)` : m.name)),
+          machines: machinesFor(machines, projectOf(host, run)).map((m) => (m.home ? `${m.name} (home)` : m.off ? `${m.name} (off)` : m.name)),
         },
-        board: tasks.map((t) => taskLine(t, machines)),
+        board: tasks.map((t) => taskLine(t, machines, host.store.settings(run.id).away[t.id])),
         workers: tasks
           .filter((t) => t.session && !FINISHED.has(t.state))
           .map((t) => ({ task: t.id, session: t.session, phase: sessions.find((s) => s.id === t.session)?.phase ?? "gone", shepherd: host.autopilot.get(t.session!)?.state ?? "none" })),
@@ -392,7 +396,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
   const startWorker = defineTool({
     name: "start_worker",
     description:
-      "Start a queued task: a worker session in a free slot of the project (a worktree of its own, on a new branch from the target), with a shepherd that keeps it going until its plan is done. Steps, when given, are its plan (else the task is one step, or its plan_path is used). Refused when the run is at its ceiling, or a resource it needs is in use.",
+      "Start a queued task: a worker session in a free slot of the project (a worktree of its own, on a new branch from the target), with a shepherd that keeps it going until its plan is done. Steps, when given, are its plan (else the task is one step, or its plan_path is used). Refused when the run is at its ceiling, or a resource it needs is in use. A task whose machine is off waits for it instead (woken when it can be): it starts when that machine connects, and the result says so (waits); start the next task meanwhile.",
     schema: z.object({
       task_id: taskId,
       steps: z
@@ -406,8 +410,14 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     async run({ task_id, steps }, ctx) {
       const run = runOf(host, ctx.threadId);
       if (run.state !== "running") throw new Error(`the run is ${run.state === "paused" ? "stopped" : run.state}: nothing new starts`);
-      const { task, message } = await host.startWorker(run.id, task_id, steps?.length ? steps : null);
-      return { task: task.id, session: task.session, slot: task.slot, branch: task.branch, ...(message && { problem: message }) };
+      try {
+        const { task, message } = await host.startWorker(run.id, task_id, steps?.length ? steps : null);
+        return { task: task.id, session: task.session, slot: task.slot, branch: task.branch, ...(message && { problem: message }) };
+      } catch (e) {
+        // Its machine is off, or hasn't the project (AM6.5): it waits, posted already.
+        if (isWaits(e)) return { task: task_id, waits: e.message };
+        throw e;
+      }
     },
   });
 

@@ -69,9 +69,14 @@ export function createFleetHub(deps: {
   events: (name: PortEvent, args: unknown[]) => void;
   /** A machine's host said hello: it's connected to this one (F3.2). */
   connected?: (id: string) => void;
+  /** A machine's Workbench is here, its projects and sessions with it (its first
+   *  state after its hello), or its link went (AM6.5). */
+  workbench?: (id: string, up: boolean) => void;
 }): FleetHub {
   const pc = new Map<string, HostConn>();
   const ports = new Map<string, RemotePort>();
+  /** The machines whose Workbench has sent its state since its hello. */
+  const stated = new Set<string>();
   const drawers = new Map<string, () => void>();
   let endpoint: DuckEndpoint | null = null;
   const out = (to: string, e: Envelope) => deps.send(to, JSON.stringify(e));
@@ -110,17 +115,24 @@ export function createFleetHub(deps: {
       const msg = e.msg as PortUp;
       if (msg.type === "port.hello") {
         ports.get(from)?.close();
+        stated.delete(from);
         ports.set(from, createRemotePort(from, msg.name, (down) => out(from, { ch: "workbench", msg: down }), deps.events));
       }
       ports.get(from)?.receive(msg);
+      if (msg.type === "port.state" && ports.has(from) && !stated.has(from)) {
+        stated.add(from);
+        deps.workbench?.(from, true);
+      }
     },
     gone(id) {
+      const was = stated.delete(id);
       drawers.get(id)?.();
       drawers.delete(id);
       pc.get(id)?.close();
       pc.delete(id);
       ports.get(id)?.close();
       ports.delete(id);
+      if (was) deps.workbench?.(id, false);
     },
     ports: () => [...ports.values()],
   };

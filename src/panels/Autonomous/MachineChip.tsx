@@ -59,7 +59,8 @@ export default function MachineChip({ runId, task, readOnly }: { runId: string; 
               }}
             >
               {c.current ? `✓ ${c.name}` : c.name}
-              <span>{c.home ? "home: where the run lives" : "has the project"}</span>
+              {c.off && <span style={{ color: "var(--wb-needs)" }}> · off</span>}
+              <span>{c.home ? "home: where the run lives" : c.off ? "off now: the task waits for it (woken when it can be)" : "has the project"}</span>
             </button>
           ))}
         </div>

@@ -160,6 +160,9 @@ async function start(deps: WorkerDeps, runId: string, taskId: string, opts: Star
   // The run's slots (home's), and the branch its tasks land on (where the first started).
   const patch: Partial<RunSettings> = {};
   if (!place.machine && !settings.slots.includes(slot)) patch.slots = [...settings.slots, slot];
+  // Another machine's, for the cleanup there when the run ends (AM6.5).
+  const awaySlots = place.machine ? (settings.slotsAway[place.machine.id] ?? []) : [];
+  if (place.machine && !awaySlots.includes(slot)) patch.slotsAway = { ...settings.slotsAway, [place.machine.id]: [...awaySlots, slot] };
   if (!settings.target) patch.target = place.machine ? target : made.slot.base;
   if (Object.keys(patch).length) await store.setSettings(runId, patch);
   const on = place.machine ? ` on ${place.machine.name}` : "";

@@ -41,6 +41,7 @@ const KIND_WORD: Record<Decision["kind"], string> = {
   overrule_followup: "after an overrule",
   permission: "permission",
   landing: "landing",
+  machine: "a machine",
 };
 
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });

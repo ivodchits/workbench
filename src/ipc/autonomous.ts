@@ -9,7 +9,7 @@ export type RunState = "running" | "paused" | "finishing" | "off";
 export type RunAction = "stop" | "continue" | "finish" | "off";
 export type TaskState = "queued" | "running" | "blocked" | "landing" | "landed" | "dropped" | "failed";
 export type TaskSource = "brief" | "plan" | "user" | "proposal" | "improvement";
-export type DecisionKind = "worker_question" | "ask" | "next_task" | "overrule_followup" | "permission" | "landing";
+export type DecisionKind = "worker_question" | "ask" | "next_task" | "overrule_followup" | "permission" | "landing" | "machine";
 export type DecisionState = "open" | "answered" | "defaulted" | "withdrawn";
 export type Author = "you" | "orchestrator" | "system";
 

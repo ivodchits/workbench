@@ -117,6 +117,23 @@ export interface BranchBundle {
   data: string | null;
 }
 
+/** What became of a run's slot at its end (autonomous plan AM6.5). */
+export interface SlotClear {
+  path: string;
+  /** `clear`: a dry run's "it would go". */
+  outcome: "removed" | "clear" | "kept" | "absent";
+  branch: string | null;
+  /** Why it was kept. */
+  why: string;
+}
+
+/** Remove a run's slot `name` (under `baseDir`, else the default worktree area)
+ *  only when it's clean and everything it has out is in `target`; else it's kept,
+ *  saying why. No branch is deleted. */
+export function clearSlot(repoRoot: string, name: string, target: string, opts: { baseDir?: string; dryRun?: boolean } = {}): Promise<SlotClear> {
+  return invoke("clear_slot", { repoRoot, baseDir: opts.baseDir ?? null, name, target, dryRun: opts.dryRun ?? false });
+}
+
 /** The commits the repo's branches and remote branches point at. */
 export function gitRefHeads(repoRoot: string): Promise<string[]> {
   return invoke("git_ref_heads", { repoRoot });

@@ -25,8 +25,8 @@ describe("a task's machine chip", () => {
       label: "@desktop",
       away: false,
       menu: [
-        { id: "", name: "desktop", home: true, current: true },
-        { id: "L", name: "laptop", home: false, current: false },
+        { id: "", name: "desktop", home: true, off: false, current: true },
+        { id: "L", name: "laptop", home: false, off: false, current: false },
       ],
     });
     expect(machineChip({ machine: "L", state: "running" }, TWO, false)).toEqual({ label: "@laptop", away: true, menu: null });

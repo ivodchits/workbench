@@ -69,6 +69,8 @@ export const IMMEDIATE = new Set([
   "landing_failed",
   "task_unlanded",
   "permission",
+  "machine_offline",
+  "machine_online",
   "answer_undelivered",
   "brief_done",
   "idle",
@@ -225,6 +227,17 @@ ${fence(reviews.bar, "improvement_bar")}
       return `[${at}] ${task}: landing failed twice (${cut(str(d.why), 600)}); it's a decision for the user now.`;
     case "task_unlanded":
       return `[${at}] ${task}: the user left it unlanded; its work stays on ${str(d.branch)} in slot ${str(d.slot)}${d.machine ? ` on ${str(d.machine)}` : ""}.`;
+    case "machine_offline": {
+      const ids = Array.isArray(d.tasks) ? (d.tasks as unknown[]).map(str) : [];
+      const names = ids.map((id) => tasks.find((x) => x.id === id)?.title ?? id).map((n) => `"${n}"`);
+      return `[${at}] ${str(d.machine)} went away with ${names.join(", ") || "a task"} in progress. Each waits for it, blocked, its work on its branch there; it carries on when ${str(d.machine)} is back. After 30 minutes the user is asked whether to wait, run it here or drop it. Start other work meanwhile; don't restart these yourself unless the user says so.`;
+    }
+    case "machine_online": {
+      const list = (v: unknown) => (Array.isArray(v) ? (v as unknown[]).map(str).map((id) => `"${tasks.find((x) => x.id === id)?.title ?? id}"`) : []);
+      const starting = list(d.starting);
+      const back = list(d.back);
+      return `[${at}] ${str(d.machine)} connected.${starting.length ? ` Waiting for it: ${starting.join(", ")}; Workbench starts ${starting.length === 1 ? "it" : "them"} there now.` : ""}${back.length ? ` Back with it: ${back.join(", ")}, carrying on once ${back.length === 1 ? "its session shows" : "their sessions show"} again.` : ""}`;
+    }
     case "task_machine":
       return `[${at}] ${task}: the user moved it ${d.machine ? `to ${str(d.machine)}` : "back home"} from its machine menu; it starts there.`;
     case "worker_started":

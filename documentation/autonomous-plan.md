@@ -1668,6 +1668,90 @@ unless changed.
     laptop, keeps the one with unlanded work and lists it, and a laptop that was off
     is cleaned when it connects (tests on scratch repos and fake machines).
   - **Live test owed:** the same run with the laptop off: woken, or waited for.
+- **Built (2026-12-06):**
+  - **The machines** (`away.ts`): `RunMachines` also lists the members that are off
+    (`members()`: whether each can be woken, and the projects it last showed),
+    wakes one (`wake`, the fleet's F4.1 packet), and says when one comes and goes
+    (`onChange`). The hub announces a machine's Workbench once its first state is
+    in, its projects with it, and again when its link goes (`fleetHosts.ts`'s
+    `workbench`), so a waiting task never starts before the laptop's projects are
+    known.
+  - **Waiting** (`offline.ts`, `startMachineWatch`), kept in the run's settings
+    (`away`, by task: which machine, off / gone / project, since when, the decision
+    asked, whether its shepherd was held), so a restart loses nothing:
+    - **Off when it's to start:** every start goes through `beforeStart` first.
+      A machine that can be woken is woken; either way the task waits, posted
+      once ("waits for laptop, which is off"), and the start throws `Waits`.
+      `cantStart` skips a waiting task, so the scheduler's next pick and the
+      one-minute rule go to the next task; `start_worker` returns `waits`
+      instead of an error. When the machine connects, the task starts there
+      (`machine_online` tells the orchestrator).
+    - **Gone mid-task:** its running tasks are blocked and their shepherds held,
+      posted with where the work is; `machine_offline` tells the orchestrator. The
+      prompt sweeps and unblocks leave that task's decisions alone meanwhile
+      (`goneAway`). When it's back and the worker's session shows up again
+      (looked for over a minute), the task runs on and its shepherd goes on;
+      a session that didn't come back is posted, and the orchestrator hears
+      `worker_stopped`.
+    - **30 minutes on**, a `machine` decision (new kind): wait (the default, with
+      no timer), run it here, or drop it. "Run it here" starts it at home; for a
+      task that had started, afresh, with the post saying where its partial work
+      waits on the other machine.
+    - **No project there:** a decision with no default: here, each connected
+      machine that has it ("on server"), or drop it. Asked once; no 30-minute
+      question on top.
+    - Moving the task, or it ending some other way, ends its wait and withdraws
+      its question.
+  - **Permission prompts there:** the laptop knows the sessions it started for a
+    run elsewhere (`isRunWorkerSession`), and its trust watcher leaves their
+    prompts alone. The main puts them to the run (`startRemotePrompts`), once each,
+    as at home: a `permission` decision with no default, the task blocked. Your
+    answer goes back over the fleet's port.
+  - **Shown:** the now strip (desktop and phone) lists a task waiting for its
+    machine, "◌ waits for laptop", timed from when it began to wait; a gone one too.
+    The chip's menu lists the machines that are off, marked "off" (never one that
+    last showed no such project), and moving a task to one is posted as a wait.
+    `run_state` marks the waiting tasks and the machines that are off; the
+    orchestrator's prompt says a task on a machine that's off waits, and never
+    runs at home on its own.
+  - **Cleanup** (`cleanup.ts`, `cleanUpRun`): after Turn Off's report, every slot
+    the run used (home's, and other machines' in the new `slotsAway`) goes through
+    `clear_slot` (Rust): removed only when it's one of the repo's linked worktrees,
+    clean, not mid-rebase, and every commit it has out is in the run's target (on
+    another machine, home's target is sent there first as `agent/<run>-home` so it
+    can tell). Its folder goes the link-safe way, then `git worktree prune`; no
+    branch is deleted. The port's `clearSlot` ends the run's own workers' sessions
+    there first; anyone else's session keeps the slot, as does another run's task.
+    A machine that's off is owed (`settings.cleanup`) and cleaned when it next
+    connects. What was removed and kept is posted and added to the report under
+    "Cleanup".
+  - **Checked by tests:**
+    - Rust, on a scratch repo: a landed slot is removed with its branch kept, a slot
+      with an unlanded commit and a dirty one are kept saying why, a dry run deletes
+      nothing, an unknown target can't be told, and the project's own folder is
+      never a slot.
+    - With a fake clock and fake connects: a wakeable laptop is woken and the task
+      starts once it connects; one that's off makes the task wait (posted once),
+      the next task is picked, and it starts on connect; at 30 minutes you're
+      asked once, and "run it here" starts it at home; "drop it"; moving it ends
+      the wait. Through the whole orchestrator, the one-minute rule skips the
+      waiting task and starts the next, with no "didn't start".
+    - Gone mid-task: blocked, shepherd held, posted, `machine_offline`; back with
+      its session, it runs on; at 30 minutes "run it here" starts afresh at home
+      and says where the partial work is; a session that didn't come back is
+      posted and told.
+    - No project: nothing starts, no default, here / another machine / drop, asked
+      once, and the menu never offers it (on or off).
+    - A prompt on the laptop reaches the decision panel once, even after a
+      restart, and your answer reaches it.
+    - Cleanup: home's clean slot removed, the unlanded one kept and listed, the
+      laptop that was off owed and cleaned on connect against home's target sent
+      there, a later run's slot left alone; the report's section.
+    - The hub's up and down; the orchestrator's words for both events; the now
+      strip's waiting tasks.
+  - **Live test owed:** the same run with the laptop off: woken, or waited for; the
+    laptop's Wi-Fi turned off mid-task and back; a permission prompt on the laptop;
+    a run turned off with slots on both machines. They need both machines.
 
 ### Step AM6.6 — Everywhere, per machine
 - **Goal:** Every surface knows where a task runs.
@@ -1742,7 +1826,7 @@ unless changed.
 - [x] AM6.2 The phone (live test owed: the phone against a real run; the machine menu moved to AM6.4)
 - [x] AM6.3 Duck knows (live test owed: Duck's drawer against a real run; the task's machine moved to AM6.4)
 - [x] AM6.4 Tasks on other machines (live test owed: a real run with one task on the laptop; off machines moved to AM6.5, the surfaces to AM6.6)
-- [ ] AM6.5 Machines that are off
+- [x] AM6.5 Machines that are off (live test owed: the laptop off, gone mid-task and back, a prompt there, the cleanup on both machines)
 - [ ] AM6.6 Everywhere, per machine
 - [ ] AM7.1 A first run on a small project
 - [ ] AM7.2 Normal autonomy on Workbench, and 3.0.0

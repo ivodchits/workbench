@@ -94,7 +94,7 @@ import { Reader, type ReaderView, type ReadPosition, type Voice } from "./reader
 import { listenJob, type ListenRequest } from "./listen";
 import { AloudAsks, Announcer, headline, newsAloud, type Level, type SpeakReplies } from "./announce";
 import { getPresence } from "../ipc/presence";
-import { localPort } from "./port.local";
+import { isRunWorkerSession, localPort } from "./port.local";
 import {
   USER_SOURCES,
   createLocalTransport,
@@ -121,7 +121,7 @@ import { createHousekeeping, type GitLane, type Housekeeping } from "./housekeep
 import { backupCreate, backupPush, backupStatus, branchReview, housekeep, routineDelete, routineList, routinePut } from "../ipc/routines";
 import { createCoreHost } from "./core";
 import { createRunStore, ipcRunBackend, type RunStore } from "../autonomous/store";
-import { routePermission, startPermissionAnswers, workerOf } from "../autonomous/permissions";
+import { isOwnWorker, routePermission, startPermissionAnswers, startRemotePrompts, workerOf } from "../autonomous/permissions";
 import { createShepherdSink, routeWorkerMedia } from "../autonomous/shepherd";
 import { createLander } from "../autonomous/landing";
 import { autoFileAppend, autoFileList, autoFileRead, autoFileWrite } from "../ipc/autonomous";
@@ -141,6 +141,7 @@ import { createRegistry, toolsOn } from "./tools/registry";
 import { connectLocal, createHosts, type MachineRef } from "./hosts";
 import { createFleetHub, runFleetLink, serveFleet } from "./fleetHosts";
 import { createFleetPort, type FleetPort } from "./port.fleet";
+import type { ProjectRef } from "./port";
 import { createSwappableEndpoint, createSwitchTransport, type SwappableEndpoint, type SwitchTransport } from "./switchTransport";
 import { createScope, unlisten, type Scope } from "./scope";
 import { createFleetTools, type FleetTools } from "./fleet";
@@ -1093,6 +1094,8 @@ async function startShell(): Promise<Shell> {
   // Projects' git remotes (F3.2), to tell the same project on two machines.
   const gitRemotes = createRemotes(gitOriginUrl);
   let fleetPort: FleetPort | null = null;
+  /** Who hears a machine's Workbench come and go (autonomous runs, AM6.5). */
+  const machineSubs = new Set<(id: string, up: boolean) => void>();
   const hub = createFleetHub({
     hosts,
     send: hostSend,
@@ -1100,16 +1103,44 @@ async function startShell(): Promise<Shell> {
     connected: (id) => {
       if (duckHere) void fleetTools.connected(id);
     },
+    workbench: (id, up) => machineSubs.forEach((cb) => cb(id, up)),
   });
   const port = createFleetPort(localPort, () => self?.name ?? "this computer", () => hub.ports(), gitRemotes);
   fleetPort = port;
   // The user's machines for autonomous runs (AM6.4): a run lives here, at Duck's
   // main, and a task the user puts on another machine starts there.
+  // AM6.5: the members that are off too (with the projects they last showed),
+  // waking one, and each coming and going.
   let members: { id: string; name: string }[] = [];
+  const lastProjects = new Map<string, ProjectRef[]>();
+  const connectedNow = () => {
+    const on = port.machines();
+    for (const m of on) lastProjects.set(m.id, m.projects);
+    return on;
+  };
   const runMachines: RunMachines = {
     home: () => self,
-    connected: () => port.machines(),
+    connected: connectedNow,
     name: (id) => port.machines().find((m) => m.id === id)?.name ?? members.find((m) => m.id === id)?.name ?? null,
+    members: () => {
+      const on = connectedNow();
+      return fleetTools
+        .machines()
+        .filter((m) => !m.here)
+        .map((m) => {
+          const c = on.find((x) => x.id === m.id);
+          return { id: m.id, name: m.name, online: !!c, canWake: m.canWake, projects: c?.projects ?? lastProjects.get(m.id) ?? null };
+        });
+    },
+    wake: async (id) => {
+      const m = fleetTools.machines().find((x) => x.id === id);
+      if (!m) throw new Error("that machine isn't one of the fleet's");
+      return fleetTools.wake(m, new AbortController().signal);
+    },
+    onChange: (cb) => {
+      machineSubs.add(cb);
+      return () => void machineSubs.delete(cb);
+    },
   };
   const fleetLink = runFleetLink({
     status: () => fleetStatus().catch(() => null),
@@ -1776,7 +1807,12 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
         notice: trustNotice,
         // A run's worker's prompts go to its run, never answered here (AM2.1).
         runs: {
-          workerOf: (id) => workerOf(runStore, id),
+          // A worker started here for a run on another machine: that machine's.
+          workerOf: async (id) => {
+            const w = await workerOf(runStore, id);
+            if (w || !isRunWorkerSession(id)) return w;
+            return (await isOwnWorker(runStore, id)) ? null : { task: "", elsewhere: true };
+          },
           route: async (id, choice, assessment) => {
             const worker = await workerOf(runStore, id);
             const session = localPort.listSessions().find((x) => x.id === id);
@@ -1953,6 +1989,8 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
   await runStore.load().catch((e: unknown) => console.error("duck: autonomous runs didn't load", e));
   // Your answers to run workers' permission prompts reach the prompts (AM2.1).
   scope.add(startPermissionAnswers(runStore, d.fleetPort));
+  // A worker's permission prompt on another machine comes to its run here (AM6.5).
+  scope.add(startRemotePrompts(runStore, d.fleetPort));
   // Each worker's transcript is kept on its run, for its history (AM6.1).
   scope.add(recordTranscripts(runStore, (id) => d.fleetPort.listSessions().find((x) => x.id === id)?.transcript ?? null));
   // Every new decision is pushed to the phones (AM6.2, settled decision 6).

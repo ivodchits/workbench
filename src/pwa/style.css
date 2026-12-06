@@ -616,7 +616,7 @@ body.offline #list .card .state .phase::after { content: " · cached"; color: va
 #auto-now .word { white-space: nowrap; }
 #auto-now .word.running { color: var(--done); }
 #auto-now .word.landing { color: var(--accent); }
-#auto-now .word.blocked { color: var(--needs); }
+#auto-now .word.blocked, #auto-now .word.waiting { color: var(--needs); }
 #auto-now .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #auto-now .for, #auto-now .rest, #auto-now .last { color: var(--dim); white-space: nowrap; }
 #auto-now .last { overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; padding-left: 12px; }

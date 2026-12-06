@@ -19,6 +19,7 @@
 import type { AutopilotManager } from "../assistant/autopilot";
 import type { WorkbenchPort } from "../assistant/port";
 import type { Decision, Run, Task } from "../ipc/autonomous";
+import { goneAway, isWaits } from "./offline";
 import type { RunStore } from "./store";
 
 /** The three answers to a next-task follow-up. */
@@ -124,7 +125,8 @@ export function startDecisionKeeper(deps: KeeperDeps): () => void {
   }
 
   async function unblock(d: Pick<Decision, "runId" | "taskId">) {
-    if (!d.taskId) return;
+    // Its machine went away: it waits for that, whatever else (AM6.5).
+    if (!d.taskId || goneAway(store, d.runId, d.taskId)) return;
     const t = (await store.tasks(d.runId)).find((x) => x.id === d.taskId);
     if (t?.state === "blocked") await store.putTask({ ...t, state: "running" });
   }
@@ -152,6 +154,8 @@ export function startDecisionKeeper(deps: KeeperDeps): () => void {
   /** Withdraw the worker questions whose prompt closed some other way. */
   const sweep = () => {
     for (const [id, { decision, origin }] of prompts) {
+      // Its machine went away with the prompt: it's still open there (AM6.5).
+      if (goneAway(store, decision.runId, decision.taskId)) continue;
       const c = port.choiceOf(origin.instanceId);
       if (c && c.id === origin.choiceId && !c.sent) continue;
       prompts.delete(id);
@@ -203,7 +207,8 @@ export function startDecisionKeeper(deps: KeeperDeps): () => void {
     try {
       await deps.startWorker(d.runId, t.id);
     } catch (e) {
-      await failed(d, `"${t.title}" didn't start: ${why(e)}`);
+      // It waits for its machine (posted already).
+      if (!isWaits(e)) await failed(d, `"${t.title}" didn't start: ${why(e)}`);
     }
   }
 

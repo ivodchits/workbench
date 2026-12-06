@@ -7,6 +7,8 @@ import type { Task } from "../../ipc/autonomous";
 
 export interface MachineChoice extends MachineRef {
   home: boolean;
+  /** Not connected now: a task put there waits for it (AM6.5). */
+  off: boolean;
   /** Where the task is now. */
   current: boolean;
 }
@@ -30,6 +32,6 @@ export function machineChip(task: Pick<Task, "machine" | "state">, view: Machine
   return {
     label: `@${name}`,
     away: !!at,
-    menu: movable ? choices.map((c) => ({ ...c, current: c.id === at })) : null,
+    menu: movable ? choices.map((c) => ({ ...c, off: !!c.off, current: c.id === at })) : null,
   };
 }

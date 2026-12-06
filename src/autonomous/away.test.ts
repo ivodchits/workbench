@@ -35,6 +35,9 @@ function fleet(opts: { laptopProjects?: ProjectRef[]; laptopOn?: boolean } = {})
     home: () => ({ id: "D", name: "desktop" }),
     connected: () => (on ? [{ id: "L", name: "laptop", projects: laptop.listProjects() }] : []),
     name: (id) => (id === "L" ? "laptop" : id === "D" ? "desktop" : null),
+    members: () => [{ id: "L", name: "laptop", online: on, canWake: false, projects: on ? laptop.listProjects() : null }],
+    wake: () => Promise.reject(new Error("no waking here")),
+    onChange: () => () => {},
   };
   const of = (pid: string): FakePort => (laptop.listProjects().some((p) => p.id === pid) ? laptop : home);
   const bySession = (id: string): FakePort => (laptop.listSessions().some((s) => s.id === id) ? laptop : home);
@@ -86,7 +89,9 @@ describe("the run's project on another machine", () => {
     expect(findMachine(machines, "L")).toEqual({ id: "L", name: "laptop" });
     expect(findMachine(machines, "home")).toBeNull();
     expect(findMachine(machines, "desktop")).toBeNull();
-    expect(() => findMachine(machines, "tablet")).toThrow('no machine "tablet" is connected; the user\'s other machines now: laptop');
+    expect(() => findMachine(machines, "tablet")).toThrow('no machine "tablet" is one of the user\'s; their other machines: laptop');
+    // One that's off counts (AM6.5): its task waits for it.
+    expect(findMachine(fleet({ laptopOn: false }).machines, "laptop")).toEqual({ id: "L", name: "laptop" });
   });
 });
 
@@ -272,7 +277,7 @@ describe("moving a task", () => {
     ]);
   });
 
-  it("never moves a started task, nor to a machine without the project or one that's off", async () => {
+  it("never moves a started task, nor to a machine without the project; one that's off, the task waits for", async () => {
     const bare = fleet({ laptopProjects: [project({ id: "x", name: "Notes" })] });
     const { store, run } = await setupRun();
     const t = await store.putTask({ runId: run.id, title: "The shader task", source: "brief" });
@@ -280,9 +285,18 @@ describe("moving a task", () => {
     await expect(moveTask(deps(bare.machines), run.id, t.id, "L")).rejects.toThrow("Laptop doesn't have the project Game.");
     // The menu never offers it.
     expect(machinesView(bare.machines, HOME, []).choices.map((c) => c.name)).toEqual(["desktop"]);
+    // Off (AM6.5): offered, marked off, and the move is posted as a wait.
     const off = fleet({ laptopOn: false });
-    await expect(moveTask(deps(off.machines), run.id, t.id, "L")).rejects.toThrow("Laptop isn't connected.");
-    await store.putTask({ id: t.id, runId: run.id, title: t.title, source: t.source, state: "running" });
+    expect(machinesView(off.machines, HOME, []).choices).toEqual([
+      { id: "", name: "desktop", home: true },
+      { id: "L", name: "laptop", home: false, off: true },
+    ]);
+    expect((await moveTask(deps(off.machines), run.id, t.id, "L")).machine).toBe("L");
+    expect((await store.posts(run.id, null, 10)).slice(-1)[0]?.body).toBe('You moved "The shader task" to laptop, which is off: it waits for it.');
+    // Off, but it last showed no such project: never offered.
+    const offBare: RunMachines = { ...off.machines, members: () => [{ id: "L", name: "laptop", online: false, canWake: true, projects: [project({ id: "x", name: "Notes" })] }] };
+    expect(machinesView(offBare, HOME, []).choices.map((c) => c.name)).toEqual(["desktop"]);
+    await store.putTask({ id: t.id, runId: run.id, title: t.title, source: t.source, state: "running", machine: null });
     expect(cantMove({ ...t, state: "running" }, null, fleet().machines, HOME)).toMatch(/only a task that hasn't started can move/);
     await expect(moveTask(deps(fleet().machines), run.id, t.id, "L")).rejects.toThrow(/is running: only a task that hasn't started/);
   });
