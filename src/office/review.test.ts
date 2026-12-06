@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { Link } from "./net";
 import { createSitting, reviewClient, runOn, whenText, type Card, type Grade, type RunCommand, type Scheduled } from "./review";
 
 const card = (id: string): Card => ({ id, front: `front ${id}`, back: `back ${id}`, tags: [] });
@@ -107,22 +108,15 @@ describe("the review client", () => {
     expect(await reviewClient("t", down).due()).toEqual({ ok: false, error: "no such tutor" });
   });
 
-  it("posts to the tutor endpoint over the link, and reads its errors", async () => {
-    const request = vi.fn<(path: string, init?: RequestInit) => Promise<Response | null>>(async () => Response.json({ cards: [] }));
-    const run = runOn({ request });
+  it("runs over the link's tutor endpoint, and passes its errors on", async () => {
+    const tutorRun = vi.fn<Link["tutorRun"]>(async () => ({ status: "ok", result: { cards: [] } }));
+    const run = runOn({ tutorRun });
     expect(await run("fernando", "due", {})).toEqual({ ok: true, value: { cards: [] } });
-    const [path, init] = request.mock.calls[0];
-    expect(path).toBe("tutor/run");
-    expect(init?.method).toBe("POST");
-    expect(JSON.parse(String(init?.body))).toEqual({ tutor: "fernando", command: "due", args: {} });
+    expect(tutorRun).toHaveBeenCalledWith({ tutor: "fernando", command: "due", args: {} });
 
-    request.mockResolvedValueOnce(Response.json({ error: "unknown command" }, { status: 400 }));
-    expect(await run("fernando", "nope", {})).toEqual({ ok: false, error: "unknown command" });
-    request.mockResolvedValueOnce(new Response("timed out", { status: 504 }));
-    expect(await run("fernando", "due", {})).toEqual({ ok: false, error: "timed out" });
-    request.mockResolvedValueOnce(new Response("not json"));
-    expect((await run("fernando", "due", {})).ok).toBe(false);
-    request.mockResolvedValueOnce(null);
+    tutorRun.mockResolvedValueOnce({ status: "error", message: "Fernando has no command \"nope\"" });
+    expect(await run("fernando", "nope", {})).toEqual({ ok: false, error: 'Fernando has no command "nope"' });
+    tutorRun.mockResolvedValueOnce(null);
     expect(await run("fernando", "due", {})).toEqual({ ok: false, error: "Workbench can't be reached" });
   });
 });

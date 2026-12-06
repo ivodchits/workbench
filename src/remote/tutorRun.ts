@@ -29,6 +29,7 @@ export interface TutorRunLog {
   key?: string;
 }
 
-export type TutorRunAnswer<T = unknown> =
-  | { status: "ok"; result: T; log?: TutorRunLog }
+/** `result` is what the command printed: its shape is the caller's to check. */
+export type TutorRunAnswer =
+  | { status: "ok"; result: unknown; log?: TutorRunLog }
   | { status: "error"; message: string };

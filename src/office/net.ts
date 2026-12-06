@@ -72,7 +72,7 @@ export interface Link {
   /** One of a tutor's declared commands, by id (tutors plan T1.3): what it printed, or
    *  why not; null when Workbench can't be reached. A `grade` or `test` run's log line
    *  goes to `connect`'s `onLog` too. */
-  tutorRun<T = unknown>(req: TutorRunRequest): Promise<TutorRunAnswer<T> | null>;
+  tutorRun(req: TutorRunRequest): Promise<TutorRunAnswer | null>;
   /** A signed-in request to `/office/api/<path>` (the TV's Library, O5.3d): its
    *  response, or null with no session or when Workbench can't be reached. */
   request(path: string, init?: RequestInit): Promise<Response | null>;
@@ -267,8 +267,8 @@ export function connect(
     pictionary: (req) => call<PictionaryAnswer>("POST", "pictionary", req),
     standup: (req) => call<StandupAnswer>("POST", "standup", req),
     spanish: (req) => call<SpanishAnswer>("POST", "spanish", req),
-    async tutorRun<T>(req: TutorRunRequest) {
-      const answer = await call<TutorRunAnswer<T>>("POST", "tutor/run", req);
+    async tutorRun(req) {
+      const answer = await call<TutorRunAnswer>("POST", "tutor/run", req);
       if (answer?.status === "ok" && answer.log) onLog?.(answer.log);
       return answer;
     },

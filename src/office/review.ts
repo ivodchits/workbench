@@ -7,7 +7,7 @@
 // end says how many were done and when the next is due.
 //
 // Both commands go through the office's tutor endpoint (T1.3), `POST tutor/run`
-// `{ tutor, command, args }`, answered with the command's JSON. The sitting itself is kept
+// `{ tutor, command, args }`, answered with the command's JSON or why not. The sitting itself is kept
 // apart from the page (`createSitting`), and the endpoint is injected (`RunCommand`), so both
 // can be tested and faked.
 
@@ -42,34 +42,14 @@ export interface ReviewClient {
   grade(id: string, grade: Grade): Promise<Answer<Scheduled>>;
 }
 
-/** Why a failed request failed, from its body (`{ error }`, `{ message }` or text). */
-async function failure(res: Response): Promise<string> {
-  const text = (await res.text().catch(() => "")).trim();
-  try {
-    const body = JSON.parse(text) as { error?: unknown; message?: unknown };
-    const why = body.error ?? body.message;
-    if (typeof why === "string" && why) return why;
-  } catch {
-    // Not JSON: the text says it.
-  }
-  return text.slice(0, 300) || `Workbench answered ${res.status}`;
-}
-
-/** The tutor endpoint over the office's link. */
-export function runOn(link: Pick<Link, "request">): RunCommand {
+/** The tutor endpoint over the office's link: `{status: "ok", result}` is the command's
+ *  JSON, `{status: "error", message}` why not. A grade's log line goes to the office's log
+ *  on the way (`link.tutorRun`). */
+export function runOn(link: Pick<Link, "tutorRun">): RunCommand {
   return async (tutor, command, args) => {
-    const res = await link.request("tutor/run", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tutor, command, args }),
-    });
-    if (!res) return { ok: false, error: "Workbench can't be reached" };
-    if (!res.ok) return { ok: false, error: await failure(res) };
-    try {
-      return { ok: true, value: (await res.json()) as unknown };
-    } catch {
-      return { ok: false, error: "the answer wasn't JSON" };
-    }
+    const a = await link.tutorRun({ tutor, command, args });
+    if (!a) return { ok: false, error: "Workbench can't be reached" };
+    return a.status === "ok" ? { ok: true, value: a.result } : { ok: false, error: a.message };
   };
 }
 

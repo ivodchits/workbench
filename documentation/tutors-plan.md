@@ -178,7 +178,8 @@ subject:
   path (`tools/x`) is the project's; a bare name is looked up on `PATH`. The answer is
   `{status: "ok", result, log?}` or `{status: "error", message}`; `log` is `{text, key?}`, and
   the grades of a sitting (no 30-minute gap) share a key, so the page's log has one line that
-  counts up. `link.tutorRun()` in `net.ts` adds it to the log. Tests run tiny `.cmd`/`.sh`
+  counts up. `link.tutorRun()` in `net.ts` adds it to the log; T1.5's review (`runOn`) goes
+  through it, so a sitting's grades are logged. Tests run tiny `.cmd`/`.sh`
   fixtures, including one `dashboard` over HTTP through the handler.
 - **Live test owed:** a real `dashboard` run from `spanish-lessons` (needs S1.1), through the
   office's endpoint in a running app.
