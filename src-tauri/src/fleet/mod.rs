@@ -81,7 +81,7 @@ use tokio::sync::{mpsc, oneshot, Notify};
 
 use crate::db::Db;
 use crate::remote::auth::{self, AuthFailure, AuthLog, PairGate, PairOutcome};
-use proto::{Ask, Beat, FleetConfig, Frame, Lan, Lease, Member, PairedDevice};
+use proto::{Ask, Beat, FleetConfig, Frame, Lan, Lease, Member, PairedDevice, PushKey};
 
 /// The fleet's port on the tailnet. A debug build has its own, so a dev run and the
 /// installed app on one machine are two members (a real fleet test on one laptop).
@@ -144,6 +144,15 @@ pub trait DeviceBook: Send + Sync + 'static {
     /// A session on this machine's remote server for fleet member `machine` itself
     /// (F9.1), which shows this machine's sessions in its own rail and office.
     fn peer_session(&self, machine: &str) -> Result<String, String>;
+    /// The fleet's push key as this machine has it, if it has one yet.
+    fn push_key(&self) -> Option<PushKey> {
+        None
+    }
+    /// A push key heard from another machine: taken when it wins over this one's
+    /// ([`PushKey::yields_to`]); true when it was.
+    fn take_push_key(&self, _key: &PushKey) -> bool {
+        false
+    }
 }
 
 /// The database the fleet keeps its state in: the app's (given by [`init`]), or a
@@ -1009,15 +1018,22 @@ impl Fleet {
 
     /// Paired devices heard from `from`: taken, and passed on when they changed
     /// something here.
-    fn take_devices(&self, from: &str, list: Vec<PairedDevice>) {
-        if self.book.merge_devices(&list) {
+    fn take_devices(&self, from: &str, list: Vec<PairedDevice>, push_key: Option<PushKey>) {
+        let devices = self.book.merge_devices(&list);
+        let key = push_key.is_some_and(|k| self.book.take_push_key(&k));
+        if devices || key {
             self.send_devices(Some(from));
         }
     }
 
+    /// The paired devices and the push key, as a frame.
+    pub(crate) fn devices_frame(&self) -> String {
+        Frame::Devices { list: self.book.devices(), push_key: self.book.push_key() }.to_text()
+    }
+
     /// Send every paired device to every link but `except`'s.
     fn send_devices(&self, except: Option<&str>) {
-        let frame = Frame::Devices { list: self.book.devices() }.to_text();
+        let frame = self.devices_frame();
         let inner = self.inner.lock().unwrap();
         for (peer, link) in &inner.links {
             if Some(peer.as_str()) != except {

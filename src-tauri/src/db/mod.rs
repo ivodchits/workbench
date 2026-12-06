@@ -330,6 +330,12 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE instances ADD COLUMN effort TEXT;
     "#,
+    // v24 -> v25: push subscriptions travel with the fleet's paired devices; the
+    // version (ms) says which is newer. An unsubscribe is a row with no endpoint.
+    r#"
+    ALTER TABLE push_subscriptions ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+    UPDATE push_subscriptions SET updated_at = created_at * 1000;
+    "#,
 ];
 
 /// Apply any migrations the database hasn't seen yet, advancing

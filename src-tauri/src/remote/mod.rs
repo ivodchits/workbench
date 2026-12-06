@@ -197,6 +197,7 @@ impl Device {
             last_seen: self.last_seen,
             updated_at: self.updated_at,
             removed: false,
+            push: None,
         }
     }
 }
@@ -394,13 +395,23 @@ fn public_url_of(p: &PublicStatus) -> Option<String> {
 
 impl crate::fleet::DeviceBook for RemoteState {
     fn devices(&self) -> Vec<PairedDevice> {
+        let db = self.app.state::<Db>();
+        let conn = db.conn.lock().expect("db lock poisoned");
         let inner = self.inner.lock().unwrap();
         inner
             .devices
             .iter()
-            .map(Device::record)
+            .map(|d| PairedDevice { push: push::device_push(&conn, &d.id), ..d.record() })
             .chain(inner.tombstones.iter().map(|(id, at)| PairedDevice::tombstone(id, *at)))
             .collect()
+    }
+
+    fn push_key(&self) -> Option<crate::fleet::proto::PushKey> {
+        push::push_key(&self.app)
+    }
+
+    fn take_push_key(&self, key: &crate::fleet::proto::PushKey) -> bool {
+        push::take_push_key(&self.app, key)
     }
 
     fn merge_devices(&self, incoming: &[PairedDevice]) -> bool {
@@ -434,6 +445,9 @@ impl crate::fleet::DeviceBook for RemoteState {
                 updated_at: c.updated_at,
             };
             write_device(&conn, &d);
+            if let Some(p) = &c.push {
+                push::take_device_push(&conn, &d.id, p);
+            }
             inner.tombstones.retain(|(id, _)| id != &d.id);
             inner.devices.retain(|x| x.id != d.id);
             inner.devices.push(d);

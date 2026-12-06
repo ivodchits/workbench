@@ -267,6 +267,50 @@ pub struct PairedDevice {
     pub updated_at: u64,
     /// Revoked, denied or expired: a tombstone, so gossip can't bring it back.
     pub removed: bool,
+    /// Its push subscription (remote R6), so whichever machine has news can push to
+    /// it, not only the one it subscribed on. Outside the version, like `last_seen`:
+    /// the later `at` wins. Absent from older machines' records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push: Option<DevicePush>,
+}
+
+/// A device's push subscription as the fleet shares it. An empty `endpoint` is an
+/// unsubscribe (or one its push service dropped), kept so gossip can't bring the old
+/// one back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicePush {
+    pub endpoint: String,
+    pub p256dh: String,
+    pub auth: String,
+    pub muted: bool,
+    /// Milliseconds since the epoch of this version.
+    pub at: u64,
+}
+
+fn push_at(p: &Option<DevicePush>) -> u64 {
+    p.as_ref().map_or(0, |p| p.at)
+}
+
+/// The fleet's one key for signing pushes (VAPID, RFC 8292), so a phone subscribed
+/// through any machine gets pushes from all of them. The oldest wins: a key made
+/// before the fleet shared one (`made` 0) is already what phones subscribed with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushKey {
+    /// The private scalar, base64url.
+    pub key: String,
+    /// Milliseconds since the epoch it was made; 0 for one from before.
+    pub made: u64,
+    /// The machine that made it (breaks a tie in `made`).
+    pub by: String,
+}
+
+impl PushKey {
+    /// Whether `other` should replace this one.
+    pub fn yields_to(&self, other: &PushKey) -> bool {
+        (other.made, &other.by) < (self.made, &self.by)
+    }
 }
 
 impl PairedDevice {
@@ -281,6 +325,7 @@ impl PairedDevice {
             last_seen: None,
             updated_at,
             removed: true,
+            push: None,
         }
     }
 }
@@ -298,14 +343,21 @@ pub fn merge_devices(local: &[PairedDevice], incoming: &[PairedDevice]) -> Vec<P
         let current = out.iter().find(|d| d.id == m.id).or_else(|| local.iter().find(|d| d.id == m.id));
         let next = match current {
             None => Some(m),
-            Some(l) if m.updated_at > l.updated_at => {
-                let last_seen = if m.removed { None } else { l.last_seen.max(m.last_seen) };
-                Some(PairedDevice { last_seen, ..m })
+            Some(l) => {
+                let push_newer = push_at(&m.push) > push_at(&l.push);
+                let push = if push_newer { m.push.clone() } else { l.push.clone() };
+                if m.updated_at > l.updated_at {
+                    if m.removed {
+                        Some(m)
+                    } else {
+                        Some(PairedDevice { last_seen: l.last_seen.max(m.last_seen), push, ..m })
+                    }
+                } else if !l.removed && (m.last_seen > l.last_seen || push_newer) {
+                    Some(PairedDevice { last_seen: l.last_seen.max(m.last_seen), push, ..l.clone() })
+                } else {
+                    None
+                }
             }
-            Some(l) if !l.removed && m.last_seen > l.last_seen => {
-                Some(PairedDevice { last_seen: m.last_seen, ..l.clone() })
-            }
-            Some(_) => None,
         };
         if let Some(next) = next {
             out.retain(|d| d.id != next.id);
@@ -397,8 +449,13 @@ pub enum Frame {
     Beat { beat: Beat },
     /// The fleet's settings, on connect and on every change.
     Config { config: FleetConfig },
-    /// The paired devices, tombstones included, on connect and on every change.
-    Devices { list: Vec<PairedDevice> },
+    /// The paired devices, tombstones included, on connect and on every change, and
+    /// the fleet's push key as this machine has it (absent from older machines).
+    Devices {
+        list: Vec<PairedDevice>,
+        #[serde(default, rename = "pushKey", skip_serializing_if = "Option::is_none")]
+        push_key: Option<PushKey>,
+    },
     /// Closing on purpose, and why (shown in the menu's log on the other side).
     Bye { reason: String },
     /// A question, answered by an `answer` with the same `req`.
@@ -535,6 +592,7 @@ mod tests {
             last_seen: seen,
             updated_at: at,
             removed: false,
+            push: None,
         }
     }
 
@@ -570,6 +628,49 @@ mod tests {
         // A record with no token is no record.
         let blank = PairedDevice { token: String::new(), ..device("x", 1, None) };
         assert!(merge_devices(&[], &[blank]).is_empty());
+    }
+
+    fn sub(endpoint: &str, at: u64) -> Option<DevicePush> {
+        Some(DevicePush { endpoint: endpoint.into(), p256dh: "k".into(), auth: "a".into(), muted: false, at })
+    }
+
+    #[test]
+    fn a_push_subscription_travels_by_its_own_version() {
+        let local = vec![device("a", 10, Some(100))];
+        // Subscribed elsewhere: the record's version is the same, the push is new.
+        let out = merge_devices(&local, &[PairedDevice { push: sub("https://p/1", 5), ..device("a", 10, Some(100)) }]);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].push, sub("https://p/1", 5));
+        // A newer record from a machine that hasn't heard keeps the subscription.
+        let out2 = merge_devices(&out, &[PairedDevice { approved: true, ..device("a", 20, Some(100)) }]);
+        assert!(out2[0].approved);
+        assert_eq!(out2[0].push, sub("https://p/1", 5));
+        // An older subscription changes nothing; an unsubscribe that is newer wins.
+        assert!(merge_devices(&out2, &[PairedDevice { push: sub("https://p/0", 4), ..out2[0].clone() }]).is_empty());
+        let off = merge_devices(&out2, &[PairedDevice { push: sub("", 6), ..out2[0].clone() }]);
+        assert_eq!(off[0].push.as_ref().unwrap().endpoint, "");
+        // A revoke takes it along.
+        let gone = merge_devices(&out2, &[PairedDevice::tombstone("a", 30)]);
+        assert!(gone[0].removed && gone[0].push.is_none());
+    }
+
+    #[test]
+    fn the_oldest_push_key_wins() {
+        let k = |made, by: &str| PushKey { key: format!("{made}{by}"), made, by: by.into() };
+        assert!(k(5, "a").yields_to(&k(0, "z")));
+        assert!(!k(0, "z").yields_to(&k(5, "a")));
+        assert!(k(0, "b").yields_to(&k(0, "a")));
+        assert!(!k(0, "a").yields_to(&k(0, "a")));
+    }
+
+    #[test]
+    fn a_devices_frame_reads_without_a_push_key() {
+        let old = r#"{"t":"devices","list":[]}"#;
+        assert_eq!(Frame::parse(old), Some(Frame::Devices { list: vec![], push_key: None }));
+        let k = PushKey { key: "x".into(), made: 1, by: "m".into() };
+        let f = Frame::Devices { list: vec![], push_key: Some(k) };
+        assert!(f.to_text().contains("\"pushKey\""));
+        assert_eq!(Frame::parse(&f.to_text()), Some(f));
     }
 
     #[test]

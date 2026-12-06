@@ -73,7 +73,7 @@ fn instance_with(name: &str, deny: Arc<AtomicBool>, db: Arc<Db>, book: Arc<Book>
 
 /// A machine's paired devices, as the remote server would keep them.
 #[derive(Default)]
-struct Book(std::sync::Mutex<Vec<PairedDevice>>);
+struct Book(std::sync::Mutex<Vec<PairedDevice>>, std::sync::Mutex<Option<proto::PushKey>>);
 
 impl DeviceBook for Book {
     fn devices(&self) -> Vec<PairedDevice> {
@@ -97,6 +97,17 @@ impl DeviceBook for Book {
     }
     fn peer_session(&self, machine: &str) -> Result<String, String> {
         Ok(format!("peer-session-for-{machine}"))
+    }
+    fn push_key(&self) -> Option<proto::PushKey> {
+        self.1.lock().unwrap().clone()
+    }
+    fn take_push_key(&self, key: &proto::PushKey) -> bool {
+        let mut mine = self.1.lock().unwrap();
+        if mine.as_ref().is_some_and(|m| !m.yields_to(key)) {
+            return false;
+        }
+        *mine = Some(key.clone());
+        true
     }
 }
 
@@ -420,6 +431,7 @@ async fn a_phone_paired_on_one_machine_is_paired_on_all() {
         last_seen: None,
         updated_at: 10,
         removed: false,
+        push: None,
     };
     lbook.put(phone.clone());
     let code = join_string(&desktop).await;
@@ -454,6 +466,52 @@ async fn a_phone_paired_on_one_machine_is_paired_on_all() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(dbook.get("phone").unwrap().removed);
     assert!(dbook.get("phone").unwrap().token.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_machine_pushes_with_one_key_to_the_phones_one_subscription() {
+    let ok = Arc::new(AtomicBool::new(false));
+    let (dbook, lbook) = (Arc::new(Book::default()), Arc::new(Book::default()));
+    let desktop = instance_with("desktop", ok.clone(), Arc::new(Db::open_in_memory().unwrap()), dbook.clone());
+    let laptop = instance_with("laptop", ok.clone(), Arc::new(Db::open_in_memory().unwrap()), lbook.clone());
+    // The laptop's key is from before the fleet shared one: the phone subscribed with it.
+    let old = proto::PushKey { key: "old".into(), made: 0, by: "laptop".into() };
+    *lbook.1.lock().unwrap() = Some(old.clone());
+    *dbook.1.lock().unwrap() = Some(proto::PushKey { key: "new".into(), made: 5, by: "desktop".into() });
+    let phone = PairedDevice {
+        id: "phone".into(),
+        token: "tok".into(),
+        name: "Pixel".into(),
+        paired_at: 1,
+        approved: true,
+        public_key: None,
+        last_seen: None,
+        updated_at: 10,
+        removed: false,
+        push: Some(proto::DevicePush {
+            endpoint: "https://ntfy.example/up1".into(),
+            p256dh: "k".into(),
+            auth: "a".into(),
+            muted: false,
+            at: 7,
+        }),
+    };
+    lbook.put(phone);
+    let code = join_string(&desktop).await;
+    laptop.join(&code).await.unwrap();
+    until("the desktop takes the older key", || dbook.push_key() == Some(old.clone())).await;
+    until("and the phone's subscription", || {
+        dbook.get("phone").and_then(|d| d.push).is_some_and(|p| p.endpoint == "https://ntfy.example/up1")
+    })
+    .await;
+    assert_eq!(lbook.push_key(), Some(old));
+
+    // Muted through the desktop: muted on the laptop.
+    let mut d = dbook.get("phone").unwrap();
+    d.push = d.push.map(|p| proto::DevicePush { muted: true, at: 8, ..p });
+    dbook.put(d);
+    desktop.devices_changed();
+    until("muted everywhere", || lbook.get("phone").unwrap().push.unwrap().muted).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -532,6 +590,7 @@ async fn a_machine_relays_to_another_and_duck_goes_to_the_main() {
         last_seen: None,
         updated_at: 10,
         removed: false,
+        push: None,
     };
     dbook.put(phone);
     assert_eq!(laptop.relay_session(&d, "phone", false).await.unwrap(), "session-for-phone");

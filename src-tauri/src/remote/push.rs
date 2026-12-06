@@ -2,12 +2,17 @@
 //! page closed and the screen locked.
 //!
 //! - **Keys.** A VAPID key pair (P-256) is made on first use and kept in `meta`
-//!   (`push_vapid_private`, the scalar as base64url). The phone subscribes with its
-//!   public half, and every push is signed with it (an ES256 JWT, RFC 8292).
+//!   (`push_vapid_private`, the scalar as base64url; `push_vapid_origin`, when and by
+//!   which machine it was made). The phone subscribes with its public half, and every
+//!   push is signed with it (an ES256 JWT, RFC 8292). In a fleet it is one key for
+//!   all the machines: it travels with the paired devices, and the oldest wins, so a
+//!   phone subscribed through any machine gets pushes from each.
 //! - **Subscriptions.** One per paired device (`push_subscriptions`), made from the
 //!   phone after it is allowed; dropped when the device is unpaired, and when the
 //!   push service says the subscription is gone (404 / 410). A device can mute its
-//!   pushes without unsubscribing.
+//!   pushes without unsubscribing. The fleet carries each device's subscription with
+//!   its record (`DevicePush`), newest wins, so an unsubscribe stays as a row with no
+//!   endpoint.
 //! - **Sending.** The desktop's notification engine calls `remote_push_send` on the
 //!   transitions that raise an OS toast (needs-you, escalation). The payload is
 //!   encrypted for each device (RFC 8291, `aes128gcm`) and POSTed to its push
@@ -50,8 +55,12 @@ use tauri::{AppHandle, Manager};
 use super::server::{authed, bearer, client_addr};
 use super::RemoteState;
 use crate::db::Db;
+use crate::fleet::proto::{DevicePush, PushKey};
 
 const VAPID_KEY: &str = "push_vapid_private";
+/// `{"made": ms, "by": machine}` of the key; absent for one from before the fleet
+/// shared it (made 0, by this machine).
+const VAPID_ORIGIN_KEY: &str = "push_vapid_origin";
 /// Who to contact about our pushes, as push services ask (RFC 8292 `sub`).
 const VAPID_SUBJECT: &str = "mailto:workbench@localhost";
 /// How long a push service may hold a message for a phone that is offline.
@@ -112,16 +121,74 @@ pub fn encrypt(
 
 // --- VAPID (RFC 8292) -----------------------------------------------------------
 
-/// This install's VAPID key, made and stored on first use.
-fn vapid_key(app: &AppHandle) -> Result<SigningKey, String> {
-    let db = app.state::<Db>();
-    if let Some(stored) = db.meta_get(VAPID_KEY).ok().flatten() {
-        let bytes = B64.decode(stored.trim()).map_err(|e| e.to_string())?;
-        return SigningKey::from_slice(&bytes).map_err(|e| e.to_string());
+/// Making, reading and replacing the key, one at a time.
+static KEY_LOCK: Mutex<()> = Mutex::new(());
+
+fn signing_key(b64: &str) -> Result<SigningKey, String> {
+    let bytes = B64.decode(b64.trim()).map_err(|e| e.to_string())?;
+    SigningKey::from_slice(&bytes).map_err(|e| e.to_string())
+}
+
+/// The key as the fleet shares it, if this machine has one yet.
+fn stored_key(db: &Db) -> Option<PushKey> {
+    let key = db.meta_get(VAPID_KEY).ok().flatten()?;
+    let origin: Option<serde_json::Value> =
+        db.meta_get(VAPID_ORIGIN_KEY).ok().flatten().and_then(|o| serde_json::from_str(&o).ok());
+    let (made, by) = match origin {
+        Some(o) => (o["made"].as_u64().unwrap_or(0), o["by"].as_str().unwrap_or_default().to_string()),
+        None => (0, db.meta_get("fleet_instance_id").ok().flatten().unwrap_or_default()),
+    };
+    Some(PushKey { key: key.trim().to_string(), made, by })
+}
+
+fn store_key(db: &Db, k: &PushKey) -> Result<(), String> {
+    db.meta_set(VAPID_KEY, &k.key).map_err(|e| e.to_string())?;
+    db.meta_set(VAPID_ORIGIN_KEY, &json!({ "made": k.made, "by": k.by }).to_string()).map_err(|e| e.to_string())
+}
+
+/// The fleet's push key as this machine has it (for the fleet to carry).
+pub fn push_key(app: &AppHandle) -> Option<PushKey> {
+    let _g = KEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    stored_key(&app.state::<Db>())
+}
+
+/// A key heard from another machine: kept when it wins over this one's. True when
+/// it was (this machine's subscriptions made with the old key then need the phone
+/// to subscribe again, which its page offers).
+pub fn take_push_key(app: &AppHandle, k: &PushKey) -> bool {
+    if signing_key(&k.key).is_err() {
+        return false;
     }
-    let key = SigningKey::random(&mut OsRng);
-    db.meta_set(VAPID_KEY, &B64.encode(key.to_bytes())).map_err(|e| e.to_string())?;
-    Ok(key)
+    let _g = KEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let db = app.state::<Db>();
+    if stored_key(&db).is_some_and(|mine| !mine.yields_to(k)) {
+        return false;
+    }
+    store_key(&db, k).is_ok()
+}
+
+/// This install's VAPID key (the fleet's), made and stored on first use.
+fn vapid_key(app: &AppHandle) -> Result<SigningKey, String> {
+    let made = {
+        let _g = KEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let db = app.state::<Db>();
+        if let Some(k) = stored_key(&db) {
+            return signing_key(&k.key);
+        }
+        let key = SigningKey::random(&mut OsRng);
+        let by = db.meta_get("fleet_instance_id").ok().flatten().unwrap_or_default();
+        store_key(&db, &PushKey { key: B64.encode(key.to_bytes()), made: now_ms(), by })?;
+        key
+    };
+    tell_fleet(app);
+    Ok(made)
+}
+
+/// The fleet hears of a new key or subscription. Never with the database held.
+fn tell_fleet(app: &AppHandle) {
+    if let Some(fleet) = crate::fleet::get(app) {
+        fleet.devices_changed();
+    }
 }
 
 fn public_key_b64(key: &SigningKey) -> String {
@@ -160,9 +227,9 @@ struct Subscription {
 fn subscriptions(app: &AppHandle) -> Vec<Subscription> {
     let db = app.state::<Db>();
     let conn = db.conn.lock().expect("db lock poisoned");
-    let Ok(mut stmt) =
-        conn.prepare("SELECT device_id, endpoint, p256dh, auth FROM push_subscriptions WHERE muted = 0")
-    else {
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT device_id, endpoint, p256dh, auth FROM push_subscriptions WHERE muted = 0 AND endpoint != ''",
+    ) else {
         return Vec::new();
     };
     stmt.query_map([], |r| {
@@ -172,10 +239,70 @@ fn subscriptions(app: &AppHandle) -> Vec<Subscription> {
     .unwrap_or_default()
 }
 
-fn forget(app: &AppHandle, device_id: &str) {
-    let db = app.state::<Db>();
-    let conn = db.conn.lock().expect("db lock poisoned");
-    let _ = conn.execute("DELETE FROM push_subscriptions WHERE device_id = ?1", [device_id]);
+/// Drop a device's subscription (its `endpoint`, or whichever it has when `None`),
+/// kept as a row with no endpoint so the fleet doesn't bring it back, and tell the
+/// fleet.
+fn forget(app: &AppHandle, device_id: &str, endpoint: Option<&str>) {
+    let changed = {
+        let db = app.state::<Db>();
+        let conn = db.conn.lock().expect("db lock poisoned");
+        conn.execute(
+            "UPDATE push_subscriptions SET endpoint = '', p256dh = '', auth = '', updated_at = ?1
+             WHERE device_id = ?2 AND endpoint != '' AND (?3 IS NULL OR endpoint = ?3)",
+            (now_ms() as i64, device_id, endpoint),
+        )
+        .unwrap_or(0)
+            > 0
+    };
+    if changed {
+        tell_fleet(app);
+    }
+}
+
+/// A device's subscription, for the fleet to carry with its record.
+pub(super) fn device_push(conn: &rusqlite::Connection, device_id: &str) -> Option<DevicePush> {
+    conn.query_row(
+        "SELECT endpoint, p256dh, auth, muted, updated_at FROM push_subscriptions WHERE device_id = ?1",
+        [device_id],
+        |r| {
+            Ok(DevicePush {
+                endpoint: r.get(0)?,
+                p256dh: r.get(1)?,
+                auth: r.get(2)?,
+                muted: r.get::<_, i64>(3)? != 0,
+                at: r.get::<_, i64>(4)? as u64,
+            })
+        },
+    )
+    .ok()
+}
+
+/// A device's subscription heard from another machine: kept when newer than this
+/// machine's. True when it was.
+pub(super) fn take_device_push(conn: &rusqlite::Connection, device_id: &str, p: &DevicePush) -> bool {
+    if !p.endpoint.is_empty() && !valid_subscription(&p.endpoint, &p.p256dh, &p.auth) {
+        return false;
+    }
+    if device_push(conn, device_id).is_some_and(|mine| mine.at >= p.at) {
+        return false;
+    }
+    conn.execute(
+        "INSERT INTO push_subscriptions (device_id, endpoint, p256dh, auth, muted, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(device_id) DO UPDATE SET endpoint = excluded.endpoint, p256dh = excluded.p256dh,
+           auth = excluded.auth, muted = excluded.muted, updated_at = excluded.updated_at",
+        (device_id, &p.endpoint, &p.p256dh, &p.auth, p.muted as i64, now() as i64, p.at as i64),
+    )
+    .is_ok()
+}
+
+/// Push services are public HTTPS; refusing anything else keeps a client from
+/// pointing our requests somewhere on this machine or network.
+fn valid_subscription(endpoint: &str, p256dh: &str, auth: &str) -> bool {
+    endpoint.starts_with("https://")
+        && endpoint.len() <= 2048
+        && B64.decode(p256dh.trim_end_matches('=')).is_ok_and(|k| k.len() == 65)
+        && B64.decode(auth.trim_end_matches('=')).is_ok_and(|k| k.len() == 16)
 }
 
 /// Each device's last failed push, until one gets through.
@@ -201,6 +328,12 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
 /// Encrypt and POST one push. A subscription the service no longer knows is dropped.
 fn deliver(app: &AppHandle, key: &SigningKey, sub: &Subscription, payload: &[u8]) -> Result<(), String> {
     let result = (|| -> Result<(), String> {
@@ -220,7 +353,7 @@ fn deliver(app: &AppHandle, key: &SigningKey, sub: &Subscription, payload: &[u8]
         {
             Ok(_) => Ok(()),
             Err(ureq::Error::StatusCode(404 | 410)) => {
-                forget(app, &sub.device_id);
+                forget(app, &sub.device_id, Some(&sub.endpoint));
                 Err("the push service dropped this subscription".into())
             }
             Err(ureq::Error::StatusCode(code)) => Err(format!("the push service refused it ({code})")),
@@ -311,7 +444,7 @@ pub(super) async fn status(
         let db = state.app.state::<Db>();
         let conn = db.conn.lock().expect("db lock poisoned");
         conn.query_row(
-            "SELECT endpoint, muted FROM push_subscriptions WHERE device_id = ?1",
+            "SELECT endpoint, muted FROM push_subscriptions WHERE device_id = ?1 AND endpoint != ''",
             [&id],
             |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
         )
@@ -350,24 +483,26 @@ pub(super) async fn subscribe(
         Ok(id) => id,
         Err(r) => return r,
     };
-    // Push services are public HTTPS; refusing anything else keeps a client from
-    // pointing our requests somewhere on this machine or network.
-    let ok_keys = B64.decode(req.keys.p256dh.trim_end_matches('=')).is_ok_and(|k| k.len() == 65)
-        && B64.decode(req.keys.auth.trim_end_matches('=')).is_ok_and(|k| k.len() == 16);
-    if !req.endpoint.starts_with("https://") || req.endpoint.len() > 2048 || !ok_keys {
+    if !valid_subscription(&req.endpoint, &req.keys.p256dh, &req.keys.auth) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "not a push subscription" }))).into_response();
     }
-    let db = state.app.state::<Db>();
-    let conn = db.conn.lock().expect("db lock poisoned");
-    let saved = conn.execute(
-        "INSERT INTO push_subscriptions (device_id, endpoint, p256dh, auth, muted, created_at)
-         VALUES (?1, ?2, ?3, ?4, 0, ?5)
-         ON CONFLICT(device_id) DO UPDATE SET endpoint = excluded.endpoint,
-           p256dh = excluded.p256dh, auth = excluded.auth",
-        (&id, &req.endpoint, &req.keys.p256dh, &req.keys.auth, now() as i64),
-    );
+    let saved = {
+        let db = state.app.state::<Db>();
+        let conn = db.conn.lock().expect("db lock poisoned");
+        // Muted stays as it was: a new endpoint isn't a new mind about muting.
+        conn.execute(
+            "INSERT INTO push_subscriptions (device_id, endpoint, p256dh, auth, muted, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)
+             ON CONFLICT(device_id) DO UPDATE SET endpoint = excluded.endpoint,
+               p256dh = excluded.p256dh, auth = excluded.auth, updated_at = excluded.updated_at",
+            (&id, &req.endpoint, &req.keys.p256dh, &req.keys.auth, now() as i64, now_ms() as i64),
+        )
+    };
     match saved {
-        Ok(_) => StatusCode::OK.into_response(),
+        Ok(_) => {
+            tell_fleet(&state.app);
+            StatusCode::OK.into_response()
+        }
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
 }
@@ -380,7 +515,7 @@ pub(super) async fn unsubscribe(
 ) -> Response {
     match device(&state, peer, &headers) {
         Ok(id) => {
-            forget(&state.app, &id);
+            forget(&state.app, &id, None);
             StatusCode::OK.into_response()
         }
         Err(r) => r,
@@ -404,7 +539,7 @@ pub(super) async fn test(
             let db = app.state::<Db>();
             let conn = db.conn.lock().expect("db lock poisoned");
             conn.query_row(
-                "SELECT device_id, endpoint, p256dh, auth FROM push_subscriptions WHERE device_id = ?1",
+                "SELECT device_id, endpoint, p256dh, auth FROM push_subscriptions WHERE device_id = ?1 AND endpoint != ''",
                 [&id],
                 |r| Ok(Subscription { device_id: r.get(0)?, endpoint: r.get(1)?, p256dh: r.get(2)?, auth: r.get(3)? }),
             )
@@ -438,12 +573,19 @@ pub(super) async fn mute(
         Ok(id) => id,
         Err(r) => return r,
     };
-    let db = state.app.state::<Db>();
-    let conn = db.conn.lock().expect("db lock poisoned");
-    let _ = conn.execute(
-        "UPDATE push_subscriptions SET muted = ?1 WHERE device_id = ?2",
-        (req.muted as i64, &id),
-    );
+    let changed = {
+        let db = state.app.state::<Db>();
+        let conn = db.conn.lock().expect("db lock poisoned");
+        conn.execute(
+            "UPDATE push_subscriptions SET muted = ?1, updated_at = ?2 WHERE device_id = ?3 AND muted != ?1",
+            (req.muted as i64, now_ms() as i64, &id),
+        )
+        .unwrap_or(0)
+            > 0
+    };
+    if changed {
+        tell_fleet(&state.app);
+    }
     StatusCode::OK.into_response()
 }
 
