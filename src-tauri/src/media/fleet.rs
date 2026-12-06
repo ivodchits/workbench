@@ -216,3 +216,63 @@ pub async fn serve(app: &AppHandle, rest: &str, range: Option<&str>, big: bool) 
 pub async fn fleet_media_info(app: AppHandle, machine: String, ids: Vec<String>) -> Result<Vec<PeerMedia>, String> {
     infos(&app, &machine, &ids).await
 }
+
+/// One of another machine's files, fetched whole to this one (autonomous plan
+/// AM6.6): what a run's worker over there showed, so the run keeps a copy.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fetched {
+    pub path: String,
+    pub name: String,
+    pub caption: Option<String>,
+}
+
+/// A file name safe to write: its last part, with nothing a path could use.
+fn file_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let clean: String = last
+        .chars()
+        .map(|c| if c.is_control() || r#"<>:"|?*"#.contains(c) { '_' } else { c })
+        .collect();
+    let clean = clean.trim().trim_matches('.').to_string();
+    if clean.is_empty() { "file".into() } else { clean }
+}
+
+/// Fetch machine `machine`'s files `ids` into this machine's cache, each under its
+/// own name; the ones that are gone, unknown or bigger than [`AV_MAX`] are left out.
+#[tauri::command]
+pub async fn fleet_media_fetch(app: AppHandle, machine: String, ids: Vec<String>) -> Result<Vec<Fetched>, String> {
+    let view = view(&app).ok_or("the fleet isn't running")?;
+    let dir = cache_dir(&app).ok_or("no cache folder")?.join("fetched");
+    let mut out = Vec::new();
+    for info in infos(&app, &machine, &ids).await? {
+        if info.state == "gone" || info.size > AV_MAX {
+            continue;
+        }
+        let resp = view.get(&machine, &format!("/api/media/{}", info.id), None).await?;
+        if !resp.status().is_success() {
+            continue;
+        }
+        let body = resp.bytes().await.map_err(|e| format!("that machine’s answer broke off: {e}"))?;
+        let into = dir.join(format!("{}-{}", safe(&machine), info.id));
+        std::fs::create_dir_all(&into).map_err(|e| e.to_string())?;
+        let path = into.join(file_name(&info.name));
+        std::fs::write(&path, &body).map_err(|e| e.to_string())?;
+        out.push(Fetched { path: path.to_string_lossy().into_owned(), name: info.name, caption: info.caption });
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod fetch_tests {
+    use super::file_name;
+
+    #[test]
+    fn a_fetched_file_keeps_its_name_and_nothing_a_path_could_use() {
+        assert_eq!(file_name("shot.png"), "shot.png");
+        assert_eq!(file_name("C:\\x\\..\\shot.png"), "shot.png");
+        assert_eq!(file_name("../../etc/passwd"), "passwd");
+        assert_eq!(file_name("a:b?.png"), "a_b_.png");
+        assert_eq!(file_name(".."), "file");
+    }
+}

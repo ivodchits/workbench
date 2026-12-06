@@ -74,6 +74,11 @@ describe("parseRemote", () => {
     expect(parseRemote({ type: "auto.answer", decisionId: "d1", answer: "  " }, fix)).toMatch(/can't be sent from the phone/);
     expect(parseRemote({ type: "auto.act", runId: "r1", action: "stop" }, fix)).toEqual({ type: "auto.act", runId: "r1", action: "stop" });
     expect(parseRemote({ type: "auto.act", runId: "r1", action: "continue" }, fix)).toEqual({ type: "auto.act", runId: "r1", action: "continue" });
+    // A task's machine (AM6.6): the menu and a move, home being null.
+    expect(parseRemote({ type: "auto.machines", runId: "r1" }, fix)).toEqual({ type: "auto.machines", runId: "r1" });
+    expect(parseRemote({ type: "auto.move", runId: "r1", taskId: "t1", machine: "L" }, fix)).toEqual({ type: "auto.move", runId: "r1", taskId: "t1", machine: "L" });
+    expect(parseRemote({ type: "auto.move", runId: "r1", taskId: "t1", machine: null }, fix)).toEqual({ type: "auto.move", runId: "r1", taskId: "t1", machine: null });
+    expect(parseRemote({ type: "auto.move", runId: "r1", taskId: "t1" }, fix)).toMatch(/can't be sent from the phone/);
     // Starting a run, its settings and turning it off stay on the desktop.
     for (const m of [
       { type: "auto.act", runId: "r1", action: "off" },

@@ -14,12 +14,16 @@ import { z } from "zod";
 import type { Decision, Post, Run, Task } from "../../ipc/autonomous";
 import { dueWords, KIND_WORD } from "../../autonomous/decisionWords";
 import { YOURS } from "../../autonomous/scheduler";
+import type { Away } from "../../autonomous/settings";
 import type { RunStore } from "../../autonomous/store";
 import type { ProjectRef } from "../port";
 import { defineTool, type ToolContext } from "./registry";
 
 /** What the tools read and act through: the app's run store. */
-export type DuckRuns = Pick<RunStore, "runs" | "run" | "live" | "tasks" | "decisions" | "posts" | "say" | "answer">;
+export type DuckRuns = Pick<RunStore, "runs" | "run" | "live" | "tasks" | "decisions" | "posts" | "say" | "answer"> & Partial<Pick<RunStore, "settings">>;
+
+/** A machine's name by its fleet id, or null when it isn't one of the user's now. */
+type MachineName = (id: string) => string | null;
 
 const STATE_WORD: Record<Run["state"], string> = { running: "running", paused: "stopped", finishing: "finishing", off: "off" };
 /** The newest posts run_status shows. */
@@ -49,7 +53,15 @@ function findProject(projects: readonly ProjectRef[], name: string): ProjectRef 
   throw new Error(`"${name}" could be ${near.map((p) => p.name).join(", ")}: which one?`);
 }
 
-const taskLine = (t: Task) => ({ title: t.title, state: t.state, ...(!YOURS.has(t.source) && { chosenByRun: true }) });
+/** A task in a line: where it runs when that isn't the run's home (AM6.6), and the
+ *  machine it waits for (AM6.5). */
+const taskLine = (t: Task, machine: (id: string) => string, away: Away | undefined) => ({
+  title: t.title,
+  state: t.state,
+  ...(!YOURS.has(t.source) && { chosenByRun: true }),
+  ...(t.machine && { machine: machine(t.machine) }),
+  ...(away && away.why !== "project" && { waitsFor: machine(away.machine) }),
+});
 
 const decisionLine = (d: Decision, run: Run, tasks: readonly Task[], now: number) => {
   const task = d.taskId ? tasks.find((t) => t.id === d.taskId) : undefined;
@@ -73,12 +85,17 @@ const postLine = (p: Post, tasks: readonly Task[]) => {
 };
 
 /** A run as run_status tells it. */
-export async function runReport(runs: DuckRuns, run: Run, projectName: string | null, now = Date.now()) {
+export async function runReport(runs: DuckRuns, run: Run, projectName: string | null, now = Date.now(), machineName: MachineName = () => null) {
   const [tasks, decisions, posts] = await Promise.all([runs.tasks(run.id), runs.decisions(run.id, true), runs.posts(run.id, null, STATUS_POSTS)]);
   const count = (...states: Task["state"][]) => tasks.filter((t) => states.includes(t.state)).length;
   const ordered = [...tasks].sort((a, b) => a.ord - b.ord);
+  const settings = runs.settings?.(run.id);
+  const machine = (id: string) => machineName(id) ?? "another machine";
+  const elsewhere = tasks.some((t) => t.machine);
   return {
     project: projectName ?? run.projectId,
+    // Where the run lives, once a task is on another machine.
+    ...(elsewhere && settings?.home && { home: settings.home.name }),
     state: STATE_WORD[run.state],
     brief: cut(firstLine(run.brief), 200),
     started: when(run.started),
@@ -93,7 +110,7 @@ export async function runReport(runs: DuckRuns, run: Run, projectName: string | 
       failed: count("failed"),
       dropped: count("dropped"),
     },
-    tasks: ordered.slice(0, TASKS_SHOWN).map(taskLine),
+    tasks: ordered.slice(0, TASKS_SHOWN).map((t) => taskLine(t, machine, settings?.away[t.id])),
     ...(ordered.length > TASKS_SHOWN && { moreTasks: ordered.length - TASKS_SHOWN }),
     decisionsWaitingForYou: decisions
       .filter((d) => d.state === "open")
@@ -106,7 +123,7 @@ export async function runReport(runs: DuckRuns, run: Run, projectName: string | 
 export const runStatus = defineTool({
   name: "run_status",
   description:
-    "How the user's autonomous runs are going. An autonomous run is a project's work done by an orchestrator and its worker sessions while the user is away; it has a brief, a board of tasks, decisions waiting for the user, and a feed of posts. Gives each run's state, tasks, the decisions waiting (with their ids and options, for tell_run) and the newest posts. Without a project: every run that's on, else the latest one. Summarize it in a few sentences; say first what needs them.",
+    "How the user's autonomous runs are going. An autonomous run is a project's work done by an orchestrator and its worker sessions while the user is away; it has a brief, a board of tasks, decisions waiting for the user, and a feed of posts. Gives each run's state, tasks (a task's machine when it runs on another of the user's machines than the run's home, and the machine it waits for when that one is off), the decisions waiting (with their ids and options, for tell_run) and the newest posts. Without a project: every run that's on, else the latest one. Summarize it in a few sentences; say first what needs them.",
   schema: z.object({ project: z.string().optional().describe("The run's project, by name. Omit for every run that's on.") }),
   tier: "read",
   async run({ project }, ctx) {
@@ -127,7 +144,9 @@ export const runStatus = defineTool({
       const live = all.filter((r) => r.state !== "off");
       chosen = live.length ? live : [all[0]];
     }
-    const reports = await Promise.all(chosen.map((r) => runReport(runs, r, name(r.projectId))));
+    const machines = ctx.fleet?.machines() ?? [];
+    const machineName = (id: string) => machines.find((m) => m.id === id)?.name ?? null;
+    const reports = await Promise.all(chosen.map((r) => runReport(runs, r, name(r.projectId), Date.now(), machineName)));
     return { runs: reports, ...(chosen.every((r) => r.state === "off") && { note: "No run is on now; this is the latest one." }) };
   },
 });

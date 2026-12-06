@@ -142,6 +142,9 @@ const Message = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("auto.answer"), decisionId: id, answer: z.string().trim().min(1).max(TEXT_MAX) }),
   z.object({ type: z.literal("auto.act"), runId: id, action: z.enum(["stop", "continue"]) }),
+  // A task's machine (AM6.6).
+  z.object({ type: z.literal("auto.machines"), runId: id }),
+  z.object({ type: z.literal("auto.move"), runId: id, taskId: id, machine: id.nullable() }),
 ]);
 
 /** What the office may not send: it's no host, and it uploads nothing. */

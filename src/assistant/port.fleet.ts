@@ -17,8 +17,12 @@ import type { PortEvent, RemotePort } from "./port.remote";
 import type { Remotes } from "./remotes";
 
 export interface FleetPort extends WorkbenchPort {
-  /** Hand out an event another machine passed on (`createRemotePort`'s `events`). */
-  dispatch(name: PortEvent, args: unknown[]): void;
+  /** Hand out an event another machine passed on (`createRemotePort`'s `events`);
+   *  `machine` is its fleet id. */
+  dispatch(name: PortEvent, args: unknown[], machine?: string): void;
+  /** A session on another machine showed files (AM6.6): that machine's fleet id,
+   *  the session and the files' ids there. Returns the stop. */
+  onRemoteMedia(cb: (machine: string, instanceId: string, ids: string[]) => void): () => void;
   /** The other machines connected now, with their projects (AM6.4). */
   machines(): { id: string; name: string; projects: ProjectRef[] }[];
 }
@@ -55,6 +59,7 @@ export function createFleetPort(
   const compaction = new Set<(id: string, phase: SessionPhase) => void>();
   const started = new Set<(id: string, projectId: string) => void>();
   const choices = new Set<() => void>();
+  const media = new Set<(machine: string, instanceId: string, ids: string[]) => void>();
   const on = <F>(set: Set<F>, cb: F) => {
     set.add(cb);
     return () => void set.delete(cb);
@@ -79,7 +84,8 @@ export function createFleetPort(
 
   const port: FleetPort = {
     machines: () => live().map((r) => ({ id: r.id, name: r.name, projects: r.projects() })),
-    dispatch(name, args) {
+    onRemoteMedia: (cb) => on(media, cb),
+    dispatch(name, args, machine) {
       switch (name) {
         case "phase": {
           const [id, p, prev] = args as [string, SessionPhase, SessionPhase | null];
@@ -98,6 +104,12 @@ export function createFleetPort(
         }
         case "choices":
           choices.forEach((l) => l());
+          return;
+        case "mediaShown": {
+          const [id, ids] = args as [string, string[]];
+          if (machine && typeof id === "string" && Array.isArray(ids)) media.forEach((l) => l(machine, id, ids));
+          return;
+        }
       }
     },
 

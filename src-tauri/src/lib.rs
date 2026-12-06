@@ -424,6 +424,7 @@ pub fn run() {
             media::media_refuse_get,
             media::media_refuse_set,
             media::fleet::fleet_media_info,
+            media::fleet::fleet_media_fetch,
             fleet::fleet_host_send,
             fleet::fleet_set_workspace,
             fleet::fleet_drained,

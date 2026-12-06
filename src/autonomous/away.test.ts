@@ -4,7 +4,8 @@
 
 import { describe, expect, it } from "vitest";
 
-import { fakePort, project, type FakePort } from "../assistant/fakePort.test-util";
+import { fakePort, project, toolCtx, type FakePort } from "../assistant/fakePort.test-util";
+import { runStatus, tellRun } from "../assistant/tools/runs";
 import type { ProjectRef, SessionPhase } from "../assistant/port";
 import { orchestratorTools, type RunHost } from "../assistant/tools/autonomous";
 import type { LandResult } from "../ipc/git";
@@ -330,6 +331,27 @@ describe("the orchestrator's board tools", () => {
     // A started task doesn't move.
     await store.putTask({ id: other.id, runId: run.id, title: "Make the level", source: "brief", state: "running" });
     await expect(tool("update_task")({ task_id: other.id, machine: "laptop" })).rejects.toThrow(/only a task that hasn't started/);
+  });
+
+  it("carry out a machine said to Duck (AM6.6): tell_run puts the words in the run, update_task moves the task", async () => {
+    const f = fleet();
+    const backend = fakeRunBackend();
+    const store = createRunStore(backend, () => backend.clock.now);
+    const run = await store.start("pd", "Make the level", false);
+    await store.setThread(run.id, "th1");
+    const t = await store.putTask({ runId: run.id, title: "The shader task", source: "brief" });
+    const host = { store, port: f.port, machines: f.machines } as unknown as RunHost;
+    const update = orchestratorTools(host).find((x) => x.name === "update_task")!;
+    const move = () => update.run({ task_id: t.id, machine: "laptop" } as never, { threadId: "th1" } as never);
+    await expect(move()).rejects.toThrow("a task's machine follows the user's own words only");
+    const said = "Run the shader task on the laptop";
+    const duck = { ...toolCtx(fakePort({ projects: [HOME] })), runs: store, request: said };
+    expect(await tellRun.run({ message: said }, duck)).toMatch(/^Sent to the Game run/);
+    await move();
+    expect((await store.tasks(run.id))[0].machine).toBe("L");
+    // run_status names it.
+    const status = (await runStatus.run({}, { ...duck, fleet: { machines: () => [{ id: "L", name: "laptop" }] } } as never)) as { runs: { home?: string; tasks: { machine?: string }[] }[] };
+    expect(status.runs[0].tasks[0].machine).toBe("laptop");
   });
 
   it("refuse a machine the user didn't name", async () => {

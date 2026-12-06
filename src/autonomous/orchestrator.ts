@@ -258,6 +258,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     limits: () => deps.limits?.() ?? Promise.resolve(null),
     files: deps.files,
     cleanUp: (runId) => cleanUp(runId),
+    machineName: (id) => machines.name(id),
     later: deps.later ?? defaultLater,
     now,
   });

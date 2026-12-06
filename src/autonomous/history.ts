@@ -12,6 +12,8 @@
 //   turns off (`recordTranscripts`).
 // - **Which media are gone:** a post's or a decision's file that's no longer on
 //   disk shows as gone rather than failing when opened.
+// - **Each task's machine** (AM6.6), by name, for a task that ran on another
+//   machine than the run's home; its worker's transcript is read there.
 
 import type { StoredFile } from "../ipc/assistant";
 import type { Decision, Post, Run, Task } from "../ipc/autonomous";
@@ -23,6 +25,9 @@ export interface WorkerRecord {
   instance: string | null;
   /** Its transcript (the Claude Code session id), when known. */
   transcript: string | null;
+  /** The machine it ran on (its fleet id), when not the run's home: its
+   *  transcript is on that machine's disk. */
+  machine: string | null;
 }
 
 export interface RunHistory {
@@ -35,6 +40,9 @@ export interface RunHistory {
   workers: WorkerRecord[];
   /** The ids of the media of the run's posts and decisions that are no longer on disk. */
   gone: string[];
+  /** The names of the machines its tasks ran on besides home, by fleet id, and
+   *  home's under "". */
+  machines: Record<string, string>;
 }
 
 export interface HistoryDeps {
@@ -44,6 +52,8 @@ export interface HistoryDeps {
   session(instanceId: string): { transcript: string | null } | null;
   /** Of these stored files (id, name), the ids still on disk. */
   present(files: [string, string][]): Promise<string[]>;
+  /** A machine's name by its fleet id, when it's one of the user's now. */
+  machineName?(id: string): string | null;
 }
 
 /** Posts read per page while looking for media. */
@@ -71,7 +81,7 @@ export function workersOf(tasks: readonly Task[], recorded: Readonly<Record<stri
     .filter((t) => t.session || recorded[t.id])
     .map((t) => {
       const live = t.session ? session(t.session) : null;
-      return { taskId: t.id, instance: live ? t.session : null, transcript: live?.transcript ?? recorded[t.id] ?? null };
+      return { taskId: t.id, instance: live ? t.session : null, transcript: live?.transcript ?? recorded[t.id] ?? null, machine: t.machine ?? null };
     });
 }
 
@@ -87,11 +97,16 @@ export async function runHistory(deps: HistoryDeps, runId: string): Promise<RunH
   const media = new Map<string, string>();
   for (const m of [...posts, ...decisions].flatMap((x) => storedFiles(x.media))) media.set(m.id, m.name);
   const present = media.size ? new Set(await deps.present([...media]).catch(() => [...media.keys()])) : new Set<string>();
+  const settings = store.settings(runId);
+  const machines: Record<string, string> = {};
+  if (settings.home) machines[""] = settings.home.name;
+  for (const t of tasks) if (t.machine) machines[t.machine] = deps.machineName?.(t.machine) ?? "another machine";
   return {
     runId,
+    machines,
     decisions: [...decisions].sort((a, b) => a.created - b.created),
     files,
-    workers: workersOf(tasks, store.settings(runId).transcripts, deps.session),
+    workers: workersOf(tasks, settings.transcripts, deps.session),
     gone: [...media.keys()].filter((id) => !present.has(id)),
   };
 }

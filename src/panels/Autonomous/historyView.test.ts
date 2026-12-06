@@ -19,10 +19,11 @@ describe("the history's board", () => {
       decisions: [],
       files: ["decisions/b.md", "report.md"],
       workers: [
-        { taskId: "a", instance: "i1", transcript: "sess-a" },
-        { taskId: "b", instance: null, transcript: "sess-b" },
+        { taskId: "a", instance: "i1", transcript: "sess-a", machine: null },
+        { taskId: "b", instance: null, transcript: "sess-b", machine: null },
       ],
       gone: [],
+      machines: { "": "desktop" },
     });
     expect(rows.map((r) => [r.task.title, r.where, r.log, r.transcript, r.open])).toEqual([
       ["Never ran", null, null, null, false],
@@ -32,6 +33,20 @@ describe("the history's board", () => {
     ]);
     // Before the history comes: the board alone.
     expect(boardRows(tasks, undefined).map((r) => r.transcript)).toEqual([null, null, null, null]);
+    // One machine: no machine shown.
+    expect(rows.map((r) => r.machine)).toEqual([null, null, null, null]);
+  });
+
+  it("names each task's machine once the run used another, and where its work is there (AM6.6)", () => {
+    const tasks = [
+      task({ id: "a", title: "Shader", state: "failed", ord: 1, branch: "agent/r-a", slot: "app-slot-1", machine: "L" }),
+      task({ id: "b", title: "Level", state: "landed", ord: 2 }),
+    ];
+    const history = { runId: "r", decisions: [], files: [], workers: [], gone: [], machines: { "": "desktop", L: "laptop" } };
+    expect(boardRows(tasks, history).map((r) => [r.task.title, r.machine, r.machineId, r.where])).toEqual([
+      ["Shader", "laptop", "L", "agent/r-a in app-slot-1 on laptop"],
+      ["Level", "desktop", null, null],
+    ]);
   });
 
   it("says how each decision ended", () => {

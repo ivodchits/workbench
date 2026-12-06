@@ -72,6 +72,23 @@ describe("run_status", () => {
     expect(out.note).toBe("No run is on now; this is the latest one.");
     await expect(runStatus.run({ project: "Nope" }, ctx)).rejects.toThrow('no project "Nope"');
   });
+
+  it("names each task's machine that isn't home, and the machine a task waits for (AM6.6)", async () => {
+    const { store, ctx } = await setup();
+    const r = await store.start("p2", "Make the level", false);
+    await store.setSettings(r.id, { home: { id: "D", name: "desktop" } } as never);
+    const a = await store.putTask({ runId: r.id, title: "Shader", source: "brief", machine: "L" });
+    await store.putTask({ runId: r.id, title: "Level", source: "brief" });
+    await store.setSettings(r.id, { away: { [a.id]: { machine: "L", why: "off", since: 0, decision: null, held: false } } });
+    const plain = ((await runStatus.run({}, ctx)) as Report).runs[0] as Report["runs"][0] & { home?: string };
+    expect(plain.home).toBe("desktop");
+    expect(plain.tasks).toEqual([
+      { title: "Shader", state: "queued", machine: "another machine", waitsFor: "another machine" },
+      { title: "Level", state: "queued" },
+    ]);
+    const named = ((await runStatus.run({}, { ...ctx, fleet: { machines: () => [{ id: "L", name: "laptop" }] } } as never)) as Report).runs[0];
+    expect(named.tasks[0]).toMatchObject({ machine: "laptop", waitsFor: "laptop" });
+  });
 });
 
 describe("tell_run", () => {

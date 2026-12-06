@@ -24,7 +24,7 @@ import type { WorkbenchPort } from "./port";
 import type { ClientMessage, DuckEndpoint, DuckEvent } from "./protocol";
 import type { Remotes } from "./remotes";
 import { createLinkTransport, type SwitchTransport } from "./switchTransport";
-import { createRemotePort, serveWorkbench, type PortDown, type PortEvent, type PortUp, type RemotePort } from "./port.remote";
+import { createRemotePort, serveWorkbench, type MediaShownSource, type PortDown, type PortEvent, type PortUp, type RemotePort } from "./port.remote";
 
 type Envelope =
   | { ch: "pc"; msg: HostUp | HostDown }
@@ -66,7 +66,8 @@ export interface FleetHub {
 export function createFleetHub(deps: {
   hosts: Hosts;
   send: (to: string, text: string) => void;
-  events: (name: PortEvent, args: unknown[]) => void;
+  /** `machine`: the fleet id of the machine it came from. */
+  events: (name: PortEvent, args: unknown[], machine: string) => void;
   /** A machine's host said hello: it's connected to this one (F3.2). */
   connected?: (id: string) => void;
   /** A machine's Workbench is here, its projects and sessions with it (its first
@@ -116,7 +117,7 @@ export function createFleetHub(deps: {
       if (msg.type === "port.hello") {
         ports.get(from)?.close();
         stated.delete(from);
-        ports.set(from, createRemotePort(from, msg.name, (down) => out(from, { ch: "workbench", msg: down }), deps.events));
+        ports.set(from, createRemotePort(from, msg.name, (down) => out(from, { ch: "workbench", msg: down }), (n, a) => deps.events(n, a, from)));
       }
       ports.get(from)?.receive(msg);
       if (msg.type === "port.state" && ports.has(from) && !stated.has(from)) {
@@ -154,11 +155,13 @@ export function serveFleet(deps: {
   port: WorkbenchPort;
   send: (to: string, text: string) => void;
   remotes?: Remotes;
+  /** What this machine's sessions show, passed to the main (AM6.6). */
+  media?: MediaShownSource;
 }): FleetServing {
   const out = (e: Envelope) => deps.send(deps.main, JSON.stringify(e));
   const pc = serveHost("pc", deps.pc, (msg) => out({ ch: "pc", msg }), deps.name);
   out({ ch: "pc", msg: pc.hello });
-  const wb = serveWorkbench(deps.port, deps.name, (msg) => out({ ch: "workbench", msg }), undefined, deps.remotes);
+  const wb = serveWorkbench(deps.port, deps.name, (msg) => out({ ch: "workbench", msg }), undefined, deps.remotes, deps.media);
   return {
     main: deps.main,
     name: deps.name,

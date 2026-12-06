@@ -1,28 +1,45 @@
 // A worker's transcript, read-only (AM6.1): a past run's worker, read by its Claude
 // Code session id, whether or not its session is still in the dock. The console's
-// own feed and renderer draw it; nothing follows, since nothing is appended.
+// own feed and renderer draw it; nothing follows, since nothing is appended. A
+// worker that ran on another machine (AM6.6) is read there, over the fleet, with
+// that machine's media.
 
 import { useEffect, useRef, useState } from "react";
 
 import "../../theme/transcript.css";
 
+import { fleetMedia } from "../../state/fleetMedia";
 import { desktopMedia } from "../../state/media";
 import { createFeed } from "../../transcript/feed";
+import { fleetSessionSource } from "../../transcript/fleetSource";
 import { createRenderer } from "../../transcript/render";
 import { sessionSource } from "../../transcript/sessionSource";
 
-export default function PastTranscript({ sessionId, title, onClose }: { sessionId: string; title: string; onClose(): void }) {
+export default function PastTranscript({
+  sessionId,
+  title,
+  machine,
+  onClose,
+}: {
+  sessionId: string;
+  title: string;
+  /** The machine it ran on, when not this one: its fleet id and name. */
+  machine?: { id: string; name: string } | null;
+  onClose(): void;
+}) {
   const listRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState({ ready: false, count: 0, earlier: false, loading: false });
   const loadEarlier = useRef<() => void>(() => {});
+  const machineId = machine?.id ?? null;
+  const machineName = machine?.name ?? "";
 
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
-    const renderer = createRenderer(list, { media: desktopMedia });
+    const renderer = createRenderer(list, { media: machineId ? fleetMedia(machineId, machineName) : desktopMedia });
     let first = true;
-    const feed = createFeed(sessionSource(sessionId), (why) => {
+    const feed = createFeed(machineId ? fleetSessionSource(machineId, sessionId) : sessionSource(sessionId), (why) => {
       const scroll = scrollRef.current;
       const fromEnd = scroll ? scroll.scrollHeight - scroll.scrollTop : 0;
       renderer.update(feed.items);
@@ -39,7 +56,7 @@ export default function PastTranscript({ sessionId, title, onClose }: { sessionI
       feed.stop();
       renderer.clear();
     };
-  }, [sessionId]);
+  }, [sessionId, machineId, machineName]);
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
@@ -49,7 +66,7 @@ export default function PastTranscript({ sessionId, title, onClose }: { sessionI
         </button>
         <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{title}</span>
         <span style={{ color: "var(--wb-textFaint)" }} title={sessionId}>
-          transcript · read-only
+          transcript{machine ? ` on ${machine.name}` : ""} · read-only
         </span>
       </div>
       <div ref={scrollRef} style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "0 12px 12px" }}>
@@ -59,7 +76,9 @@ export default function PastTranscript({ sessionId, title, onClose }: { sessionI
           </button>
         )}
         <div ref={listRef} />
-        {state.ready && state.count === 0 && <div className="wb-auto-empty">the transcript isn't on this machine any more</div>}
+        {state.ready && state.count === 0 && (
+          <div className="wb-auto-empty">{machine ? `the transcript isn't on ${machine.name} any more, or ${machine.name} isn't connected` : "the transcript isn't on this machine any more"}</div>
+        )}
       </div>
     </div>
   );

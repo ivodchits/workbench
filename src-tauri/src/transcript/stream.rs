@@ -787,7 +787,7 @@ pub fn transcript_read_back(
 
 /// A session id names a transcript file, never a path: a UUID's letters, digits and
 /// dashes.
-fn session_id_ok(id: &str) -> bool {
+pub(crate) fn session_id_ok(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 

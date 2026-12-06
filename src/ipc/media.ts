@@ -35,6 +35,12 @@ export function mediaUrl(id: string): string {
   return convertFileSrc(id, "wbmedia");
 }
 
+/** Another machine's files, fetched whole to this one (a run's worker over there
+ *  showed them, autonomous plan AM6.6); the gone, unknown and too big are left out. */
+export function fleetMediaFetch(machine: string, ids: string[]): Promise<{ path: string; name: string; caption: string | null }[]> {
+  return invoke("fleet_media_fetch", { machine, ids });
+}
+
 export function onMediaShown(cb: (instanceId: string, ids: string[]) => void): Promise<UnlistenFn> {
   return listen<{ instanceId: string; ids: string[] }>("media-shown", (e) => cb(e.payload.instanceId, e.payload.ids));
 }

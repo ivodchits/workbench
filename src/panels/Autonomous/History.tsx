@@ -50,7 +50,7 @@ export default function History({ run, tasks, gone }: { run: Run; tasks: Task[];
   const auto = useAutoState();
   const history = auto.histories[run.id];
   const [tab, setTab] = useState<Tab>("board");
-  const [transcript, setTranscript] = useState<{ id: string; title: string } | null>(null);
+  const [transcript, setTranscript] = useState<{ id: string; title: string; machine: { id: string; name: string } | null } | null>(null);
   useEffect(() => {
     openHistory(run.id);
     setTranscript(null);
@@ -79,10 +79,10 @@ export default function History({ run, tasks, gone }: { run: Run; tasks: Task[];
         ))}
       </div>
       {transcript ? (
-        <PastTranscript sessionId={transcript.id} title={transcript.title} onClose={() => setTranscript(null)} />
+        <PastTranscript sessionId={transcript.id} title={transcript.title} machine={transcript.machine} onClose={() => setTranscript(null)} />
       ) : (
         <div style={{ flex: 1, minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column", gap: 8, padding: "0 12px 12px" }}>
-          {tab === "board" && <Board run={run} tasks={tasks} history={history} onTranscript={(id, title) => setTranscript({ id, title })} />}
+          {tab === "board" && <Board run={run} tasks={tasks} history={history} onTranscript={(id, title, machine) => setTranscript({ id, title, machine })} />}
           {tab === "decisions" && <Decisions history={history} tasks={tasks} gone={gone} />}
           {tab === "files" && <Files run={run} tasks={tasks} history={history} />}
         </div>
@@ -91,13 +91,28 @@ export default function History({ run, tasks, gone }: { run: Run; tasks: Task[];
   );
 }
 
-function Board({ run, tasks, history, onTranscript }: { run: Run; tasks: Task[]; history: RunHistory | undefined; onTranscript(id: string, title: string): void }) {
+function Board({
+  run,
+  tasks,
+  history,
+  onTranscript,
+}: {
+  run: Run;
+  tasks: Task[];
+  history: RunHistory | undefined;
+  onTranscript(id: string, title: string, machine: { id: string; name: string } | null): void;
+}) {
   const rows = useMemo(() => boardRows(tasks, history), [tasks, history]);
   if (!rows.length) return <div className="wb-auto-empty">the run had no tasks</div>;
   return (
     <>
       {rows.map((r) => (
-        <BoardCard key={r.task.id} run={run} row={r} onTranscript={() => r.transcript && onTranscript(r.transcript, r.task.title)} />
+        <BoardCard
+          key={r.task.id}
+          run={run}
+          row={r}
+          onTranscript={() => r.transcript && onTranscript(r.transcript, r.task.title, r.machineId ? { id: r.machineId, name: r.machine ?? "another machine" } : null)}
+        />
       ))}
     </>
   );
@@ -116,6 +131,11 @@ function BoardCard({ run, row, onTranscript }: { run: Run; row: BoardRow; onTran
         <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--wb-text)" }} title={task.title}>
           {task.title}
         </span>
+        {row.machine && (
+          <span className={`wb-auto-tag wb-auto-tag-machine${row.machineId ? " wb-auto-tag-away" : ""}`} title={`ran on ${row.machine}${row.machineId ? "" : " (home)"}`}>
+            @{row.machine}
+          </span>
+        )}
         <span className="wb-auto-tag" title="where the task came from">
           {task.source}
         </span>

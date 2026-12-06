@@ -272,7 +272,7 @@ The design answer is that **the orchestrator's context is a cache, never the rec
   - Resources belong to a machine: a dev server port on the laptop doesn't clash with
     one on the desktop (see below).
 
-### Which machine does the work (agreed 2026-12-05; built in AM6.4–AM6.6)
+### Which machine does the work (agreed 2026-12-05; built in AM6.4–AM6.7)
 
 - **The home machine** is the device where you turned autonomous mode on: the machine
   of the run's project. The run records it (its fleet id, and its name for showing).
@@ -1768,14 +1768,86 @@ unless changed.
     machine of each unlanded task in the final report (`workLeft`) and the board's
     "its work is on …" line. A worker on another machine: its transcript and its
     media (`show_media` there) reach the run.
-  - **Where runs live (found in AM6.4):** runs live at Duck's main, so Duck reads
-    them wherever its lease is. What's left:
-    - a run on another machine's project (refused at start today): its reads, slots
-      and landing happen on that machine;
-    - the lease moving mid-run (F6.1): the run moves with Duck's database, and its
-      home's tasks must then be another machine's.
+  - **Where runs live (found in AM6.4):** moved to AM6.7 (2026-12-06).
 - **Done when:** each item has its test, and a live test owed: the phone and Duck
   against a real run with a task on the laptop.
+- **Built (2026-12-06):**
+  - **Split:** runs that live elsewhere (a run on another machine's project, and the
+    lease moving mid-run) are AM6.7. Both come down to a run whose home isn't the
+    machine Duck runs on, and the lease move also needs the run's folder (in app
+    data, not mirrored) to reach the new main.
+  - **The phone** (`src/pwa/autonomous.ts`):
+    - The run screen asks for the run's machines (`auto.machines`) with the
+      snapshot, and keeps them (`AutoView.machines`).
+    - Each task's chip (`machineChip`, as on the desktop) beside its title on the now
+      strip, the cards and the posts; none for a user with one machine. A chip is a
+      slot repainted on every change, so a moved task's chips all follow.
+    - A queued task's chip opens a menu: home first, off ones marked. Picking one
+      sends `auto.move`. The bridge lets a phone send `auto.machines` and
+      `auto.move` (home is null).
+    - The now strip's "waits for laptop" uses the machines' names.
+  - **Duck** (`tools/runs.ts`): `run_status` gives a task's machine when it isn't
+    home, the machine a waiting task waits for, and the run's home once a task is
+    elsewhere. Names come from Duck's fleet list.
+  - **History:**
+    - `workLeft` and Workbench's report say which machine unlanded work is on ("…
+      in slot game-slot-1 on laptop"), as does `finish_run`'s list.
+    - `RunHistory` carries the names of the machines the tasks ran on, and each
+      worker's machine. The board shows `@laptop` on every card once a task ran
+      elsewhere, and "its work is on … on laptop".
+    - The history reads a worker's session through the fleet port, so a laptop
+      worker still in its dock is found.
+  - **A worker's transcript on another machine:**
+    - The transcript socket (`remote/transcript.rs`) serves a session by its Claude
+      Code session id with no instance (`?transcript=<id>`): `start` at the file's
+      end, then `back` pages. Nothing is followed.
+    - `fleetSessionSource` opens it on that machine over the fleet view.
+      `PastTranscript` uses it for a worker that ran elsewhere, with that machine's
+      media (`fleetMedia`), and says "transcript on laptop".
+  - **A worker's media on another machine:**
+    - The laptop's served port passes `show_media` on as a port event
+      (`mediaShown`: the session and the files' ids).
+    - The main's fleet port hands it out with the machine's id (`onRemoteMedia`).
+      If the session is a run's worker, the files are fetched whole first
+      (`fleet_media_fetch`, to the fleet cache under their own names, up to 50 MB
+      each). They then go to the run as at home (`routeWorkerMedia`).
+  - **Checked by tests:**
+    - The phone's chips and menu on its own markup: none with one machine, a move
+      sent, the moved task's chips following.
+    - The bridge passes `auto.machines` and `auto.move`.
+    - `run_status`: the machine, the wait, home.
+    - "Run the shader task on the laptop" through `tell_run`: refused before, and
+      `update_task` moves it after.
+    - The report's and the board's machine. The history's workers and machines.
+    - A laptop's `show_media` reaches the main with the laptop's id, and stops with
+      the link.
+    - Rust: a fetched file keeps its name and nothing a path could use.
+  - **Live test owed:**
+    - the phone and Duck against a real run with a task on the laptop: the chip,
+      the menu and `run_status`;
+    - a laptop worker's transcript opened from the history;
+    - a picture a laptop worker shows, reaching the run's feed.
+
+### Step AM6.7 — Runs that live elsewhere (split from AM6.6, 2026-12-06)
+- **Goal:** A run's home can be another machine than the one Duck runs on: you
+  start one on the laptop's project, or Duck's lease moves mid-run.
+- **Depends on:** AM6.6, F6.1.
+- **Build:**
+  - **The run's home is a machine, not "here".** A task with no machine runs at the
+    run's home (`settings.home`), whichever machine Duck is on. Its slots, workers,
+    landing, cleanup and reads go through the fleet port to that machine. That means
+    a port call for landing (`landBranch`, and `landFetched` there), the
+    orchestrator's reads (files, grep), and home workers' prompts routed as remote
+    ones.
+  - **A run on another machine's project:** no longer refused at start; its home is
+    that machine.
+  - **The lease moving mid-run:** the new main finds the runs in Duck's database
+    and carries on. Their home stays where it was, so its tasks are now another
+    machine's. The run's folder (notebook, plans, decisions logs, report) has to
+    reach the new main: mirrored with the workspace, or read from home.
+- **Done when:** a run on the laptop's project started from the desktop lands on
+  the laptop (a test with fake machines); a lease move keeps a run going with its
+  folder (a test); live test owed on both machines.
 
 ## Phase AM7 — Calibration and 3.0.0
 
@@ -1827,6 +1899,7 @@ unless changed.
 - [x] AM6.3 Duck knows (live test owed: Duck's drawer against a real run; the task's machine moved to AM6.4)
 - [x] AM6.4 Tasks on other machines (live test owed: a real run with one task on the laptop; off machines moved to AM6.5, the surfaces to AM6.6)
 - [x] AM6.5 Machines that are off (live test owed: the laptop off, gone mid-task and back, a prompt there, the cleanup on both machines)
-- [ ] AM6.6 Everywhere, per machine
+- [x] AM6.6 Everywhere, per machine (live test owed: the phone and Duck against a real run with a task on the laptop, a laptop worker's transcript and picture; runs elsewhere moved to AM6.7)
+- [ ] AM6.7 Runs that live elsewhere
 - [ ] AM7.1 A first run on a small project
 - [ ] AM7.2 Normal autonomy on Workbench, and 3.0.0

@@ -131,18 +131,21 @@ export function nextTask(tasks: readonly Task[], settings: RunSettings, ctx: Sta
   return queued.find((t) => cantStart(t, tasks, settings, ctx) === null) ?? null;
 }
 
-/** Where each task that didn't land stands, and where its work is. */
-export function workLeft(tasks: readonly Task[]): string[] {
+/** Where each task that didn't land stands, and where its work is: on which
+ *  machine too, for a task that ran on another than the run's home (AM6.6).
+ *  `machineName` names a machine by its fleet id. */
+export function workLeft(tasks: readonly Task[], machineName: (id: string) => string | null = () => null): string[] {
+  const on = (t: Task) => (t.machine ? ` on ${machineName(t.machine) ?? "another machine"}` : "");
   return tasks
     .filter((t) => t.state !== "landed" && t.state !== "dropped")
-    .map((t) => `- "${t.title}" (${t.state}): ${t.branch && t.slot ? `its work is on ${t.branch} in slot ${t.slot}` : "never started"}.`);
+    .map((t) => `- "${t.title}" (${t.state}): ${t.branch && t.slot ? `its work is on ${t.branch} in slot ${t.slot}${on(t)}` : "never started"}.`);
 }
 
 /** The report Workbench writes when the orchestrator didn't. */
-export function finalReport(tasks: readonly Task[], why: string): string {
+export function finalReport(tasks: readonly Task[], why: string, machineName?: (id: string) => string | null): string {
   const landed = tasks.filter((t) => t.state === "landed");
   const dropped = tasks.filter((t) => t.state === "dropped");
-  const left = workLeft(tasks);
+  const left = workLeft(tasks, machineName);
   return [
     `The run is over: ${why}. Workbench wrote this report.`,
     landed.length ? `Landed (${landed.length}):\n${landed.map((t) => `- "${t.title}"`).join("\n")}` : "Nothing landed.",
@@ -166,6 +169,8 @@ export interface SchedulerDeps {
   };
   /** Clean up after a run that turned off (AM6.5, `cleanup.ts`): after its report. */
   cleanUp?(runId: string): Promise<unknown>;
+  /** A machine's name by its fleet id, for the report (AM6.6). */
+  machineName?(id: string): string | null;
   later(ms: number, fn: () => void): () => void;
   now(): number;
 }
@@ -285,7 +290,7 @@ export function startScheduler(deps: SchedulerDeps): () => void {
   /** The report, unless the orchestrator wrote one. */
   async function report(runId: string, tasks: readonly Task[], reason: string) {
     if ((await deps.files.read(runId, REPORT).catch(() => null)) !== null) return;
-    const text = finalReport(tasks, reason);
+    const text = finalReport(tasks, reason, deps.machineName);
     await deps.files.write(runId, REPORT, `${text}\n`);
     await store.post({ runId, kind: "report", author: "system", body: text });
   }

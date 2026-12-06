@@ -6,8 +6,13 @@ import type { Decision, Task } from "../../ipc/autonomous";
 
 export interface BoardRow {
   task: Task;
-  /** Where its work is, when it didn't land: its branch and slot. */
+  /** Where its work is, when it didn't land: its branch and slot, and its machine
+   *  when that isn't home. */
   where: string | null;
+  /** The machine it ran on, by name, when the run used more than one (AM6.6). */
+  machine: string | null;
+  /** That machine's fleet id (null: home): its transcript is read there. */
+  machineId: string | null;
   /** Its worker's decisions log in the run folder, when there is one. */
   log: string | null;
   /** Its worker's transcript (a Claude Code session id). */
@@ -23,14 +28,23 @@ const STATE_ORDER: Record<Task["state"], number> = { running: 0, blocked: 0, lan
 export function boardRows(tasks: readonly Task[], history: RunHistory | undefined): BoardRow[] {
   const files = new Set(history?.files ?? []);
   const workers = new Map((history?.workers ?? []).map((w) => [w.taskId, w]));
+  const names = history?.machines ?? {};
+  const several = tasks.some((t) => t.machine);
+  const nameOf = (t: Task) => (t.machine ? (names[t.machine] ?? "another machine") : several ? (names[""] ?? "home") : null);
   return [...tasks]
     .sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.ord - b.ord || a.created - b.created)
     .map((task) => {
       const w = workers.get(task.id);
       const log = `decisions/${task.id}.md`;
+      const machine = nameOf(task);
       return {
         task,
-        where: task.state !== "landed" && task.state !== "dropped" && task.branch && task.slot ? `${task.branch} in ${task.slot}` : null,
+        where:
+          task.state !== "landed" && task.state !== "dropped" && task.branch && task.slot
+            ? `${task.branch} in ${task.slot}${task.machine ? ` on ${machine}` : ""}`
+            : null,
+        machine,
+        machineId: task.machine ?? null,
         log: files.has(log) ? log : null,
         transcript: w?.transcript ?? null,
         open: Boolean(w?.instance),

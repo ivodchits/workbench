@@ -137,17 +137,23 @@ function pair() {
   const hub = createFleetHub({
     hosts,
     send: (_to, text) => queueMicrotask(() => serving?.receive(text)),
-    events: (n, a) => fleet.dispatch(n, a),
+    events: (n, a, m) => fleet.dispatch(n, a, m),
     workbench: (id, up) => comings.push(`${id} ${up ? "up" : "down"} ${fleet.machines().find((m) => m.id === id)?.projects.length ?? 0}`),
   });
+  const shows = new Set<(id: string, ids: string[]) => void>();
   serving = serveFleet({
     main: "D",
     name: "laptop",
     pc: { media_control: () => "laptop paused" },
     port: laptop.port,
     send: (_to, text) => queueMicrotask(() => hub.receive("L", text)),
+    media: (cb) => {
+      shows.add(cb);
+      return () => void shows.delete(cb);
+    },
   });
-  return { desktop, laptop, hosts, fleet, hub, comings };
+  const show = (id: string, ids: string[]) => shows.forEach((cb) => cb(id, ids));
+  return { desktop, laptop, hosts, fleet, hub, comings, show, shows };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -193,6 +199,23 @@ describe("Duck's hosts across the fleet", () => {
     // Its own project's worker starts here.
     await fleet.startWorker({ projectId: "pd", runId: "r", taskId: "u", title: "level", slot: "w-slot-1", branch: "agent/r-u", base: null, model: "opus", effort: "medium", prompt: "go" });
     expect(desktop.calls).toContain("worker pd w-slot-1 from null");
+  });
+
+  it("passes on what a session on the laptop shows, with the laptop's id (AM6.6)", async () => {
+    const { fleet, show, shows } = pair();
+    await tick();
+    const heard: string[] = [];
+    const off = fleet.onRemoteMedia((m, id, ids) => heard.push(`${m} ${id} ${ids.join(",")}`));
+    show("sl", ["ab12", "cd34"]);
+    await tick();
+    expect(heard).toEqual(["L sl ab12,cd34"]);
+    off();
+    show("sl", ["ef56"]);
+    await tick();
+    expect(heard).toHaveLength(1);
+    serving?.stop();
+    serving = null;
+    expect(shows.size).toBe(0);
   });
 
   it("says when the laptop's Workbench is here with its projects, and when it went (AM6.5)", async () => {

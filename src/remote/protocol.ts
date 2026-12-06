@@ -355,7 +355,12 @@ export type RemoteDuckMessage =
   /** Your answer to a decision: an option's label or your own words. */
   | { type: "auto.answer"; decisionId: string; answer: string }
   /** Stop or Continue. */
-  | { type: "auto.act"; runId: string; action: "stop" | "continue" };
+  | { type: "auto.act"; runId: string; action: "stop" | "continue" }
+  /** The run's machines (AM6.6): its tasks' machine names and the menu's choices;
+   *  answered with `auto.machines`. */
+  | { type: "auto.machines"; runId: string }
+  /** Put a task that hasn't started on another of your machines (null: home). */
+  | { type: "auto.move"; runId: string; taskId: string; machine: string | null };
 
 /** What a phone host sends besides Duck messages (steps H1, H5): its `hello` and
  *  results, and Done or Snooze tapped on a reminder its app rang; H7: what its

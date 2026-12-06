@@ -26,6 +26,8 @@ describe("a past run's history", () => {
     const r = await store.start("p1", "Fix the save bug", true, {}, [shot]);
     const t = await store.putTask({ runId: r.id, title: "Fix save", source: "brief", state: "landed", session: "inst1", slot: "app-slot-1", branch: `agent/${r.id}-x` });
     const left = await store.putTask({ runId: r.id, title: "Tidy logs", source: "plan", state: "failed", session: "inst2", slot: "app-slot-2", branch: `agent/${r.id}-y` });
+    // AM6.6: one that ran on the laptop.
+    const away = await store.putTask({ runId: r.id, title: "Shader", source: "brief", state: "landed", session: "lap1", slot: "app-slot-1", branch: `agent/${r.id}-z`, machine: "L" });
     const asked = await store.ask({ runId: r.id, taskId: t.id, kind: "worker_question", question: "Keep the old format?", options: [{ label: "yes" }, { label: "no" }], defaultOption: "yes", media: [lost] });
     await store.answer(asked.id, "no");
     const timed = await store.ask({ runId: r.id, kind: "ask", question: "Which test first?", options: [{ label: "unit" }], defaultOption: "unit" });
@@ -44,8 +46,9 @@ describe("a past run's history", () => {
       store: after,
       files: { list: async () => ["decisions/" + t.id + ".md", "notebook.md", "report.md"] },
       // Only the first worker's session is still in the dock.
-      session: (id) => (id === "inst1" ? { transcript: "sess-0001-live" } : null),
+      session: (id) => (id === "inst1" ? { transcript: "sess-0001-live" } : id === "lap1" ? { transcript: "sess-0003-laptop" } : null),
       present: async (fs) => fs.filter(([, name]) => name !== "lost.png").map(([id]) => id),
+      machineName: (id) => (id === "L" ? "laptop" : null),
     };
     const h = await runHistory(deps, r.id);
     // Every decision, closed ones too, with how each ended.
@@ -56,9 +59,12 @@ describe("a past run's history", () => {
     expect(h.files).toEqual([`decisions/${t.id}.md`, "notebook.md", "report.md"]);
     // A worker still in the dock, and one closed whose transcript was kept.
     expect(h.workers).toEqual([
-      { taskId: t.id, instance: "inst1", transcript: "sess-0001-live" },
-      { taskId: left.id, instance: null, transcript: "sess-0002-recorded" },
+      { taskId: t.id, instance: "inst1", transcript: "sess-0001-live", machine: null },
+      { taskId: left.id, instance: null, transcript: "sess-0002-recorded", machine: null },
+      // On the laptop: its transcript is read there.
+      { taskId: away.id, instance: "lap1", transcript: "sess-0003-laptop", machine: "L" },
     ]);
+    expect(h.machines).toEqual({ L: "laptop" });
     // The brief's picture is still there; the one shown twice is gone.
     expect(h.gone).toEqual([lost.id]);
 
@@ -77,8 +83,8 @@ describe("a past run's history", () => {
     expect(storedFiles([file(3, "a.png"), { id: 3 }, null, "x", { id: "b", name: "b.txt" }]).map((f) => f.name)).toEqual(["a.png", "b.txt"]);
     const task = (id: string, session: string | null) => ({ id, session }) as never;
     expect(workersOf([task("t1", null), task("t2", "i2"), task("t3", null)], { t3: "sess-0003-kept" }, () => null)).toEqual([
-      { taskId: "t2", instance: null, transcript: null },
-      { taskId: "t3", instance: null, transcript: "sess-0003-kept" },
+      { taskId: "t2", instance: null, transcript: null, machine: null },
+      { taskId: "t3", instance: null, transcript: "sess-0003-kept", machine: null },
     ]);
   });
 });

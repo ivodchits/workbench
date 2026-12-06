@@ -130,7 +130,7 @@ import { decisionPush, pushDecisions } from "../autonomous/phone";
 import { runNews } from "../autonomous/duckNews";
 import { machinesView, moveTask, projectElsewhere, type MachinesView, type RunMachines } from "../autonomous/away";
 import { remotePushRun } from "../ipc/remote";
-import { mediaInfo, onMediaShown } from "../ipc/media";
+import { fleetMediaFetch, mediaInfo, onMediaShown } from "../ipc/media";
 import { createConfig, ipcConfigStore } from "./config";
 import { createMemoryHost, type TidyReport } from "./memory";
 import { Consolidation, createConsolidator, type Consolidator } from "./consolidate";
@@ -1099,7 +1099,7 @@ async function startShell(): Promise<Shell> {
   const hub = createFleetHub({
     hosts,
     send: hostSend,
-    events: (n, a) => fleetPort?.dispatch(n, a),
+    events: (n, a, m) => fleetPort?.dispatch(n, a, m),
     connected: (id) => {
       if (duckHere) void fleetTools.connected(id);
     },
@@ -1145,7 +1145,20 @@ async function startShell(): Promise<Shell> {
   const fleetLink = runFleetLink({
     status: () => fleetStatus().catch(() => null),
     hub,
-    serve: (main, name) => serveFleet({ main, name, pc: pcTools, port: localPort, send: hostSend, remotes: gitRemotes }),
+    serve: (main, name) =>
+      serveFleet({
+        main,
+        name,
+        pc: pcTools,
+        port: localPort,
+        send: hostSend,
+        remotes: gitRemotes,
+        // What a run's worker here shows reaches its run at the main (AM6.6).
+        media: (cb) => {
+          const off = onMediaShown(cb);
+          return () => void off.then((f) => f()).catch(() => {});
+        },
+      }),
     setSelf: (m) => (self = m),
     onStatus: (s) => {
       fleetTools.setStatus(s);
@@ -2033,6 +2046,24 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
       .catch((e: unknown) => console.warn("autonomous: a worker's media didn't reach its run", e));
   });
   scope.add(() => void offMedia.then((off) => off()));
+  // A worker on another machine (AM6.6): its files are fetched here first, and only
+  // a run worker's.
+  scope.add(
+    d.fleetPort.onRemoteMedia((machine, instanceId, ids) => {
+      void workerOf(runStore, instanceId)
+        .then((w) => (w ? fleetMediaFetch(machine, ids) : []))
+        .then((files) =>
+          routeWorkerMedia(
+            runStore,
+            instanceId,
+            files.map((f) => ({ path: f.path, name: f.name, caption: f.caption })),
+            attachPaths,
+            d.fleetPort.listSessions().find((x) => x.id === instanceId)?.title ?? "a worker",
+          ),
+        )
+        .catch((e: unknown) => console.warn("autonomous: a worker's media on another machine didn't reach its run", e));
+    }),
+  );
   // Each live run's mind (AM3.1): its own engine and threads, woken by the run's inbox.
   const orchestratorThreads = createThreadStore(onlyThreads(ipcBackend, (t) => t.mode === ORCHESTRATOR_MODE.id));
   await orchestratorThreads.load().catch((e: unknown) => console.error("duck: the orchestrators' threads didn't load", e));
@@ -2121,11 +2152,13 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
           {
             store: runStore,
             files: { list: autoFileList },
+            // A worker on another machine (AM6.6) is in the fleet port's list too.
             session: (id) => {
-              const x = localPort.listSessions().find((s) => s.id === id);
+              const x = d.fleetPort.listSessions().find((s) => s.id === id);
               return x ? { transcript: x.transcript ?? null } : null;
             },
             present: attachPresent,
+            machineName: (id) => d.runMachines.name(id),
           },
           runId,
         ),
@@ -2139,7 +2172,7 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
       },
       move: (runId, taskId, machine) =>
         moveTask({ store: runStore, machines: d.runMachines, project: (id) => d.fleetPort.listProjects().find((p) => p.id === id) ?? null }, runId, taskId, machine),
-      // A run's home is this machine: one on another machine's project waits for AM6.6.
+      // A run's home is this machine: one on another machine's project waits for AM6.7.
       startRefusal: (projectId) => {
         const there = projectElsewhere(d.runMachines, projectId);
         return there

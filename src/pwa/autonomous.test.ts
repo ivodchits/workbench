@@ -86,7 +86,10 @@ describe("the phone's run screen", () => {
     const ws = sockets[sockets.length - 1];
     ws.readyState = 1;
     ws.onopen?.();
-    expect(ws.sent).toEqual([{ type: "auto.open", runId: "r1" }]);
+    expect(ws.sent).toEqual([
+      { type: "auto.open", runId: "r1" },
+      { type: "auto.machines", runId: "r1" },
+    ]);
 
     const decided = post({ id: 2, kind: "decided", body: "Kept the old format.\nIt's what the docs say.", taskId: "t1" });
     frame(ws, {
@@ -154,10 +157,63 @@ describe("the phone's run screen", () => {
     frame(ws, { type: "error", message: "That decision was already answered." });
     expect($("auto-status").textContent).toBe("That decision was already answered.");
 
+    // One machine: no chip anywhere.
+    expect($("auto-overlay").querySelectorAll(".auto-machine")).toHaveLength(0);
+
     // Closed: the socket goes.
     $("auto-close").click();
     expect($("auto-overlay").classList.contains("hidden")).toBe(true);
     expect(ws.readyState).toBe(3);
+  });
+
+  it("shows each task's machine, and moves a task that hasn't started from its menu (AM6.6)", async () => {
+    const take = initAutonomous({ refused: () => {} });
+    take(snapshot(0));
+    $("runs-list").querySelector("button")!.click();
+    await flush();
+    const ws = sockets[sockets.length - 1];
+    ws.readyState = 1;
+    ws.onopen?.();
+    frame(ws, {
+      type: "auto.snapshot",
+      run: run(),
+      tasks: [task({ id: "t1", title: "Level", state: "queued", started: null }), task({ id: "t2", title: "Shader", ord: 2, machine: "L" })],
+      decisions: [],
+      posts: [post({ id: 11, taskId: "t1", body: "Queued the level." }), post({ id: 12, taskId: "t2", body: "Shader started." })],
+    });
+    // Before the machines come, only the task elsewhere says so (not by name yet).
+    expect($("auto-now").querySelector(".auto-machine")!.textContent).toBe("@another machine");
+    frame(ws, {
+      type: "auto.machines",
+      runId: "r1",
+      machines: { choices: [{ id: "", name: "desktop", home: true }, { id: "L", name: "laptop", home: false }], names: { L: "laptop" } },
+    });
+    const now = $("auto-now").querySelector<HTMLButtonElement>(".auto-machine")!;
+    expect(now.textContent).toBe("@laptop");
+    expect(now.classList.contains("away")).toBe(true);
+    expect(now.disabled).toBe(true);
+    $("auto-show-feed").click();
+    const chips = [...$("auto-feed-list").querySelectorAll<HTMLButtonElement>(".auto-machine")];
+    expect(chips.map((c) => [c.textContent, c.disabled])).toEqual([
+      ["@desktop", false],
+      ["@laptop", true],
+    ]);
+
+    // The queued task's menu: home first, then the laptop.
+    chips[0].click();
+    expect($("auto-menu").classList.contains("hidden")).toBe(false);
+    const choices = [...$("auto-menu").querySelectorAll<HTMLButtonElement>("button")];
+    expect(choices.map((b) => b.firstChild!.textContent)).toEqual(["✓ desktop", "laptop"]);
+    choices[1].click();
+    expect($("auto-menu").classList.contains("hidden")).toBe(true);
+    expect(ws.sent).toContainEqual({ type: "auto.move", runId: "r1", taskId: "t1", machine: "L" });
+
+    // The run moved it: every chip of the task follows.
+    frame(ws, { type: "auto.task", task: task({ id: "t1", title: "Level", state: "queued", started: null, machine: "L" }) });
+    const moved = $("auto-feed-list").querySelector<HTMLButtonElement>(".auto-machine")!;
+    expect(moved.textContent).toBe("@laptop");
+    expect(moved.classList.contains("away")).toBe(true);
+    $("auto-close").click();
   });
 
   it("is opened by a tapped push on its project", () => {

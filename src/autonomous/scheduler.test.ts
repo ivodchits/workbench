@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Task } from "../ipc/autonomous";
 import type { RateLimits } from "../ipc/usageLimits";
-import { cantStart, chosenMax, finalReport, nextTask } from "./scheduler";
+import { cantStart, chosenMax, finalReport, nextTask, workLeft } from "./scheduler";
 import { DEFAULT_SETTINGS, runSettings } from "./settings";
 
 const at = 1_000_000;
@@ -113,5 +113,11 @@ describe("Workbench's report", () => {
         'Dropped (1):\n- "Old idea"',
       ].join("\n\n"),
     );
+  });
+
+  it("says which machine the unlanded work is on, when it isn't home (AM6.6)", () => {
+    const tasks = [task({ title: "Shader", state: "failed", branch: "agent/r1-s", slot: "game-slot-1", machine: "L" })];
+    expect(workLeft(tasks, (id) => (id === "L" ? "laptop" : null))).toEqual(['- "Shader" (failed): its work is on agent/r1-s in slot game-slot-1 on laptop.']);
+    expect(workLeft(tasks)).toEqual(['- "Shader" (failed): its work is on agent/r1-s in slot game-slot-1 on another machine.']);
   });
 });

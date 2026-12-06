@@ -3,6 +3,7 @@
 // socket. Pure: `autonomous.ts` draws it.
 
 import type { DuckEvent } from "../assistant/protocol";
+import type { MachinesView } from "../autonomous/away";
 import type { Decision, Post, Run, Task } from "../ipc/autonomous";
 
 /** Posts a snapshot carries (the desktop's `SNAPSHOT_POSTS`), and a page of older
@@ -23,6 +24,9 @@ export interface AutoView {
   loadingOlder: boolean;
   /** The snapshot came. */
   ready: boolean;
+  /** The run's machines (AM6.6): its tasks' machine names and the chip menu's
+   *  choices; null until asked for and come. */
+  machines: MachinesView | null;
 }
 
 export const emptyAuto = (runId: string): AutoView => ({
@@ -34,6 +38,7 @@ export const emptyAuto = (runId: string): AutoView => ({
   older: false,
   loadingOlder: false,
   ready: false,
+  machines: null,
 });
 
 const byOrd = (a: Task, b: Task) => a.ord - b.ord || a.created - b.created;
@@ -56,6 +61,8 @@ export function applyAuto(v: AutoView, e: DuckEvent): AutoView {
       };
     case "auto.run":
       return e.run.id === v.runId ? { ...v, run: e.run } : v;
+    case "auto.machines":
+      return e.runId === v.runId ? { ...v, machines: e.machines } : v;
     case "auto.task":
       if (e.task.runId !== v.runId) return v;
       return { ...v, tasks: [...v.tasks.filter((t) => t.id !== e.task.id), e.task].sort(byOrd) };

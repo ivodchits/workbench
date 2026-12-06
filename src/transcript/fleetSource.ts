@@ -74,3 +74,12 @@ export function fleetTranscriptSource(machine: string, instanceId: string, onLin
     onLink,
   });
 }
+
+/** A finished session's transcript by its Claude Code session id, on machine
+ *  `machine` (autonomous plan AM6.6): a past run's worker that ran there, read back
+ *  whether or not its session is still in that machine's dock. Nothing follows. */
+export function fleetSessionSource(machine: string, sessionId: string): TranscriptSource {
+  return transcriptSource("", {
+    open: (params) => fleetSocketLike(machine, withQuery("/api/transcript", { ...params, transcript: sessionId })),
+  });
+}

@@ -19,6 +19,11 @@
 //! - up `back { id, before }` → down `page { id, sessionId, lines, offset,
 //!   nextOffset, end }` — the page of history ending at `before`.
 //!
+//! **A finished session by its id** (autonomous plan AM6.6): `?transcript=<Claude
+//! Code session id>` and no instance reads a transcript that may belong to no
+//! session in the dock now (a past run's worker on this machine, read from the
+//! main). Nothing is followed: `start` at the file's end, then `back` pages.
+//!
 //! **Only the conversation travels.** Most of a transcript is bookkeeping the
 //! renderer never shows — one trivial prompt appends ~270 KB, nearly all of it
 //! `attachment` lines. Lines are cut down to what `transcript/model.ts` keeps (main-
@@ -47,6 +52,8 @@ use crate::transcript::stream::{self, Lines, Note};
 pub(super) struct TranscriptQuery {
     #[serde(default)]
     instance: String,
+    /// A Claude Code session id to read back, with no instance (see the module note).
+    transcript: Option<String>,
     /// The transcript a reconnecting phone was reading…
     session: Option<String>,
     /// …and the offset it had got to.
@@ -83,7 +90,45 @@ pub(super) async fn follow(
     allowed: impl Fn() -> bool + Send + 'static,
 ) {
     let resume = q.session.zip(q.offset);
-    handle(socket, state, q.instance, resume, allowed).await
+    match q.transcript {
+        Some(sid) if q.instance.is_empty() => read_only(socket, state, sid, allowed).await,
+        _ => handle(socket, state, q.instance, resume, allowed).await,
+    }
+}
+
+/// A finished session's transcript by its id: `start` at its end, then pages of
+/// history as asked. A session id that names no file here gets an empty start.
+async fn read_only(mut socket: WebSocket, state: Arc<RemoteState>, session_id: String, allowed: impl Fn() -> bool) {
+    if !stream::session_id_ok(&session_id) {
+        return;
+    }
+    let mut kick = state.kick.subscribe();
+    let path = crate::transcript::find_transcript(&state.app, &session_id);
+    let end = path.as_ref().and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len());
+    let cur = Cursor { session_id: Some(session_id), path, offset: end };
+    if !send(&mut socket, &json!({ "type": "start", "sessionId": cur.session_id, "offset": end })).await {
+        return;
+    }
+    loop {
+        tokio::select! {
+            _ = kick.changed() => {
+                if !allowed() {
+                    break;
+                }
+            },
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Text(t))) => {
+                    if let Some(reply) = request(&cur, t.as_str()) {
+                        if !send(&mut socket, &reply).await {
+                            break;
+                        }
+                    }
+                }
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                _ => {}
+            },
+        }
+    }
 }
 
 /// Gives the follow back however the socket ends.

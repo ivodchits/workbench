@@ -31,8 +31,12 @@ export type PortUp =
   | { type: "port.event"; name: PortEvent; args: unknown[] }
   | { type: "port.result"; id: string; ok: boolean; output: unknown };
 
-/** The port's events another machine passes on. */
-export type PortEvent = "phase" | "compactionEnd" | "sessionYouStarted" | "choices" | "promptFailed";
+/** The port's events another machine passes on. `mediaShown`: a session there
+ *  showed files (`show_media`), by its instance and the files' ids (AM6.6). */
+export type PortEvent = "phase" | "compactionEnd" | "sessionYouStarted" | "choices" | "promptFailed" | "mediaShown";
+
+/** Hear what this machine's sessions show (`show_media`); returns the stop. */
+export type MediaShownSource = (cb: (instanceId: string, ids: string[]) => void) => () => void;
 
 /** The members another machine runs when asked: plain data in and out. */
 export const REMOTE_METHODS = new Set<string>([
@@ -109,6 +113,7 @@ export function serveWorkbench(
   send: (msg: PortUp) => void,
   every = STATE_EVERY_MS,
   remotes?: Remotes,
+  media?: MediaShownSource,
 ): { receive(msg: PortDown): void; stop(): void } {
   let last = "";
   const pushState = () => {
@@ -133,6 +138,8 @@ export function serveWorkbench(
     port.onCompactionEnd((id, phase) => event("compactionEnd", [id, phase])),
     port.onSessionYouStarted((id, projectId) => event("sessionYouStarted", [id, projectId])),
     port.onChoices(() => event("choices", [])),
+    // What a run's worker here shows goes to its run at the main (AM6.6).
+    ...(media ? [media((id, ids) => send({ type: "port.event", name: "mediaShown", args: [id, ids] }))] : []),
   ];
   const timer = setInterval(pushState, every);
   const hello = () => {

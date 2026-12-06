@@ -892,7 +892,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       const busy = (await store.tasks(run.id)).filter((t) => t.state === "running" || t.state === "landing" || t.state === "blocked");
       if (busy.length) throw new Error(`workers are still on ${busy.map((t) => `"${t.title}"`).join(", ")}: land, drop or stop them first`);
       // Where unlanded work is, always: Workbench's list follows the report.
-      const left = workLeft(await store.tasks(run.id));
+      const left = workLeft(await store.tasks(run.id), (id) => (host.machines ?? NO_MACHINES).name(id));
       const text = left.length ? `${report.trim()}\n\nWhere the work that didn't land is (nothing was deleted):\n${left.join("\n")}` : report.trim();
       const path = await host.files.write(run.id, REPORT, `${text}\n`);
       await store.post({ runId: run.id, kind: "report", author: "orchestrator", body: text });

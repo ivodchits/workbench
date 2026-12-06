@@ -20,7 +20,10 @@
 // - **Now** (AM4.3): under the header, what the run is on right now: each task a
 //   worker has in hand, what it's doing and for how long, and the last thing
 //   posted about it; then the rest of the board counted (`nowView.ts`).
-// - Each task's machine and moving a task to another machine come with AM6.4.
+// - **Machines** (AM6.6): each task's machine beside its title (`@laptop`), once
+//   the run has more than one, on the now strip, the cards and the posts. A task
+//   that hasn't started opens a menu of your machines that have the project, home
+//   first, off ones marked; picking one moves it (`auto.move`), as on the desktop.
 
 import type { AttachmentRef } from "../assistant/attachments";
 import { sizeText } from "../assistant/attachments";
@@ -29,6 +32,7 @@ import { nowView } from "../autonomous/nowView";
 import { defaultMark, dueWords, clock, KIND_WORD, minutesWords, ownHint, whoWaits } from "../autonomous/decisionWords";
 import type { Decision, Post, Task } from "../ipc/autonomous";
 import { markSeen, POST_TAG, replyWord, seenOf, unread } from "../panels/Autonomous/feedView";
+import { machineChip, type MachineChoice } from "../panels/Autonomous/machineView";
 import type { RemoteDuckFrame, RemoteDuckMessage, RemoteRun, RemoteSnapshot } from "../remote/protocol";
 import { applyAuto, emptyAuto, firstLine, POSTS_PAGE, stateWords, switchWords, type AutoView } from "./autoStore";
 import { $, el } from "./dom";
@@ -129,7 +133,10 @@ function connectNow(): void {
     opened = true;
     retries = 0;
     paintConn("● live", "live");
-    if (view) post({ type: "auto.open", runId: view.runId });
+    if (view) {
+      post({ type: "auto.open", runId: view.runId });
+      post({ type: "auto.machines", runId: view.runId });
+    }
   };
   socket.onclose = () => {
     if (ws !== socket) return;
@@ -214,6 +221,70 @@ function draw(prepended = false): void {
   drawNow();
   drawDecisions();
   drawFeed(prepended);
+  paintChips();
+}
+
+// ── machines (AM6.6) ─────────────────────────────────────────────────────────
+
+/** A place for a task's machine chip; `paintChips` fills it. */
+function chipSlot(taskId: string): HTMLElement {
+  const s = el("span", "auto-machine-slot");
+  s.dataset.task = taskId;
+  return s;
+}
+
+/** Every chip as the task and the run's machines are now: a task moves, and the
+ *  machines' names come after the snapshot. */
+function paintChips(): void {
+  for (const slot of document.querySelectorAll<HTMLElement>("#auto-overlay .auto-machine-slot")) {
+    const task = taskOf(slot.dataset.task ?? null);
+    const v = task && view ? machineChip(task, view.machines ?? undefined, view.run?.state === "off") : null;
+    if (!task || !v) {
+      slot.replaceChildren();
+      continue;
+    }
+    const b = el("button", `auto-machine${v.away ? " away" : ""}`, v.label);
+    b.type = "button";
+    b.disabled = !v.menu;
+    b.title = v.menu ? `Runs on ${v.label.slice(1)}. Tap to put it on another of your machines.` : `Runs on ${v.label.slice(1)}.`;
+    const menu = v.menu;
+    if (menu)
+      b.onclick = (e) => {
+        e.stopPropagation();
+        openMenu(task, menu, b);
+      };
+    slot.replaceChildren(b);
+  }
+}
+
+function closeMenu(): void {
+  $("auto-menu").classList.add("hidden");
+}
+
+/** The machine menu under `chip`: home first, off ones marked. */
+function openMenu(task: Task, choices: readonly MachineChoice[], chip: HTMLElement): void {
+  if (!view) return;
+  post({ type: "auto.machines", runId: view.runId }); // a machine may have connected since
+  const menu = $("auto-menu");
+  menu.replaceChildren(
+    el("div", "head", `Where "${task.title}" runs`),
+    ...choices.map((c) => {
+      const b = el("button", c.current ? "current" : "", c.current ? `✓ ${c.name}` : c.name);
+      b.type = "button";
+      b.append(el("span", "why", c.home ? "home: where the run lives" : c.off ? "off now: the task waits for it" : "has the project"));
+      b.onclick = () => {
+        closeMenu();
+        if (c.current || !view) return;
+        if (!post({ type: "auto.move", runId: view.runId, taskId: task.id, machine: c.id || null })) status("Not connected: it wasn't moved.", true);
+        else post({ type: "auto.machines", runId: view.runId });
+      };
+      return b;
+    }),
+  );
+  const r = chip.getBoundingClientRect();
+  menu.style.top = `${Math.round(r.bottom + 4)}px`;
+  menu.style.left = `${Math.round(Math.max(8, Math.min(r.left, window.innerWidth - 248)))}px`;
+  menu.classList.remove("hidden");
 }
 
 /** The now strip: what the run is on right now (AM4.3). */
@@ -222,11 +293,12 @@ function drawNow(): void {
   box.replaceChildren();
   if (!view?.run || view.run.state === "off" || !view.ready) return;
   const now = Date.now();
-  const v = nowView(view.run, view.tasks, view.decisions, view.posts);
+  const names = view.machines?.names ?? {};
+  const v = nowView(view.run, view.tasks, view.decisions, view.posts, (id) => names[id] ?? null);
   const glyph = { running: "●", landing: "⇣", blocked: "‖", waiting: "◌" } as const;
   for (const t of v.tasks) {
     const row = el("div", "row");
-    row.append(el("span", `word ${t.state}`, `${glyph[t.state]} ${t.word}`), el("span", "name", t.title));
+    row.append(el("span", `word ${t.state}`, `${glyph[t.state]} ${t.word}`), el("span", "name", t.title), chipSlot(t.id));
     if (t.since != null) row.append(el("span", "for", minutesWords(now - t.since)));
     box.append(row);
     if (t.last) box.append(el("div", "last", t.last));
@@ -280,7 +352,7 @@ function buildCard(d: Decision): CardEl {
   const head = el("div", "auto-card-head");
   head.append(el("span", "auto-tag", KIND_WORD[d.kind]));
   const task = taskOf(d.taskId);
-  if (task) head.append(el("span", "auto-task", task.title));
+  if (task) head.append(el("span", "auto-task", task.title), chipSlot(task.id));
   const who = el("span", "auto-when");
   head.append(who);
   card.append(head, el("div", "auto-question", d.question));
@@ -416,7 +488,7 @@ function buildPost(p: Post, quoted: Post | undefined): HTMLElement {
   const tag = POST_TAG[p.kind];
   if (tag) head.append(el("span", `auto-tag${p.kind === "decided" ? " decided" : ""}`, tag));
   const task = taskOf(p.taskId);
-  if (task) head.append(el("span", "auto-task", task.title));
+  if (task) head.append(el("span", "auto-task", task.title), chipSlot(task.id));
   head.append(el("span", "auto-when", clock(p.at)));
   if (view?.run?.state !== "off") {
     const word = replyWord(p);
@@ -598,12 +670,15 @@ export function openRun(project: string): void {
     pane = run.decisions ? "decide" : "feed";
   }
   draw();
-  if (ws?.readyState === WebSocket.OPEN) post({ type: "auto.open", runId: run.id });
-  else connect();
+  if (ws?.readyState === WebSocket.OPEN) {
+    post({ type: "auto.open", runId: run.id });
+    post({ type: "auto.machines", runId: run.id });
+  } else connect();
 }
 
 function closeRun(): void {
   projectId = null;
+  closeMenu();
   $("auto-overlay").classList.add("hidden");
   disconnect();
 }
@@ -630,6 +705,10 @@ export function takeLaunchRun(): string | null {
 export function initAutonomous(d: typeof deps): (s: RemoteSnapshot) => void {
   deps = d;
   $("auto-close").onclick = closeRun;
+  document.addEventListener("click", (e) => {
+    if (!$("auto-menu").contains(e.target as Node)) closeMenu();
+  });
+  $("auto-feed-scroll").addEventListener("scroll", closeMenu, { passive: true });
   $("auto-show-decide").onclick = () => showPane("decide");
   $("auto-show-feed").onclick = () => showPane("feed");
   $("auto-act").onclick = () => {
