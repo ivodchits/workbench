@@ -64,6 +64,17 @@ export const GLYPHS: Readonly<Record<string, readonly string[]>> = {
   "_": G("...", "...", "...", "...", "ooo"),
   "…": G(".....", ".....", ".....", ".....", "o.o.o"),
   " ": G("..", "..", "..", "..", ".."),
+  // Spanish, for the tutors' drill games (tutors plan T3.2): the mark over a letter
+  // squeezed down to four rows, so it stays 5 tall.
+  Á: G("..o", ".o.", "o.o", "ooo", "o.o"),
+  É: G("..o", "ooo", "oo.", "o..", "ooo"),
+  Í: G("..o", ".o.", ".o.", ".o.", ".o."),
+  Ó: G("..o", ".o.", "o.o", "o.o", ".o."),
+  Ú: G("..o", "o.o", "o.o", "o.o", "ooo"),
+  Ü: G("o.o", "...", "o.o", "o.o", "ooo"),
+  Ñ: G("oooo", "o..o", "oo.o", "o.oo", "o..o"),
+  "¡": G("o", ".", "o", "o", "o"),
+  "¿": G(".o.", "...", ".o.", "o..", ".oo"),
 };
 
 /** The glyph for `ch`; anything the font lacks shows as `?` rather than breaking a bubble. */

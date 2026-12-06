@@ -21,8 +21,13 @@ describe("font", () => {
     expect(textWidth("am")).toBe(textWidth("AM"));
   });
 
+  it("has Spanish's marked letters, lower case drawn as upper", () => {
+    for (const ch of "áéíóúüñ¡¿") expect(textBitmap(ch, "#ffffff").data, ch).not.toEqual(textBitmap("?", "#ffffff").data);
+    expect(textBitmap("ñ", "#ffffff").data).toEqual(textBitmap("Ñ", "#ffffff").data);
+  });
+
   it("draws unknown characters as ? instead of failing", () => {
-    expect(textBitmap("é", "#ffffff").data).toEqual(textBitmap("?", "#ffffff").data);
+    expect(textBitmap("€", "#ffffff").data).toEqual(textBitmap("?", "#ffffff").data);
   });
 });
 

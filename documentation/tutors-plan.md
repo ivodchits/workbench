@@ -305,6 +305,14 @@ subject:
   deck. Each tutor's window lists its games.
 - **Key files:** `src/office/games/drill/` (+ tests), `src/office/tutor.ts`.
 - **Done when:** a gender deck plays as Sort and a conjugation deck as Type, both from the Spanish repo.
+- **Sort is in** (T3.2a, 2026-12-06): the deck format (`games/drill/deck.ts`, documented at the
+  top, for both games), Sort on the overlay (`sort.ts`), bests per deck (`best.ts`), and
+  `drillGame(id, json)` (`drill.ts`) for the tutor window to call. A test deck,
+  `decks/spanish-gender.json`, opens with `?drill=spanish-gender` on the office page; checked
+  in headless Chromium (Edge) from it (sorting by key, click and arrows, traps, a miss's `why`, the
+  results, the best kept). The office font gained Á É Í Ó Ú Ü Ñ ¡ ¿. Still to come: Type, the
+  manifest's `games` field and the tutor window's games list.
+  **Live test owed:** a gender deck from the Spanish repo (S1.3).
 
 ---
 

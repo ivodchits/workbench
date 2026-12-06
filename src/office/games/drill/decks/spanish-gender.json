@@ -1,0 +1,35 @@
+{
+  "title": "El / la",
+  "type": "sort",
+  "about": "Send each noun to its article. Is it a trap? Then read the ending. In that order.",
+  "bins": [
+    { "id": "el", "label": "el", "key": "e" },
+    { "id": "la", "label": "la", "key": "l" }
+  ],
+  "items": [
+    { "prompt": "juego", "answer": "el", "why": "-o: masculine. The default." },
+    { "prompt": "nivel", "answer": "el", "why": "A consonant gives no signal. Learn it welded: el nivel." },
+    { "prompt": "partida", "answer": "la", "why": "-a: feminine. The default." },
+    { "prompt": "cuenta", "answer": "la", "why": "-a: feminine. La cuenta, por favor." },
+    { "prompt": "personaje", "answer": "el", "why": "-e gives no signal. Welded: el personaje." },
+    { "prompt": "ciudad", "answer": "la", "why": "-dad is a signal: always feminine." },
+    { "prompt": "canción", "answer": "la", "why": "-ción is a signal: always feminine." },
+    { "prompt": "costumbre", "answer": "la", "why": "-umbre is a signal: always feminine. The -e is a decoy." },
+    { "prompt": "crisis", "answer": "la", "why": "-sis is a signal: always feminine." },
+    { "prompt": "vejez", "answer": "la", "why": "-ez is a signal: always feminine." },
+    { "prompt": "mapa", "answer": "el", "trap": true, "why": "Trap: -a but masculine. El mapa del juego." },
+    { "prompt": "día", "answer": "el", "trap": true, "why": "Trap: -a but masculine. Todos los días." },
+    { "prompt": "problema", "answer": "el", "trap": true, "why": "Trap: Greek -ma is masculine." },
+    { "prompt": "idioma", "answer": "el", "trap": true, "why": "Trap: Greek -ma is masculine." },
+    { "prompt": "sofá", "answer": "el", "trap": true, "why": "Trap: -a but masculine. El sofá." },
+    { "prompt": "mano", "answer": "la", "trap": true, "why": "Trap: -o but feminine. La mano." },
+    { "prompt": "foto", "answer": "la", "trap": true, "why": "Trap: -o but feminine, clipped from la fotografía." },
+    { "prompt": "voz", "answer": "la", "trap": true, "why": "-z leans feminine. La voz." },
+    { "prompt": "lápiz", "answer": "el", "trap": true, "why": "Trap: -z leans feminine, but el lápiz is a counter-example." },
+    { "prompt": "agua", "answer": "el", "trap": true, "why": "Trap: stressed a-, so el in the singular, but the noun is feminine: el agua fría, las aguas." },
+    { "prompt": "águila", "answer": "el", "trap": true, "why": "Trap: stressed a-, so el, but feminine: el águila negra, las águilas." },
+    { "prompt": "clase", "answer": "la", "trap": true, "why": "Trap: -e gives no signal, and it's feminine. La clase." },
+    { "prompt": "noche", "answer": "la", "trap": true, "why": "Trap: -e gives no signal, and it's feminine. La noche." },
+    { "prompt": "gente", "answer": "la", "trap": true, "why": "Trap: -e gives no signal, and it's feminine. La gente." }
+  ]
+}

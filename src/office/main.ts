@@ -9,7 +9,8 @@
 // O3.3), and leaves the sidebar alone. With the walk grid on
 // (`G`) a click is the debug one instead: pick a worker, then send them walking. With
 // nobody picked the sidebar shows the stats (stats.ts) and the room each project sits in.
-// Clicking the TV or the kicker opens a game over the dimmed office (games/, O5.1); the
+// Clicking the TV or the kicker opens a game over the dimmed office (games/, O5.1), and
+// `?drill=<deck>` opens a drill game from a test deck (games/drill/, T3.2); the
 // office keeps stepping behind it but isn't drawn till it closes. The TV's is a games
 // console (games/console/, O5.3a), and while you play on it idle workers come to watch.
 // Clicking a tutor (Fernando, the Spanish teacher in the lounge, and whoever else a
@@ -102,6 +103,7 @@ import { createGameOverlay } from "./games/overlay";
 import { pictionaryGame } from "./games/pictionary/whiteboard";
 import { boardScreen } from "./games/screen";
 import type { GameProp } from "./games/props";
+import { TEST_DECKS, drillGame } from "./games/drill/drill";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#office")!;
 const stage = document.querySelector<HTMLElement>("#stage")!;
@@ -158,6 +160,14 @@ const games = createGameOverlay(document.querySelector<HTMLElement>("#game")!, (
   loop.invalidate();
 });
 const GAME_NAMES: Record<GameProp, string> = { tv: "The TV", kicker: "The kicker", whiteboard: "Pictionary with Duck" };
+/** `?drill=<id>` opens a drill game from one of the office's own test decks (tutors plan
+ *  T3.2), to try it without a tutor. */
+const testDrill = new URLSearchParams(location.search).get("drill");
+if (testDrill && testDrill in TEST_DECKS) {
+  const drill = drillGame(testDrill, TEST_DECKS[testDrill]);
+  if (drill.ok) games.show(drill.game);
+  else console.warn(drill.error);
+}
 
 const loop = startLoop({
   step: () => {
