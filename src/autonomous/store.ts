@@ -167,6 +167,9 @@ export const STATE_LINES: Record<string, string> = {
   off: "Turned off.",
 };
 
+/** The state post of a run found running when the app starts: it was paused by the app closing. */
+export const CLOSED_LINE = "Paused: the app was closed while it ran. Continue when you're ready.";
+
 /** `home`: the machine of a run's project (AM6.4; AM6.7: another machine's when
  *  the project is there), recorded on each run it starts. */
 export function createRunStore(
@@ -222,7 +225,7 @@ export function createRunStore(
       for (const r of await backend.list(null)) runs.set(r.id, r);
       for (const r of paused) {
         emit({ kind: "run", run: r });
-        await post({ runId: r.id, kind: "state", author: "system", body: "Paused: the app was closed while it ran. Continue when you're ready." });
+        await post({ runId: r.id, kind: "state", author: "system", body: CLOSED_LINE });
       }
       return paused;
     },

@@ -5,7 +5,7 @@ import { fakeRunBackend } from "./fakeBackend.test-util";
 import { metricsText, onSpans, recordNumbers, runMetrics } from "./metrics";
 import { createRunMeter } from "./pump";
 import { DEFAULT_SETTINGS, runSettings, settingsPatch } from "./settings";
-import { createRunStore, STATE_LINES } from "./store";
+import { CLOSED_LINE, createRunStore, STATE_LINES } from "./store";
 import { addUsage, runUsage } from "./usage";
 
 const MIN = 60_000;
@@ -35,6 +35,12 @@ describe("a run's numbers (AM7.1)", () => {
     // Still on: up to now.
     expect(onSpans({ started: 0, ended: null }, [state("paused", HOUR)], 5 * HOUR)).toEqual([[0, HOUR]]);
     expect(onSpans({ started: 0, ended: null }, [], 2 * HOUR)).toEqual([[0, 2 * HOUR]]);
+    // The app closing paused it as well (seen in the first run).
+    const closed = { kind: "state", author: "system" as const, body: CLOSED_LINE, at: HOUR };
+    expect(onSpans({ started: 0, ended: 3 * HOUR }, [closed, state("running", 2 * HOUR)], 9 * HOUR)).toEqual([
+      [0, HOUR],
+      [2 * HOUR, 3 * HOUR],
+    ]);
   });
 
   it("weigh what reached you against what the orchestrator settled, and the overrules", () => {

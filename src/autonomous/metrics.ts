@@ -17,7 +17,7 @@
 import type { Decision, Post, Run, Task } from "../ipc/autonomous";
 import { allPosts } from "./rotation";
 import type { RunSettings } from "./settings";
-import { STATE_LINES, type RunStore } from "./store";
+import { CLOSED_LINE, STATE_LINES, type RunStore } from "./store";
 import { LAYERS, type Layer, type LayerUsage, type RunUsage } from "./usage";
 
 export interface RunMetrics {
@@ -41,7 +41,8 @@ export interface RunMetrics {
 /** Decision kinds a worker waits on. */
 const WORKER_WAITS = new Set<Decision["kind"]>(["worker_question", "permission", "landing", "machine"]);
 
-const STATE_OF = new Map(Object.entries(STATE_LINES).map(([state, line]) => [line, state as Run["state"]]));
+// The app closing pauses a run too, with its own line.
+const STATE_OF = new Map<string, Run["state"]>([...Object.entries(STATE_LINES).map(([state, line]) => [line, state as Run["state"]] as const), [CLOSED_LINE, "paused"]]);
 
 /** The spans the run was on (running or finishing), from its state posts. */
 export function onSpans(run: Pick<Run, "started" | "ended">, posts: readonly Pick<Post, "kind" | "body" | "at">[], now: number): [number, number][] {

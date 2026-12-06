@@ -2019,6 +2019,91 @@ unless changed.
   - the tuning done after it: each change to the orchestrator's prompt, the
     escalation bar or the feed bar, with the number that prompted it.
   - Then AM7.1 is ticked.
+- **First run (2026-12-06):** Workbench itself, the Workbench side of
+  `tutors-plan.md`. Four parallel tracks: T1.1 → T1.2, T1.3 (Rust), T1.5 with a shared
+  lenient compare, T3.2 Sort → Type. Workers 3, ceiling 4, brain auto, $7 cap, turn
+  off when done. 15:12–16:22, of which 0.92 h on (a 10-minute stop, below).
+  - **It landed the whole brief:** T1.1, T1.2, T1.3, T1.5, and T3.2 as two tasks, in
+    10 commits on `main`. Each step is ticked in `tutors-plan.md` with its live test
+    owed. The report was accurate: it named every commit, every owed live test, the
+    redundant branch, and what it left open (the clippy lints already on the base,
+    one CRLF test in worktrees, an idea of its own it chose not to build).
+  - **The numbers**, as the report gave them. "On for" counted the stop; fixed
+    since, see Tuning:
+
+    ```
+    - On for 1.1 h            (0.92 h with the stop left out)
+    - Tasks: 6 landed of 7, 1 dropped; 5.48 landed an hour   (6.5 over 0.92 h)
+    - Decisions: 3 put to you (3 answered), 0 settled by the orchestrator: 100% escalated
+    - Overrules: 0
+    - Rotations: 0
+    - Worker-minutes idle: 107; waiting on a decision: 4
+    - Thinking: $1.99 on the API
+      - orchestrator (API): 82 calls, 1K in, 2.98M cache read, 144K cache write, 24K out: $1.81
+      - shepherds: 11 calls, 73K in, 0 cache read, 0 cache write, 4K out: $0.18
+    - Workers: on the subscription, not metered
+    ```
+  - **Against the estimate:**
+    - **A turn:** 25 turns of 83 API calls, so $0.074 a turn and $0.022 a call. The
+      estimate was $0.12–0.15 a turn. The thread stayed small (about 36K read a
+      call; no rotation).
+    - **Turns:** 27 an active hour (estimate 10–20). Events came often with four
+      workers landing in an hour.
+    - **The orchestrator:** $2.0 an active hour (estimate $1.5–3).
+    - **Shepherds:** $0.20 an hour with 3–4 workers (estimate $0.3–0.5).
+    - **The cap** wasn't reached, so the subscription brain wasn't used.
+  - **Escalations (3):**
+    - **Two were permission prompts** that the trust watcher's note itself said it
+      "would allow": a worker's headless-Chrome check script in its own scratchpad,
+      asked again at each edit. Both should have been settled without you.
+    - **One was right to ask:** a landing stuck after the restart, with no tool
+      able to clear it.
+    - "0 settled" reads worse than the run was. The orchestrator's own calls
+      (keeping the base's clippy failures out of scope; decks served by id through
+      Rust, after the plan's trust rule) were posted as `news`, and only `decided`
+      posts count.
+  - **Idle (107 worker-minutes):** about 30 are the stop, about 30 are the brief's
+    tail (one task left for 3 workers), and the rest are slots held by finished
+    sessions (below).
+  - **The laptop:** not tried. The dev build's own fleet identity is the member
+    named igor_proart, so the real laptop isn't in the dev fleet.
+  - **What went wrong, and the step that fixes each:**
+    - **Setup.** The dev app ran under `tauri dev` from the checkout the run lands
+      into. T1.1's landing hot-reloaded the page, which restarted Duck's main.
+      - The run paused ("the app was closed while it ran"), and every worker's
+        session died with the reload.
+      - The run went on from a debug build (`tauri build --debug --no-bundle`)
+        copied out of the repo. Later landings, Rust included, didn't touch it.
+      - The setup for AM7.6 follows from it; the guard and the sessions that
+        die are AM7.4.
+    - **After Continue, nothing picked the work back up** (AM7.4):
+      - T1.3 stayed "running" with a dead session;
+      - T3.2a stayed "landing" with nothing landing it;
+      - a session resumed by hand counted as offline until its first prompt;
+      - `land_task` refused a task stuck in "landing", and nothing could clear one.
+    - **Slots** (AM7.4):
+      - a landed task's session kept its slot until you closed it;
+      - a requeue failed because the old slot still had the branch checked out;
+      - a start that couldn't open its worktree retried every second, posting a
+        `problem` each time (about 165 posts in 3 minutes).
+    - **Landings:** two of the four landings that needed retries failed with "no
+      LANDING line", where the worker had reported in prose (AM7.4).
+    - **The orchestrator recovered well where its tools allowed:**
+      - it corrected its own wrong "I told T1.3" a minute later;
+      - it noticed a worker that took "continue landing" as done;
+      - it replaced the stuck Sort task with one that cherry-picked the finished
+        commit.
+  - **Tuning done:**
+    - `onSpans` now also reads the app-closed pause (`CLOSED_LINE`) as a stop.
+    - The prompt and bar changes the run calls for need the AM7.4 tools first, so
+      they're built there, with numbers to beat:
+      - escalations of permission prompts the watcher would allow: 0;
+      - landings that fail for a missing LANDING line: 0;
+      - leftover sessions closed by you: 0.
+  - **Owed for Done:**
+    - a longer run, after AM7.4, with the laptop paired to the dev build and one
+      task landed home from it;
+    - its numbers recorded here.
 
 ### Step AM7.2 — Duck starts a run
 - **Goal:** "Run demiurge autonomously" said to Duck starts a run on that project,
@@ -2071,10 +2156,80 @@ unless changed.
   never the one in the session, and starts nothing new while either is left. Tests
   cover the tracker parsing, the "being worked on" check and the order.
 
-### Step AM7.4 — Normal autonomy on Workbench, and 3.0.0
+### Step AM7.4 — Recovery and tidy slots (from the first run)
+- **Goal:** A run picks its own work back up after a restart and keeps its slots
+  clean, so you close nothing by hand.
+- **Build:**
+  - **Resuming:**
+    - On Continue, and when a run comes back after the app closed, each task
+      "running" with a dead session has it resumed in place (`claude --resume` in its
+      slot), with a prompt to carry on its step.
+    - A task "landing" with no landing in flight is landed again.
+    - The orchestrator gets `resume_worker` for the same at any time.
+    - A fresh start (`stop_worker` requeue) is the fallback only.
+  - **A resumed session is live at once:** its SessionStart (resume) makes it idle
+    for Duck's port, not offline until its first prompt.
+  - **Sessions survive Duck's main restarting:** a page reload doesn't close the
+    workers' PTYs. Checked.
+  - **Slots:**
+    - a landed or dropped task's session closes and its slot frees;
+    - the orchestrator gets `close_session` for leftovers, which doesn't mark a task
+      failed;
+    - a requeue reuses the task's slot, or detaches its branch there.
+  - **Starts that fail:**
+    - a task that can't open its worktree goes back to the queue;
+    - it's retried with backoff (30 s, doubling to 5 min);
+    - it's posted once per reason, not on every attempt.
+  - **Landings:**
+    - the landing prompt ends with the LANDING line's exact form and an example;
+    - a reply without the line, but saying the branch is ready, gets one short
+      follow-up asking for the line, before the attempt counts as failed.
+  - **The escalation bar:**
+    - a worker's permission prompt the trust watcher would allow, with nothing
+      outside the worker's worktree or scratchpad, is answered by the orchestrator
+      (`decided`), not put to you;
+    - a run can allow a command for the rest of a task ("allow for this task"), so
+      the same script doesn't ask at each edit.
+  - **Decisions it makes itself count:** the orchestrator's prompt says to post a
+    choice it made itself with `post` kind `decided`, so the metrics count it.
+  - **A guard:** starting a run warns when Duck's main is a dev server (`tauri dev`)
+    serving from the run's own project folder: its landings would reload the app.
+- **Done when:**
+  - tests cover each item;
+  - a run in the dev build survives a restart mid-task and mid-landing with no help
+    from you;
+  - leftover sessions closed by you: 0, over a run of an hour or more.
+
+### Step AM7.5 — The control room, polished (your notes from the first run)
+- **Goal:** The control room is as good to work in as a session.
+- **Build:**
+  - **The switch:**
+    - the title bar's ⇄ switch (`AutoSwitch.tsx`) shows for every project, not only
+      one in autonomous mode, and takes you to that project's control room;
+    - a keyboard shortcut switches between the sessions and the control room.
+  - **The feed's composer** (`RunComposer.tsx`) gets the transcript composer's
+    controls (`PromptComposer.tsx`): voice input and drawing.
+  - **The decision panel's own-answer field** (`DecisionPanel.tsx`, text only today)
+    gets the same, and paste and drag-and-drop of pictures and files.
+  - **Drawing into a prompt, everywhere:**
+    - a sketch pad in every composer (sessions, Duck, the feed, decisions);
+    - what you draw is attached to the prompt as a picture.
+  - **Reply:** pressing Reply on a feed post moves the focus to the composer, ready
+    to type.
+  - **No notifications from a run's workers:** a session that belongs to a run sends
+    no toast, phone push or escalation of its own. The orchestrator reports what
+    matters. `quiet()` in `src/state/notifications.ts` already does this for Duck's
+    workers.
+- **Done when:**
+  - each is in the dev build;
+  - tests cover the switch's visibility, the mute and the attachments;
+  - a drawing reaches a worker as a picture.
+
+### Step AM7.6 — Normal autonomy on Workbench, and 3.0.0
 - **Goal:** Dogfood it on its own repo, then ship.
 - **Build:**
-  - run it on Workbench
+  - run it on Workbench, from an installed or copied build, never `tauri dev` over the
+    same checkout (AM7.1's first run)
   - fix what the run finds
   - update `duck-architecture.md`
   - bump to 3.0.0 (the make-a-build flow)
@@ -2106,7 +2261,9 @@ unless changed.
 - [x] AM6.5 Machines that are off (live test owed: the laptop off, gone mid-task and back, a prompt there, the cleanup on both machines)
 - [x] AM6.6 Everywhere, per machine (live test owed: the phone and Duck against a real run with a task on the laptop, a laptop worker's transcript and picture; runs elsewhere moved to AM6.7)
 - [x] AM6.7 Runs that live elsewhere (live test owed: a run on the laptop's project landing there, the lease moved mid-run, the home off)
-- [ ] AM7.1 A first run on a small project
+- [ ] AM7.1 A first run on a small project (first run done 2026-12-06 and recorded; owed: a longer run after AM7.4, with the laptop)
 - [ ] AM7.2 Duck starts a run
 - [ ] AM7.3 Unfinished work first
-- [ ] AM7.4 Normal autonomy on Workbench, and 3.0.0
+- [ ] AM7.4 Recovery and tidy slots (from the first run)
+- [ ] AM7.5 The control room, polished (your notes from the first run)
+- [ ] AM7.6 Normal autonomy on Workbench, and 3.0.0
