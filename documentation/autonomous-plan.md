@@ -2020,7 +2020,58 @@ unless changed.
     escalation bar or the feed bar, with the number that prompted it.
   - Then AM7.1 is ticked.
 
-### Step AM7.2 — Normal autonomy on Workbench, and 3.0.0
+### Step AM7.2 — Duck starts a run
+- **Goal:** "Run demiurge autonomously" said to Duck starts a run on that project,
+  without you naming tasks.
+- **Build:**
+  - A Duck tool `start_autonomous`, beside `run_status` and `tell_run`
+    (`src/assistant/tools/runs.ts`). It takes:
+    - `project`: matched by name like the other project tools;
+    - `tasks` (optional): your words, quoted from your latest message, that become
+      the brief. With none, the brief is "continue the project's unfinished work",
+      and the run picks what to do (AM7.3);
+    - `machine` (optional): the machine the run lives on (AM6.7), by name;
+    - `brain` (optional): `api`, `subscription` or `auto` (the default);
+    - `stopWhenDone` (optional, default off).
+
+    The other settings are the project's last run's, or the defaults.
+  - It sends the same `auto.start` the start screen sends (`autonomous/client.ts`).
+    A project that already has a live run gets that run's status back instead of a
+    second run. A project not in autonomous mode is switched to it.
+  - Like `tell_run`, only your own words start a run: the tool takes them quoted
+    from your latest message, so a page or a mail Duck read can't start one.
+  - Duck says what it started: the project, the brain, the machine, and the brief's
+    first line.
+- **Done when:** saying "run <project> autonomously" to Duck (typed or spoken)
+  starts a run there with no tasks named, it shows in the control room, and a
+  second ask while it runs gets its status, not a second run. Tests cover the tool's
+  arguments, the quoted-words check and the live-run case.
+
+### Step AM7.3 — Unfinished work first
+- **Goal:** A run with no tasks given, and the orchestrator whenever it picks
+  something new by itself, finishes older work before starting new work.
+- **Build:**
+  - A read-only `unfinished_work` tool for the orchestrator. For the project it
+    lists:
+    - plan steps not ticked in the plan trackers (`documentation/*-plan.md`
+      Progress lists, `[ ]` items), each with its plan and section;
+    - unmerged branches and worktrees, with their last commit and age;
+    - for each, whether it's being worked on now: an open session in that worktree
+      or on that branch (any machine Duck knows), or a task of a live run with that
+      plan step or branch.
+  - The orchestrator's prompt: when it picks work by itself (no tasks given, the
+    queue empty, or the brief done with "keep busy" on), it calls
+    `unfinished_work` first. It continues the oldest unfinished item nobody is on,
+    a plan's steps in their order. It starts new work only when nothing unfinished
+    is left, and says in the feed which item it picked and why.
+  - An item already being worked on is never taken. One whose branch has no
+    session is continued on that branch, not started over.
+- **Done when:** on a project with an unticked plan step, an abandoned branch and a
+  step in an open session, a run with no tasks picks the plan step or the branch,
+  never the one in the session, and starts nothing new while either is left. Tests
+  cover the tracker parsing, the "being worked on" check and the order.
+
+### Step AM7.4 — Normal autonomy on Workbench, and 3.0.0
 - **Goal:** Dogfood it on its own repo, then ship.
 - **Build:**
   - run it on Workbench
@@ -2056,4 +2107,6 @@ unless changed.
 - [x] AM6.6 Everywhere, per machine (live test owed: the phone and Duck against a real run with a task on the laptop, a laptop worker's transcript and picture; runs elsewhere moved to AM6.7)
 - [x] AM6.7 Runs that live elsewhere (live test owed: a run on the laptop's project landing there, the lease moved mid-run, the home off)
 - [ ] AM7.1 A first run on a small project
-- [ ] AM7.2 Normal autonomy on Workbench, and 3.0.0
+- [ ] AM7.2 Duck starts a run
+- [ ] AM7.3 Unfinished work first
+- [ ] AM7.4 Normal autonomy on Workbench, and 3.0.0
