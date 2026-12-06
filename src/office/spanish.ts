@@ -4,7 +4,8 @@
 // lesson is going a third line goes back to it. Under them, the word of the day, at the
 // learner's level (`remote/spanish.ts`). A session started here opens right in the
 // window, on the sidebar's session panel (`panel.ts`): its transcript, a prompt box,
-// interrupt and stop; ← goes back to the menu, and the session goes on.
+// interrupt and stop; ← goes back to the menu, and the session goes on. Review Cards opens
+// the card review (`review.ts`, tutors plan T1.5) in the window.
 //
 // Everything acts through the ordinary actions (`create`, then the panel's); the Spanish
 // lessons' sessions sit with Fernando, not at a desk (`liveOffice.ts`).
@@ -16,9 +17,12 @@ import { createStatus, newRequestId } from "../pwa/format";
 import { phaseText, titleOf } from "./describe";
 import type { Link } from "./net";
 import { createPanel } from "./panel";
+import { createReview, reviewClient, runOn } from "./review";
 
 /** With no word from Workbench this long after asking for a session, say so. */
 const SLOW_MS = 8000;
+/** Fernando's id in his manifest, until T1.2 takes the window's tutor from it. */
+const TUTOR_ID = "fernando";
 
 export interface SpanishOverlay {
   readonly open: boolean;
@@ -72,9 +76,11 @@ export function createSpanishOverlay(root: HTMLElement, link: Link, hooks: Spani
   const blank = el("button", "option");
   blank.append(el("b", "", "Open Session"), el("span", "", `an empty session in ${SPANISH_FOLDER}`));
   const resume = el("button", "option resume");
+  const cards = el("button", "option");
+  cards.append(el("b", "", "Review Cards"), el("span", "", "the cards due, without a lesson"));
   const msg = el("p", "msg");
   const options = el("div", "options");
-  options.append(resume, lesson, blank);
+  options.append(resume, lesson, cards, blank);
   const wordTitle = el("h3", "", "Palabra del día");
   const wordBody = el("div", "body");
   const again = el("button", "again", "try again");
@@ -91,10 +97,13 @@ export function createSpanishOverlay(root: HTMLElement, link: Link, hooks: Spani
   session.append(status, lessonRoot);
   const panel = createPanel(lessonRoot, link, () => toMenu(), () => "Fernando");
 
+  const reviewRoot = el("section");
+  const review = createReview(reviewRoot, reviewClient(TUTOR_ID, runOn(link)), () => toMenu());
+
   const box = el("div", "window");
-  box.append(head, menu, session);
+  box.append(head, menu, session, reviewRoot);
   root.replaceChildren(box);
-  for (const b of [close, back, lesson, blank, resume, again]) b.type = "button";
+  for (const b of [close, back, lesson, blank, resume, cards, again]) b.type = "button";
 
   let isOpen = false;
   let snap: RemoteSnapshot | null = null;
@@ -149,6 +158,7 @@ export function createSpanishOverlay(root: HTMLElement, link: Link, hooks: Spani
     const none = !!info && !info.projectId;
     lesson.disabled = none || !!pending;
     blank.disabled = none || !!pending;
+    cards.disabled = none;
     if (none) say(`Add your ${SPANISH_FOLDER} folder to Workbench as a project first.`, true);
     paintWord();
   }
@@ -163,10 +173,12 @@ export function createSpanishOverlay(root: HTMLElement, link: Link, hooks: Spani
     status.hidden = !status.textContent;
   }
 
-  function showView(which: "menu" | "session"): void {
+  function showView(which: "menu" | "session" | "review"): void {
     menu.hidden = which !== "menu";
     session.hidden = which !== "session";
-    back.hidden = which !== "session";
+    reviewRoot.hidden = which !== "review";
+    back.hidden = which === "menu";
+    if (which !== "review") review.stop();
     root.classList.toggle("in-session", which === "session");
     if (which === "menu") {
       panel.show(null);
@@ -211,6 +223,10 @@ export function createSpanishOverlay(root: HTMLElement, link: Link, hooks: Spani
     }
   }
 
+  cards.onclick = () => {
+    showView("review");
+    review.start();
+  };
   lesson.onclick = () => start(true);
   blank.onclick = () => start(false);
   resume.onclick = () => {
@@ -246,6 +262,7 @@ export function createSpanishOverlay(root: HTMLElement, link: Link, hooks: Spani
       isOpen = false;
       root.hidden = true;
       panel.show(null);
+      review.stop();
       hooks.closed();
     },
     update(s) {

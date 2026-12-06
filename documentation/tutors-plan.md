@@ -184,6 +184,26 @@ subject:
 - **Done when:** a real sitting on `spanish-lessons` updates `state/srs.json` through `srs.py`, and
   the dashboard's count drops; the lenient compare is unit-tested (`la mano` = `mano`,
   `aprender` ≈ `aprendr`).
+- **Done** (2026-12-06, live test owed):
+  - `src/office/lenient.ts` is the compare T3.2's Type game will share: `compare(answer,
+    expected)` → `exact` / `close` / `different`, plus `normalize` and `accepted`. Case, accents
+    (ñ = n), punctuation, spacing and one leading article (Spanish or English) are ignored; the
+    expected text may list alternatives split on `/` or `;`, and notes in brackets are left out.
+    Close is a slip or two (one edit, one more per six letters past six; none under three).
+  - `src/office/review.ts`: the sitting (`createSitting`, apart from the page), the client
+    (`reviewClient(tutor, run)` over `runOn(link)`: `POST tutor/run { tutor, command, args }`,
+    output checked against the `due` / `grade` shapes, an `{ error }` body passed on) and the
+    screen. A Stop button ends the sitting at any card; the end says how many were reviewed,
+    how many to see again, the next due date and how many are still waiting, with Review more.
+    An Again card comes back once at the end as a "once more" card with a Next button, not graded.
+  - Entry: **Review Cards** in Fernando's window (`spanish.ts`), tutor id `fernando`, until
+    T1.2 builds the menu from the manifest and shows it only for tutors with `due` and `grade`.
+  - Checked in headless Edge on a mock link (the real window, a faked endpoint): a 10-card
+    sitting of 14 with exact, close and different answers, keys 1/2/3 and Enter, the Again card
+    back once (1 `due` + 10 `grade` calls), the end screen, Review more, Stop, and keys ignored
+    after leaving.
+  - **Live test owed** (needs S1.1 and T1.3/T1.4): a real sitting on `spanish-lessons` updates
+    `state/srs.json` through `srs.py`, and the dashboard's due count drops.
 
 ## Phase T2 — The C++ tutor
 
@@ -348,7 +368,7 @@ exists. Then T2.1, then T3.1, T3.2 and S1.3.
 - [ ] T1.2 Tutors in the office
 - [ ] T1.3 Declared commands
 - [ ] T1.4 The classroom dashboard
-- [ ] T1.5 Card review
+- [x] T1.5 Card review (live test owed)
 - [ ] S1.2 Lessons that fit the time (spanish-lessons)
 - [ ] C1.1 Repo bootstrap (cpp-lessons)
 - [ ] C1.2 Intake and the master plan (cpp-lessons)

@@ -1044,6 +1044,147 @@ body.below #side {
   color: var(--muted);
 }
 
+/* Card review (review.ts): a card at a time. */
+#spanish .review {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+#spanish .review :is(h3, p) {
+  margin: 0;
+}
+
+#spanish .review h3 {
+  font-size: 14px;
+  color: var(--text);
+}
+
+#spanish .review .muted {
+  color: var(--muted);
+}
+
+#spanish .review .error {
+  color: var(--needs);
+}
+
+#spanish .review .msg:empty {
+  display: none;
+}
+
+#spanish .review .progress {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#spanish .review :is(.card, .back) {
+  padding: 14px 12px;
+  background: var(--night);
+  border: 1px solid var(--rim);
+  border-radius: 4px;
+}
+
+#spanish .review .front,
+#spanish .review .expected {
+  font-size: 18px;
+  color: var(--text);
+  text-align: center;
+}
+
+#spanish .review .back {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-left: 3px solid #4caf6a;
+}
+
+#spanish .review .expected {
+  color: #7fd197;
+}
+
+#spanish .review .again-note {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+#spanish .review .typed {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+#spanish .review .typed.is-exact .mark {
+  color: #7fd197;
+}
+
+#spanish .review .typed.is-close {
+  color: var(--text);
+}
+
+#spanish .review .typed.is-close span:first-child {
+  background: rgb(240 190 60 / 0.25);
+  border-bottom: 2px solid #f0be3c;
+}
+
+#spanish .review .typed.is-close .mark {
+  color: #f0be3c;
+  font-size: 12px;
+}
+
+#spanish .review .answer {
+  font: inherit;
+  font-size: 15px;
+  color: var(--text);
+  background: var(--night);
+  border: 1px solid var(--rim);
+  border-radius: 4px;
+  padding: 8px 10px;
+}
+
+#spanish .review .answer:focus {
+  outline: none;
+  border-color: var(--duck);
+}
+
+#spanish .review .answer:read-only {
+  color: var(--muted);
+}
+
+#spanish .review :is(.actions, .sizes) {
+  display: flex;
+  gap: 8px;
+}
+
+#spanish .review :is(.actions, .sizes) button {
+  flex: 1;
+  padding: 8px 10px;
+}
+
+#spanish .review button.main {
+  border-color: #d9623b;
+  color: #f08a5c;
+}
+
+#spanish .review button.again {
+  border-color: var(--needs);
+}
+
+#spanish .review .stop {
+  display: flex;
+  justify-content: flex-end;
+}
+
+#spanish .review .stop button {
+  color: var(--muted);
+}
+
 /* The session panel's own close: the window's header has ✕ and ←. */
 #lesson > header .close {
   display: none;
