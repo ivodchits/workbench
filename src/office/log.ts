@@ -69,3 +69,10 @@ export function addToLog(log: readonly LogEntry[], entries: readonly LogEntry[])
   }
   return out.slice(0, LOG_MAX);
 }
+
+/** `log` with a tutor's line (tutors plan T1.3) on top. One with the `key` of a line
+ *  already there replaces it: a sitting's count goes up in one line. */
+export function addTutorLine(log: readonly LogEntry[], line: { text: string; key?: string }, at: number): LogEntry[] {
+  const kept = line.key === undefined ? log : log.filter((e) => e.key !== line.key);
+  return [{ at, kind: "done" as const, text: line.text, key: line.key }, ...kept].slice(0, LOG_MAX);
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { RemoteChoice, RemoteProject } from "../remote/protocol";
-import { CHAT_LINES_MAX, LOG_MAX, addToLog, logEvents } from "./log";
+import { CHAT_LINES_MAX, LOG_MAX, addToLog, addTutorLine, logEvents } from "./log";
 import { commitsToday, fullest, phaseCounts } from "./stats";
 import { instance, snapshot } from "./world/fixtures";
 
@@ -52,6 +52,20 @@ describe("the activity log", () => {
     for (let n = 0; n < 20; n++) log = addToLog(log, [chat([`Gus: ${n}`])]);
     expect(log[1].lines).toHaveLength(CHAT_LINES_MAX);
     expect(log[1].lines?.[CHAT_LINES_MAX - 1]).toBe("Gus: 19");
+  });
+});
+
+describe("a tutor's lines", () => {
+  it("count up in one line, which comes to the top", () => {
+    let log = addTutorLine([], { text: "Fernando: 1 card reviewed", key: "tutor.fernando.review.1" }, 1);
+    log = addToLog(log, [{ at: 2, kind: "work", text: "Felix got to work" }]);
+    log = addTutorLine(log, { text: "Fernando: 2 cards reviewed", key: "tutor.fernando.review.1" }, 3);
+    expect(log.map((e) => e.text)).toEqual(["Fernando: 2 cards reviewed", "Felix got to work"]);
+    log = addTutorLine(log, { text: "Otto: ex01, 3/3 tests pass" }, 4);
+    log = addTutorLine(log, { text: "Otto: ex01, 3/3 tests pass" }, 5);
+    expect(log).toHaveLength(4);
+    for (let n = 0; n < 20; n++) log = addTutorLine(log, { text: String(n) }, n);
+    expect(log).toHaveLength(LOG_MAX);
   });
 });
 

@@ -12,7 +12,7 @@
 import type { RemoteInstance, RemoteSnapshot } from "../remote/protocol";
 import { buildOffice } from "./map/build";
 import type { Link } from "./net";
-import { addToLog, logEvents, type LogEntry } from "./log";
+import { addToLog, addTutorLine, logEvents, type LogEntry } from "./log";
 import { ROSTER, TEAM_NAMES, type Team } from "./roster";
 import { debugClick, deskAt } from "./world/debug";
 import { BALL_ID, HEART_MS, LUPA_ID, createWorld, onDuck, onFernando, setFernandoAnim, workerAt as hit } from "./world/entities";
@@ -244,6 +244,11 @@ export function stepOffice(ms: number): boolean {
 
 /** The activity log, newest first. */
 export const officeLog = (): readonly LogEntry[] => log;
+
+/** A tutor's run's line in the log ("Fernando: 23 cards reviewed"). */
+export function logTutorRun(line: { text: string; key?: string }): void {
+  log = addTutorLine(log, line, Date.now());
+}
 
 /** How many sessions worked today. */
 export const workedToday = (): number => (today.day === dayOf(Date.now()) ? today.ids.length : 0);

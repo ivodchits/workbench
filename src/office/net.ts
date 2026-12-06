@@ -12,6 +12,7 @@ import type { ChatterAnswer, ChatterRequest, ChatterSettings } from "../remote/c
 import type { PictionaryAnswer, PictionaryRequest } from "../remote/pictionary";
 import type { StandupAnswer, StandupRequest } from "../remote/standup";
 import type { SpanishAnswer, SpanishRequest } from "../remote/spanish";
+import type { TutorRunAnswer, TutorRunLog, TutorRunRequest } from "../remote/tutorRun";
 import type { RemoteAction, RemoteSnapshot } from "../remote/protocol";
 import type { ChatterState } from "./chatter";
 import { mergeFleet, toMachine, transcriptParams, type OfficeFrame } from "./fleet";
@@ -68,6 +69,10 @@ export interface Link {
   standup(req: StandupRequest): Promise<StandupAnswer | null>;
   /** Fernando's Spanish lessons: their project, and the word of the day when asked. */
   spanish(req: SpanishRequest): Promise<SpanishAnswer | null>;
+  /** One of a tutor's declared commands, by id (tutors plan T1.3): what it printed, or
+   *  why not; null when Workbench can't be reached. A `grade` or `test` run's log line
+   *  goes to `connect`'s `onLog` too. */
+  tutorRun<T = unknown>(req: TutorRunRequest): Promise<TutorRunAnswer<T> | null>;
   /** A signed-in request to `/office/api/<path>` (the TV's Library, O5.3d): its
    *  response, or null with no session or when Workbench can't be reached. */
   request(path: string, init?: RequestInit): Promise<Response | null>;
@@ -131,8 +136,13 @@ async function sessionKnown(session: string): Promise<boolean | null> {
 }
 
 /** `onNotes` hears that a project's notes changed (anywhere: here, the desktop, a
- *  phone), from a `notes` frame on the snapshot socket. */
-export function connect(onState: (state: LinkState) => void, onNotes?: (projectId: string) => void): Link {
+ *  phone), from a `notes` frame on the snapshot socket; `onLog` gets the office log's
+ *  lines that tutors' runs bring back. */
+export function connect(
+  onState: (state: LinkState) => void,
+  onNotes?: (projectId: string) => void,
+  onLog?: (line: TutorRunLog) => void,
+): Link {
   let session: string | null = null;
   let signedIn!: (session: string | null) => void;
   const ready = new Promise<string | null>((resolve) => (signedIn = resolve));
@@ -257,6 +267,11 @@ export function connect(onState: (state: LinkState) => void, onNotes?: (projectI
     pictionary: (req) => call<PictionaryAnswer>("POST", "pictionary", req),
     standup: (req) => call<StandupAnswer>("POST", "standup", req),
     spanish: (req) => call<SpanishAnswer>("POST", "spanish", req),
+    async tutorRun<T>(req: TutorRunRequest) {
+      const answer = await call<TutorRunAnswer<T>>("POST", "tutor/run", req);
+      if (answer?.status === "ok" && answer.log) onLog?.(answer.log);
+      return answer;
+    },
     socket(path, params) {
       return session ? socketTo(path, path === "transcript" ? transcriptParams(params) : params) : null;
     },

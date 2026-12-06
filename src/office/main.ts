@@ -52,6 +52,7 @@ import {
   hired,
   nameOf,
   officeLog,
+  logTutorRun,
   officeSnapshot,
   roomOf,
   setRoom,
@@ -216,6 +217,10 @@ const link = connect(
     showTip();
   },
   (projectId) => notes.changed(projectId),
+  (line) => {
+    logTutorRun(line);
+    showStatsNow();
+  },
 );
 const panel = createPanel(document.querySelector<HTMLElement>("#session")!, link, () => select(null));
 const hireForm = createHireForm(document.querySelector<HTMLElement>("#hire")!, link, {

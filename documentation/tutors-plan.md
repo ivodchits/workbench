@@ -172,6 +172,16 @@ subject:
 - **Done when:** Rust tests cover placeholder checking (bad values refused), timeout, output cap,
   non-JSON output, and an unknown tutor or command; a real `dashboard` run comes back from
   `spanish-lessons`.
+- **Built:** `tutor.rs` reads each registered local project's manifest (`id`, `name`, `commands`)
+  itself, first registered wins an id. A run with the same arguments as one going on gets that
+  run's answer; one with other arguments (another card's `grade`) waits, then runs. A command's
+  path (`tools/x`) is the project's; a bare name is looked up on `PATH`. The answer is
+  `{status: "ok", result, log?}` or `{status: "error", message}`; `log` is `{text, key?}`, and
+  the grades of a sitting (no 30-minute gap) share a key, so the page's log has one line that
+  counts up. `link.tutorRun()` in `net.ts` adds it to the log. Tests run tiny `.cmd`/`.sh`
+  fixtures, including one `dashboard` over HTTP through the handler.
+- **Live test owed:** a real `dashboard` run from `spanish-lessons` (needs S1.1), through the
+  office's endpoint in a running app.
 
 ### Step T1.4 — The classroom dashboard
 - **Depends on:** T1.2, T1.3, S1.1.
@@ -380,7 +390,7 @@ exists. Then T2.1, then T3.1, T3.2 and S1.3.
 - [ ] S1.1 Manifest, JSON tools, dashboard (spanish-lessons)
 - [x] T1.1 The manifest and finding tutors (live test owed: with spanish-lessons' S1.1 manifest; 12 clippy errors pre-existing on base)
 - [ ] T1.2 Tutors in the office
-- [ ] T1.3 Declared commands
+- [x] T1.3 Declared commands
 - [ ] T1.4 The classroom dashboard
 - [x] T1.5 Card review (live test owed)
 - [ ] S1.2 Lessons that fit the time (spanish-lessons)
