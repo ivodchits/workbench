@@ -137,6 +137,10 @@ subject:
   **Live test owed: with spanish-lessons' S1.1 manifest**, in the real app: the office's stats list
   Fernando, a broken test manifest shows its reason, and Fernando's window, word of the day and
   seated sessions behave as before. Not run here: another dev app held the shared dev data.
+  `cargo clippy -- -D warnings` fails with 12 errors that are already on the base (c02880a, same
+  12, checked on a clean checkout): newer Rust 1.100 lints in untouched code (`voice/playback.rs`,
+  `voice/vad.rs` and others: `chunks_exact` with a constant size, deprecated `fetch_update`, too
+  many arguments). T1.1 changes no Rust; they're left for a fix of their own.
 
 ### Step T1.2 — Tutors in the office
 - **Depends on:** T1.1.
@@ -374,7 +378,7 @@ exists. Then T2.1, then T3.1, T3.2 and S1.3.
 ## Progress tracker
 
 - [ ] S1.1 Manifest, JSON tools, dashboard (spanish-lessons)
-- [x] T1.1 The manifest and finding tutors (live test owed: with spanish-lessons' S1.1 manifest)
+- [x] T1.1 The manifest and finding tutors (live test owed: with spanish-lessons' S1.1 manifest; 12 clippy errors pre-existing on base)
 - [ ] T1.2 Tutors in the office
 - [ ] T1.3 Declared commands
 - [ ] T1.4 The classroom dashboard
