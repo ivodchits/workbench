@@ -1647,6 +1647,11 @@ unless changed.
     watcher sees it as any session's prompt.
   - **Shown:** "waits for the laptop" while it waits; off machines marked in the
     chip's menu.
+  - **Cleaning up after a run (added 2026-12-06):** when a run turns off, the extra
+    slots and worktrees it made are deleted, on every machine it used. A slot whose
+    branch holds work that didn't land is kept, and the final report says where it
+    is. The project's own checkout and branches that landed are never touched. A
+    machine that's off is cleaned when it next connects.
 - **Done when:**
   - **Off but wakeable:** the laptop is woken and the task starts once it connects (a
     test with a fake waker).
@@ -1659,6 +1664,9 @@ unless changed.
     machine menu never offers that machine (tests).
   - **A prompt there** reaches the decision panel, and your answer reaches it (a
     test).
+  - **Cleaned up:** a run turned off deletes its clean slots at home and on the
+    laptop, keeps the one with unlanded work and lists it, and a laptop that was off
+    is cleaned when it connects (tests on scratch repos and fake machines).
   - **Live test owed:** the same run with the laptop off: woken, or waited for.
 
 ### Step AM6.6 — Everywhere, per machine
