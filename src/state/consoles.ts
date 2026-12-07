@@ -298,6 +298,37 @@ export function adoptLive(live: LivePty[], instanceIds: string[]): void {
 }
 
 /**
+ * After a page reload, take back every session whose PTY still runs but that no
+ * restored layout brought back: a run's workers and Duck's (started in the
+ * background), and sessions of projects not on screen. Each comes back as a
+ * background console attached to its PTY, so its hooks, its screen and Duck's
+ * port see it live again (AM7.4) instead of offline until someone opens it. PTYs
+ * that aren't a session's (shells, plugin tasks) are left to their own stores.
+ */
+export function adoptStrays(live: LivePty[]): string[] {
+  const present = new Set(state.open.map((c) => c.instanceId));
+  const instances = new Map(getRegistry().instances.map((i) => [i.id, i]));
+  const strays = live.filter((l) => !present.has(l.instanceId) && instances.has(l.instanceId));
+  if (!strays.length) return [];
+  let slots = WEBGL_CAP - liveWebglCount();
+  const added = strays.map<ConsoleSession>((l) => ({
+    instanceId: l.instanceId,
+    cwd: l.cwd,
+    kind: "claude",
+    webgl: slots-- > 0,
+    status: "running",
+    sessionId: l.sessionId,
+    resumeSessionId: null,
+    remote: remoteSpawnFor(instances.get(l.instanceId)!),
+    error: null,
+    focusSeq: 0,
+    background: true,
+  }));
+  emit({ ...state, open: [...state.open, ...added] });
+  return added.map((c) => c.instanceId);
+}
+
+/**
  * Flag/unflag a console as torn off into its own OS window (step 4.2). Setting it
  * true makes the Workspace reconciler drop its main-dock panel without killing the
  * PTY; setting it false (dock-back) lets the reconciler re-add the panel, which

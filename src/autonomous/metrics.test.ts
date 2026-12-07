@@ -56,11 +56,11 @@ describe("a run's numbers (AM7.1)", () => {
         // Settled by the orchestrator: not an escalation.
         decision({ state: "answered", answeredBy: "orchestrator" }),
       ],
-      [post("decided", "orchestrator"), post("decided", "orchestrator"), post("decided", "orchestrator"), post("decided", "system"), post("overrule", "you")],
+      [post("decided", "orchestrator"), post("decided", "orchestrator"), post("decided", "orchestrator"), { ...post("decided", "system"), body: "Which port?\n→ 1430 (nobody answered)" }, post("decided", "system"), post("overrule", "you")],
       9 * HOUR,
     );
     expect(m.escalations).toEqual({ total: 4, answered: 1, defaulted: 1, withdrawn: 1, open: 1 });
-    expect(m.selfDecisions).toBe(3);
+    expect(m.selfDecisions).toBe(4);
     expect(m.overrules).toBe(1);
     expect(m.hours).toBe(2);
     expect(m.tasks).toEqual({ total: 4, landed: 2, dropped: 1, failed: 0, elsewhere: 2, landedElsewhere: 1 });

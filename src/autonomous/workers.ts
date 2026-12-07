@@ -32,7 +32,26 @@ import type { RunStore } from "./store";
 
 export { ACTIVE_STATES, cantStart, sameMachine };
 
-export type WorkerPort = Pick<WorkbenchPort, "startWorker" | "listProjects"> & BranchPort;
+export type WorkerPort = Pick<WorkbenchPort, "startWorker" | "listProjects"> &
+  BranchPort &
+  Partial<Pick<WorkbenchPort, "listSessions" | "stopSession">>;
+
+/** A task whose work is over: its session, if still up, only holds its slot. */
+export const OVER_STATES: readonly Task["state"][] = ["landed", "dropped"];
+
+/** Whether a session is up (not closed, not gone). */
+const up = (port: WorkerPort, id: string | null) => {
+  if (!id || !port.listSessions) return false;
+  const phase = port.listSessions().find((s) => s.id === id)?.phase;
+  return !!phase && phase !== "offline" && phase !== "ended";
+};
+
+/** The sessions of a machine's tasks that are over but still up, in their slots:
+ *  closed before a slot is taken (AM7.4), so a finished worker never holds one. */
+export function leftovers(port: WorkerPort, tasks: readonly Task[]): Task[] {
+  const live = new Set(tasks.filter((t) => ACTIVE_STATES.includes(t.state)).map((t) => t.session));
+  return tasks.filter((t) => OVER_STATES.includes(t.state) && t.session && t.slot && !live.has(t.session) && up(port, t.session));
+}
 
 /** The slot `n` of a project: a folder named after the project's own. */
 export function slotName(rootPath: string, n: number): string {
@@ -54,8 +73,8 @@ export function taskBranch(runId: string, taskId: string): string {
 /** The lowest-numbered slot none of the run's active tasks holds: the lowest are
  *  the ones made before, so the warmest. (Workers blocked on you keep theirs, so
  *  a run can hold more slots than its ceiling.) `tasks` are one machine's. */
-export function freeSlot(rootPath: string, tasks: Task[]): string {
-  const held = new Set(tasks.filter((t) => ACTIVE_STATES.includes(t.state)).map((t) => t.slot));
+export function freeSlot(rootPath: string, tasks: Task[], alsoHeld: readonly string[] = []): string {
+  const held = new Set([...tasks.filter((t) => ACTIVE_STATES.includes(t.state)).map((t) => t.slot), ...alsoHeld]);
   for (let n = 1; ; n++) {
     const name = slotName(rootPath, n);
     if (!held.has(name)) return name;
@@ -122,11 +141,18 @@ async function start(deps: WorkerDeps, runId: string, taskId: string, opts: Star
   // isn't connected or hasn't the project.
   const place = placeOf(runMachines(deps.machines ?? NO_MACHINES, settings.home), project, task);
   const there = tasks.filter((t) => sameMachine(t, task));
+  // A failed task's session still up keeps its slot: its work is there to look at.
+  const kept = there.filter((t) => t.state === "failed" && t.slot && up(port, t.session)).map((t) => t.slot!);
   let slot = opts.slot;
   if (slot) {
     const holder = there.find((t) => t.slot === slot && ACTIVE_STATES.includes(t.state));
     if (holder) throw new Error(`slot ${slot} is in use by "${holder.title}"`);
-  } else slot = freeSlot(place.rootPath, there);
+  } else if (task.slot && !there.some((t) => t.id !== task.id && t.slot === task.slot && ACTIVE_STATES.includes(t.state)) && !kept.includes(task.slot)) {
+    // Started before (a requeue): its own slot, where its branch is out (AM7.4).
+    slot = task.slot;
+  } else slot = freeSlot(place.rootPath, there, kept);
+  // A finished task's session still in the slot goes first (AM7.4).
+  for (const old of leftovers(port, there).filter((t) => t.slot === slot)) port.stopSession?.(old.session!);
   const model = opts.model ?? task.model ?? settings.model;
   const effort = opts.effort ?? task.effort ?? settings.effort;
   const branch = taskBranch(runId, taskId);

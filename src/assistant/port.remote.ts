@@ -48,6 +48,7 @@ export const REMOTE_METHODS = new Set<string>([
   "createSession",
   "startSession",
   "resumeSession",
+  "resumeWorker",
   "answerChoice",
   "interruptSession",
   "readScreen",

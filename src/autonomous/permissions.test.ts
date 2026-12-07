@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { AnswerPort } from "./permissions";
 import type { ChoiceRef } from "../assistant/port";
 import { fakeRunBackend } from "./fakeBackend.test-util";
-import { ALLOW_ONCE, DENY, routePermission, startPermissionAnswers, startRemotePrompts, workerOf } from "./permissions";
+import { ALLOW_ONCE, ALLOW_TASK, DENY, routePermission as route, staysInside, startPermissionAnswers, startRemotePrompts, workerOf } from "./permissions";
+
+/** Put to the run (none of these is settled without you). */
+const routePermission = async (...a: Parameters<typeof route>) => (await route(...a))!;
 import { createRunStore } from "./store";
 
 const settle = async () => {
@@ -72,7 +75,7 @@ describe("a run worker's permission prompt", () => {
       shadow: true,
     });
     expect(d).toMatchObject({ kind: "permission", taskId: task.id, defaultOption: null, state: "open" });
-    expect(d.options.map((o) => o.label)).toEqual([ALLOW_ONCE, DENY]);
+    expect(d.options.map((o) => o.label)).toEqual([ALLOW_ONCE, ALLOW_TASK, DENY]);
     expect(d.context).toMatch(/would allow it: allow Bash\(git push:\*\)/);
     expect((await store.tasks(run.id))[0].state).toBe("blocked");
     expect((await store.inbox(run.id)).map((e) => e.kind)).toContain("permission");
@@ -121,6 +124,58 @@ describe("a run worker's permission prompt", () => {
     await settle();
     expect((await store.decisions(run.id, false)).find((x) => x.id === d.id)?.state).toBe("withdrawn");
     stop();
+  });
+
+  it("is answered without you when the watcher allows it and it stays in the worker's folder (AM7.4)", async () => {
+    const { store, run } = await setup();
+    const answers: unknown[] = [];
+    const settleIt = { answer: (...a: unknown[]) => void answers.push(a), scratch: ["C:\\Temp\\claude"] };
+    const check = (command: string) => ({ ...prompt("c1"), input: { command } });
+    const allow = { outcome: "allow" as const, layer: "judge" as const, reason: "a check script", shadow: false };
+    const session = { id: "w1", title: "Sort", workingDir: "A:\\repos\\.wt\\slot-1" };
+    // Its folder and the scratch folder: Yes, posted as decided, no decision.
+    expect(await route(store, (await workerOf(store, "w1"))!, session, check("node C:/Temp/claude/s/x/drive.mjs A:/repos/.wt/slot-1/dist"), allow, settleIt)).toBeNull();
+    expect(answers).toEqual([["w1", "c1", 1]]);
+    expect((await store.posts(run.id, null, 10)).some((p) => p.kind === "decided" && /stays in the worker's folder/.test(p.body))).toBe(true);
+    expect(await store.decisions(run.id, false)).toEqual([]);
+    // Outside it, a push, a climb out, or the watcher not allowing: put to you.
+    for (const [cmd, a] of [
+      ["cat A:/repos/other/secret.txt", allow],
+      ["git push origin HEAD", allow],
+      ["node ../../x.js", allow],
+      ["node C:/Temp/claude/x.mjs", { ...allow, outcome: "ask" as const }],
+      ["node C:/Temp/claude/x.mjs", { ...allow, shadow: true }],
+    ] as const)
+      expect(await route(store, (await workerOf(store, "w1"))!, session, check(cmd), a, settleIt)).not.toBeNull();
+    expect(answers).toHaveLength(1);
+  });
+
+  it("keeps a call allowed for the rest of its task (AM7.4)", async () => {
+    const { store, port, setChoice, answered, run } = await setup();
+    const stop = startPermissionAnswers(store, port);
+    setChoice("w1", prompt("c1"));
+    const d = await routePermission(store, (await workerOf(store, "w1"))!, { id: "w1", title: "t" }, prompt("c1"), null);
+    await store.answer(d.id, ALLOW_TASK);
+    await settle();
+    expect(answered).toEqual([["w1", "c1", 1]]);
+    const task = (await store.tasks(run.id))[0];
+    expect(store.settings(run.id).allowed[task.id]).toEqual(["Bash: git push --force"]);
+    // The same call again from that task's worker: Yes, without asking.
+    const again: unknown[] = [];
+    const settleIt = { answer: (...a: unknown[]) => void again.push(a), scratch: [] };
+    expect(await route(store, (await workerOf(store, "w1"))!, { id: "w1", title: "t" }, prompt("c2"), null, settleIt)).toBeNull();
+    expect(again).toEqual([["w1", "c2", 1]]);
+    stop();
+  });
+
+  it("knows a contained call by its paths", () => {
+    const roots = ["A:\\repos\\wt\\slot-1", "/c/Users/me/AppData/Local/Temp"];
+    expect(staysInside({ command: "npx vitest run src/x.test.ts" }, roots)).toBe(true);
+    expect(staysInside({ command: "rm -rf A:\\repos\\wt\\slot-1\\dist" }, roots)).toBe(true);
+    expect(staysInside({ file_path: "C:\\Users\\me\\AppData\\Local\\Temp\\a.png" }, roots)).toBe(true);
+    expect(staysInside({ command: "rm -rf A:/repos/wt/slot-10" }, roots)).toBe(false);
+    expect(staysInside({ command: "cat ~/.ssh/id_rsa" }, roots)).toBe(false);
+    expect(staysInside({ command: "ls" }, [])).toBe(false);
   });
 
   it("says so when the prompt's options aren't the known Yes / No", async () => {

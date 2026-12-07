@@ -87,10 +87,13 @@ export interface RunSettings {
   cleanup: Record<string, string[]>;
   /** What its thinking cost so far, by layer (AM7.1). */
   usage: RunUsage;
+  /** Calls you allowed for the rest of a task, by task (AM7.4): the same prompt
+   *  from that task's worker is answered Yes without asking again. */
+  allowed: Record<string, string[]>;
 }
 
 /** The settings the run keeps for itself, never set from outside. */
-const OWN: readonly (keyof RunSettings)[] = ["slots", "target", "brainNow", "standing", "rotateNext", "rotations", "corrections", "reviews", "transcripts", "home", "away", "slotsAway", "cleanup", "usage"];
+const OWN: readonly (keyof RunSettings)[] = ["slots", "target", "brainNow", "standing", "rotateNext", "rotations", "corrections", "reviews", "transcripts", "home", "away", "slotsAway", "cleanup", "usage", "allowed"];
 
 /** A change asked for from the view, the phone or the feed: the run's own
  *  bookkeeping left out. */
@@ -124,6 +127,7 @@ export const DEFAULT_SETTINGS: RunSettings = {
   slotsAway: {},
   cleanup: {},
   usage: {},
+  allowed: {},
 };
 
 /** A correction's most, and the most tasks with one. */
@@ -211,7 +215,20 @@ export function runSettings(raw: unknown, base: RunSettings = DEFAULT_SETTINGS):
     slotsAway: slotLists(r.slotsAway, base.slotsAway),
     cleanup: slotLists(r.cleanup, base.cleanup),
     usage: runUsage(r.usage, base.usage),
+    allowed: allowedCalls(r.allowed, base.allowed),
   };
+}
+
+/** Calls allowed per task: at most 50 tasks, 30 calls each, a call's line at most 500. */
+function allowedCalls(raw: unknown, fallback: Record<string, string[]>): Record<string, string[]> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fallback;
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(-50)) {
+    if (k.length > 64 || !Array.isArray(v)) continue;
+    const calls = [...new Set(v.filter((c): c is string => typeof c === "string" && !!c.trim() && c.length <= 500))].slice(-30);
+    if (calls.length) out[k] = calls;
+  }
+  return out;
 }
 
 const AWAY_WHY = new Set<Away["why"]>(["off", "gone", "project"]);

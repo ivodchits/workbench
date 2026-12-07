@@ -360,8 +360,15 @@ export function fakePort(data: FakePortData = {}): FakePort {
       data.onKeys?.(id, keys);
     },
     stopSession(id) {
-      sessionOf(id);
+      const s = sessionOf(id);
       record("stopSession", id);
+      // Its console closes: no live status from here on.
+      s.phase = "offline";
+    },
+    async resumeWorker(id) {
+      const s = sessionOf(id);
+      record("resumeWorker", id);
+      if (s.phase === "offline" || s.phase === "ended") s.phase = "idle";
     },
     async killSession(id) {
       const s = sessionOf(id);

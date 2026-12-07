@@ -3,7 +3,8 @@
 //
 // - **Escalations versus self-decisions:** the decisions put to you (answered,
 //   defaulted, withdrawn or still open) against the ones the orchestrator settled
-//   itself (its `decided` posts). Defaults nobody answered are counted apart.
+//   itself (its `decided` posts, and a permission Workbench answered without you,
+//   AM7.4). Defaults nobody answered are counted apart.
 // - **Overrules:** your replies that overruled a decision (`overrule` posts).
 // - **Landed tasks an hour:** over the hours the run was on (running or
 //   finishing), its stops left out.
@@ -17,7 +18,7 @@
 import type { Decision, Post, Run, Task } from "../ipc/autonomous";
 import { allPosts } from "./rotation";
 import type { RunSettings } from "./settings";
-import { CLOSED_LINE, STATE_LINES, type RunStore } from "./store";
+import { CLOSED_LINE, NOBODY_ANSWERED, STATE_LINES, type RunStore } from "./store";
 import { LAYERS, type Layer, type LayerUsage, type RunUsage } from "./usage";
 
 export interface RunMetrics {
@@ -104,7 +105,9 @@ export function runMetrics(
     withdrawn: escalated.filter((d) => d.state === "withdrawn").length,
     open: escalated.filter((d) => d.state === "open").length,
   };
-  const selfDecisions = posts.filter((p) => p.kind === "decided" && p.author === "orchestrator").length;
+  // The orchestrator's, and Workbench's own (a permission it answered: AM7.4), but
+  // not the defaults nobody answered.
+  const selfDecisions = posts.filter((p) => p.kind === "decided" && (p.author === "orchestrator" || !p.body.endsWith(NOBODY_ANSWERED))).length;
   const overrules = posts.filter((p) => p.kind === "overrule").length;
 
   const landed = tasks.filter((t) => t.state === "landed");

@@ -12,7 +12,7 @@
 // is announced at the level the event's producer gave; a confirmation card nobody
 // is looking at is one too.
 
-import { homeDir } from "@tauri-apps/api/path";
+import { homeDir, tempDir } from "@tauri-apps/api/path";
 
 import {
   getSpend,
@@ -94,7 +94,7 @@ import { Reader, type ReaderView, type ReadPosition, type Voice } from "./reader
 import { listenJob, type ListenRequest } from "./listen";
 import { AloudAsks, Announcer, headline, newsAloud, type Level, type SpeakReplies } from "./announce";
 import { getPresence } from "../ipc/presence";
-import { isRunWorkerSession, localPort } from "./port.local";
+import { isRunWorkerSession, localPort, markRunWorker } from "./port.local";
 import {
   USER_SOURCES,
   createLocalTransport,
@@ -1839,7 +1839,15 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
           route: async (id, choice, assessment) => {
             const worker = await workerOf(runStore, id);
             const session = localPort.listSessions().find((x) => x.id === id);
-            if (worker && session) await routePermission(runStore, worker, session, choice, assessment);
+            // What the watcher allows and stays in the worker's folder or the temp
+            // folder (its scratchpad), or what you allowed for the task, isn't put
+            // to you (AM7.4).
+            const scratch = await tempDir().catch(() => null);
+            if (worker && session)
+              await routePermission(runStore, worker, session, choice, assessment, {
+                answer: (sid, cid, key) => void localPort.answerChoice(sid, cid, key),
+                scratch: scratch ? [scratch] : [],
+              });
           },
         },
       }),
@@ -2010,6 +2018,11 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
   await drawings.load().catch((e: unknown) => console.error("duck: drawings didn't load", e));
   await autopilot.load().catch((e: unknown) => console.error("duck: autopilots didn't load", e));
   await runStore.load().catch((e: unknown) => console.error("duck: autonomous runs didn't load", e));
+  // A run's workers from before a restart or reload: relaunched in the background
+  // when something sends them a prompt, never in front of you (AM7.4).
+  for (const r of runStore.runs())
+    if (r.state !== "off")
+      for (const t of await runStore.tasks(r.id).catch(() => [])) if (t.session) markRunWorker(t.session);
   // Your answers to run workers' permission prompts reach the prompts (AM2.1).
   scope.add(startPermissionAnswers(runStore, d.fleetPort));
   // A worker's permission prompt on another machine comes to its run here (AM6.5),
@@ -2086,6 +2099,7 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
     port: d.fleetPort,
     autopilot,
     land: (runId, taskId) => lander.land(runId, taskId),
+    landing: (taskId) => lander.inFlight(taskId),
     stream: async (params, opts) => (await getClient()).beta.messages.stream(params, opts),
     threads: orchestratorThreads,
     config,
@@ -2104,6 +2118,8 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
     },
     files: { read: autoFileRead, write: autoFileWrite, append: autoFileAppend },
     spentToday: () => spendToday(AUTONOMOUS_PURPOSE),
+    // Under a dev server (HMR on), the folder it serves: a run there is warned of.
+    devSource: import.meta.hot ? __WB_SOURCE_ROOT__ : null,
     onUsage: (cb) => unlisten(onUsage(cb)),
     // Past the daily cap, or when you choose it, it thinks on the subscription (AM3.2).
     brain: createBrainHost(() => workspacePrepare(settings.get().workspace)),

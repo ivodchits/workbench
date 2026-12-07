@@ -290,7 +290,7 @@ const isRemote = (i: Instance) =>
  *  one when it has none). A worker (D1) starts out of your way, like the first
  *  time; a session of yours is shown. Any dead console is replaced. */
 function relaunch(i: Instance): void {
-  if (duckTask(i.id)) {
+  if (duckTask(i.id) || runWorkerSessions.has(i.id)) {
     resumeConsole(i, undefined, { background: true });
     return;
   }
@@ -308,7 +308,11 @@ function show(i: Instance): void {
 /** The sessions `startWorker` started here: a run's workers, this machine's runs'
  *  or another machine's (AM6.5: those are its to put to you). */
 const runWorkerSessions = new Set<string>();
+/** How long a resumed worker has to come up. */
+const WORKER_RESUME_MS = 90_000;
 export const isRunWorkerSession = (id: string) => runWorkerSessions.has(id);
+/** A run's worker from before a restart (AM7.4): relaunched in the background. */
+export const markRunWorker = (id: string) => void runWorkerSessions.add(id);
 
 export const localPort: WorkbenchPort = {
   listProjects() {
@@ -525,6 +529,26 @@ export const localPort: WorkbenchPort = {
     setActiveProject(i.projectId);
     resumeConsole(i, sessionId);
     activatePanel(i.id);
+  },
+  async resumeWorker(id) {
+    const i = instance(id);
+    runWorkerSessions.add(id);
+    if (!running(id)) {
+      if (!i.lastSessionId) throw new Error(`"${i.title}" has no past session to resume.`);
+      resumeConsole(i, undefined, { background: true });
+    }
+    // Live once its screen or a hook says so (the status watchdog reads a
+    // resumed console's screen within seconds: AM7.4).
+    const phase = () => getLiveStatuses().get(id)?.phase;
+    const deadline = Date.now() + WORKER_RESUME_MS;
+    while (Date.now() < deadline) {
+      const p = phase();
+      if (p && p !== "ended") return;
+      const c = getOpenConsoles().find((x) => x.instanceId === id);
+      if (c?.status === "error") throw new Error(`"${i.title}" didn't resume: ${c.error ?? "its console failed"}.`);
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    throw new Error(`"${i.title}" was resumed but didn't come up within ${WORKER_RESUME_MS / 1000} s.`);
   },
   answerChoice(id, choiceId, answer) {
     const i = instance(id);

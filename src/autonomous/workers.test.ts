@@ -144,3 +144,37 @@ describe("cantStart", () => {
     expect(cantStart(t, [t], DEFAULT_SETTINGS)).toMatch(/landed, not queued/);
   });
 });
+
+describe("slots kept tidy (AM7.4)", () => {
+  it("starts a requeued task again in its own slot, and closes a finished worker still in the slot it takes", async () => {
+    const { store, port, started } = setup();
+    const stopped: string[] = [];
+    const phases: Record<string, "idle" | "offline"> = { old: "idle" };
+    const tidy: WorkerPort = {
+      ...port,
+      listSessions: () => Object.entries(phases).map(([id, phase]) => ({ id, phase }) as never),
+      stopSession: (id) => void stopped.push(id),
+    };
+    const { run, ids } = await runWith(store, [{ title: "Sort" }, { title: "Type" }]);
+    // "Sort" ran in slot 2 and was requeued: it keeps its slot and branch.
+    const sort = (await store.tasks(run.id)).find((t) => t.id === ids[0])!;
+    await store.putTask({ ...sort, slot: "tiny-game-slot-2", branch: taskBranch(run.id, ids[0]) });
+    // A landed task's session still sits in slot 1.
+    await store.putTask({ runId: run.id, title: "Old", source: "brief", state: "landed", session: "old", slot: "tiny-game-slot-1" });
+    await startTaskWorker({ store, port: tidy }, run.id, ids[0]);
+    expect(started.map((s) => s.slot)).toEqual(["tiny-game-slot-2"]);
+    expect(stopped).toEqual([]);
+    await startTaskWorker({ store, port: tidy }, run.id, ids[1]);
+    expect(started.map((s) => s.slot)).toEqual(["tiny-game-slot-2", "tiny-game-slot-1"]);
+    expect(stopped).toEqual(["old"]);
+  });
+
+  it("leaves a failed task's open session its slot: its work is there to look at", async () => {
+    const { store, port, started } = setup();
+    const tidy: WorkerPort = { ...port, listSessions: () => [{ id: "f", phase: "done" } as never], stopSession: () => {} };
+    const { run, ids } = await runWith(store, [{ title: "Type" }]);
+    await store.putTask({ runId: run.id, title: "Unlanded", source: "brief", state: "failed", session: "f", slot: "tiny-game-slot-1" });
+    await startTaskWorker({ store, port: tidy }, run.id, ids[0]);
+    expect(started.map((s) => s.slot)).toEqual(["tiny-game-slot-2"]);
+  });
+});

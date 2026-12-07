@@ -27,7 +27,8 @@ import CommandPaletteHost from "./panels/CommandPalette";
 import { speakFocusedSelection } from "./panels/terminalPool";
 import ResumePickerHost from "./panels/ResumePicker";
 import KeymapEditorHost from "./panels/KeymapEditor";
-import { canShowTranscript, getActiveConsoleId, getOpenConsoles, useConsoles } from "./state/consoles";
+import { adoptStrays, canShowTranscript, getActiveConsoleId, getOpenConsoles, useConsoles } from "./state/consoles";
+import { ptyLiveList } from "./ipc/pty";
 import { initViewModes, toggleViewMode } from "./state/viewMode";
 import { getActivePanelId } from "./state/dock";
 import { REMOTE_CONSOLE_PREFIX } from "./panels/remoteSession";
@@ -104,6 +105,10 @@ function App() {
     initStatusEngine();
     // Settles a card whose turn-end or post-compact hook never came.
     initStatusWatchdog();
+    // After a page reload, sessions whose PTY still runs but no restored layout
+    // brought back (a run's workers) come back in the background (AM7.4). After
+    // the layout's own restore, which adopts its consoles in place.
+    setTimeout(() => void ptyLiveList().then(adoptStrays).catch(() => {}), 4000);
     initPendingChoices();
     // Keep each pending prompt's options and outcome current with no card on
     // screen, for the phone (step R5).

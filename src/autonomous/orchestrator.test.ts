@@ -15,9 +15,9 @@ import type { RateLimits } from "../ipc/usageLimits";
 import type { StoredMessage, ThreadRow, UsageRecord } from "../ipc/assistant";
 import { fakeRunBackend } from "./fakeBackend.test-util";
 import { DISCARD, KEEP_BOTH, KEEP_STARTED } from "./decisions";
-import { createOrchestrator, workerPrompt } from "./orchestrator";
+import { createOrchestrator, hostsItself, workerPrompt } from "./orchestrator";
 import { BATCH_MAX, BATCH_MS, createRunMeter, eventText, HEARTBEAT_MS, RETRY_MS } from "./pump";
-import { CARRY_ON, FINISH_GRACE_MS, LIMITS_POLL_MS } from "./scheduler";
+import { CARRY_ON, FINISH_GRACE_MS, LIMITS_POLL_MS, RESUMED, START_RETRY_MAX_MS, START_RETRY_MS } from "./scheduler";
 import { createRunStore } from "./store";
 import { NO_MACHINES, type RunMachines } from "./away";
 
@@ -187,6 +187,8 @@ async function setup(replies: Reply[], opts: SetupOptions = {}) {
     port,
     autopilot: autopilot as unknown as AutopilotManager,
     land: async (_r, t) => void landed.push(t),
+    // Nothing lands for real here: a task in landing was cut off.
+    landing: () => false,
     stream,
     threads,
     settings: () => DEFAULT_SETTINGS,
@@ -1518,5 +1520,114 @@ describe("improvement sessions (AM5.3)", () => {
     );
     const day = s.store.settings(runId).reviews[0].day;
     expect(lastOf(posts)).toBe(`The improvement review is judged: 1 of 2 findings cleared the bar and is queued. The other 1 didn't; every finding is in improvement-${day}.md.`);
+  });
+});
+
+describe("recovery and tidy slots (AM7.4)", () => {
+  const offline = (...ids: string[]) => ids.map((id) => session({ id, projectId: "p1", phase: "offline" }));
+  const results = (p: Params) => JSON.stringify(lastOf(p.messages).content);
+
+  it("Continue resumes a worker whose session died with the app, and lands again a landing it cut off", async () => {
+    const s = await setup([say("Stopped."), say("Going on.")], { quiet: true, sessions: offline("w1", "w2") });
+    const runId = s.run!.id;
+    await s.store.putTask({ runId, title: "Lobby timer", source: "brief", state: "running", session: "w1", slot: "game-slot-1", branch: "agent/a" });
+    const fade = await s.store.putTask({ runId, title: "Menu fade", source: "brief", state: "landing", session: "w2", slot: "game-slot-2", branch: "agent/b" });
+    s.autopilot.pilots.set("w1", { instanceId: "w1", state: "paused" });
+    await s.store.act(runId, "stop");
+    await flush();
+    await s.store.act(runId, "continue");
+    await flush();
+    expect(s.port.calls.filter((c) => c.name === "resumeWorker").map((c) => c.args[0])).toEqual(["w1", "w2"]);
+    expect(s.autopilot.resumed).toEqual([["w1", { prompt: RESUMED }]]);
+    expect(s.landed).toEqual([fade.id]);
+    const posts = (await s.store.posts(runId, null, 30)).map((p) => p.body);
+    expect(posts).toContain('Resumed the sessions that had closed: "Lobby timer", "Menu fade".');
+    expect(posts.some((p) => p.includes("didn't go on at Continue"))).toBe(false);
+  });
+
+  it("keeps a task that didn't start queued, tries it again later, and posts it once", async () => {
+    const s = await setup([], { quiet: true });
+    let tries = 0;
+    s.port.startWorker = async () => {
+      tries += 1;
+      throw new Error("the slot is in use by another session");
+    };
+    const runId = s.run!.id;
+    const t = await s.store.putTask({ runId, title: "Type game", source: "brief" });
+    await flush();
+    const tick = async (ms: number) => {
+      s.backend.clock.now += ms;
+      for (const x of s.timers.filter((y) => y.live && y.ms <= START_RETRY_MAX_MS)) {
+        x.live = false;
+        x.fn();
+      }
+      await flush();
+    };
+    await tick(60_000);
+    // No loop: one try, then a wait.
+    expect(tries).toBe(1);
+    expect((await s.store.tasks(runId)).find((x) => x.id === t.id)!.state).toBe("queued");
+    await tick(START_RETRY_MS);
+    await tick(2 * START_RETRY_MS);
+    expect(tries).toBe(3);
+    const problems = (await s.store.posts(runId, null, 50)).filter((p) => p.kind === "problem");
+    expect(problems.map((p) => p.body)).toEqual([`"Type game" didn't start: the slot is in use by another session. It stays queued and is tried again in 30 s, then less often.`]);
+  });
+
+  it("closes a finished task's session once it's idle, so it holds no slot", async () => {
+    const s = await setup([], { quiet: true, sessions: [session({ id: "w1", projectId: "p1", phase: "working" })] });
+    const runId = s.run!.id;
+    const t = await s.store.putTask({ runId, title: "Sort game", source: "brief", state: "landed", session: "w1", slot: "game-slot-1" });
+    await flush();
+    // Still at work (its landing turn ending): left alone.
+    expect(s.port.calls.some((c) => c.name === "stopSession")).toBe(false);
+    s.data.sessions!.find((x) => x.id === "w1")!.phase = "done";
+    await s.store.putTask({ ...t, body: "touched" });
+    await flush();
+    expect(s.port.calls.filter((c) => c.name === "stopSession").map((c) => c.args[0])).toEqual(["w1"]);
+  });
+
+  it("gives the orchestrator resume_worker, close_session, a cut-off landing again, and a requeue that keeps its slot", async () => {
+    const ids: Record<string, string> = {};
+    const s = await setup(
+      [
+        () =>
+          calls(
+            call("resume_worker", { task_id: ids.lobby }),
+            call("close_session", { task_id: ids.sort }),
+            call("close_session", { task_id: ids.lobby }),
+            call("land_task", { task_id: ids.fade }),
+            call("stop_worker", { task_id: ids.save, why: "it went the wrong way", requeue: true }),
+          ),
+        say("Tidied."),
+      ],
+      { quiet: true, sessions: [...offline("w1"), session({ id: "w2", projectId: "p1", phase: "done" }), ...offline("w3"), session({ id: "w4", projectId: "p1", phase: "working" })] },
+    );
+    const runId = s.run!.id;
+    ids.lobby = (await s.store.putTask({ runId, title: "Lobby timer", source: "brief", state: "running", session: "w1", slot: "game-slot-1", branch: "agent/a" })).id;
+    ids.sort = (await s.store.putTask({ runId, title: "Sort game", source: "brief", state: "landed", session: "w2", slot: "game-slot-2" })).id;
+    ids.fade = (await s.store.putTask({ runId, title: "Menu fade", source: "brief", state: "landing", session: "w3", slot: "game-slot-3", branch: "agent/c" })).id;
+    ids.save = (await s.store.putTask({ runId, title: "Save format", source: "brief", state: "running", session: "w4", slot: "game-slot-4", branch: "agent/d" })).id;
+    await s.store.say(runId, "tidy up");
+    await flush();
+    const out = results(s.sent[1].params);
+    expect(out).toContain('\\"resumed\\":\\"' + ids.lobby + '\\",\\"was\\":\\"closed\\"');
+    expect(out).toContain("stop_worker ends a live task's worker");
+    expect(s.port.calls.filter((c) => c.name === "resumeWorker").map((c) => c.args[0])).toEqual(["w1"]);
+    expect(s.port.calls.filter((c) => c.name === "stopSession").map((c) => c.args[0])).toEqual(["w2", "w4"]);
+    expect(s.landed).toEqual([ids.fade]);
+    const save = (await s.store.tasks(runId)).find((t) => t.id === ids.save)!;
+    expect(save).toMatchObject({ state: "queued", session: null, slot: "game-slot-4", branch: "agent/d" });
+  });
+
+  it("tells a requeued task's new worker to carry on from the commits on its branch", () => {
+    expect(workerPrompt({ title: "Sort", body: "" }, "agent/r-t", "main", true)).toContain("An earlier worker started this task on agent/r-t: read its commits first");
+    expect(workerPrompt({ title: "Sort", body: "" }, "agent/r-t", "main")).not.toContain("earlier worker");
+  });
+
+  it("warns a run on the very project its dev server serves", () => {
+    expect(hostsItself("A:\\repos\\workbench\\", "a:/repos/workbench")).toBe(true);
+    expect(hostsItself("A:\\repos\\demiurge", "A:/repos/workbench")).toBe(false);
+    expect(hostsItself("A:\\repos\\workbench", null)).toBe(false);
   });
 });

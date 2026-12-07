@@ -66,6 +66,11 @@ export const THROTTLE: readonly { at: number; max: number }[] = [
 ];
 /** What Continue sends a worker nobody corrected. */
 export const CARRY_ON = "Carry on where you were stopped.";
+/** What a worker whose session died (the app closed) is sent once resumed. */
+export const RESUMED = "Workbench was restarted and your session was resumed. Carry on where you were.";
+/** A task that didn't start is tried again after this, doubling up to the most (AM7.4). */
+export const START_RETRY_MS = 30_000;
+export const START_RETRY_MAX_MS = 5 * 60_000;
 
 /** What a start is checked against besides the board and the settings. */
 export interface StartContext {
@@ -73,6 +78,8 @@ export interface StartContext {
   at?: number;
   /** The run stops when its brief is done: no work beyond it starts. */
   stopWhenDone?: boolean;
+  /** Tasks waiting to be tried again after a start that failed (AM7.4). */
+  skip?: ReadonlySet<string>;
 }
 
 const hhmm = (ms: number) => {
@@ -128,7 +135,7 @@ const RANK: Record<TaskSource, number> = { brief: 0, user: 0, plan: 1, proposal:
 
 /** The next task to start: the first in the queue's order that can start now. */
 export function nextTask(tasks: readonly Task[], settings: RunSettings, ctx: StartContext = {}): Task | null {
-  const queued = tasks.filter((t) => t.state === "queued").sort((a, b) => RANK[a.source] - RANK[b.source] || a.ord - b.ord);
+  const queued = tasks.filter((t) => t.state === "queued" && !ctx.skip?.has(t.id)).sort((a, b) => RANK[a.source] - RANK[b.source] || a.ord - b.ord);
   return queued.find((t) => cantStart(t, tasks, settings, ctx) === null) ?? null;
 }
 
@@ -157,7 +164,11 @@ export function finalReport(tasks: readonly Task[], why: string, machineName?: (
 
 export interface SchedulerDeps {
   store: RunStore;
-  port: Pick<WorkbenchPort, "listSessions" | "interruptSession" | "sendPrompt">;
+  port: Pick<WorkbenchPort, "listSessions" | "interruptSession" | "sendPrompt"> & Partial<Pick<WorkbenchPort, "resumeWorker" | "stopSession">>;
+  /** Land a task again whose landing was cut off (the app closed mid-landing), and
+   *  whether a task's landing is in progress (AM7.4). */
+  land?(runId: string, taskId: string): Promise<unknown>;
+  landing?(taskId: string): boolean;
   autopilot: Pick<AutopilotManager, "get" | "pause" | "resume" | "stop" | "tune">;
   /** Start a queued task's worker and its shepherd. */
   startWorker(runId: string, taskId: string): Promise<unknown>;
@@ -192,6 +203,10 @@ interface Watch {
   doneTold: number | null;
   /** Past the pause line (posted). */
   paused: { why: string; until: number } | null;
+  /** Tasks whose start failed: when they're tried again, and the reason last posted. */
+  retries: Map<string, { at: number; n: number; why: string }>;
+  /** Finished tasks' sessions closed already. */
+  closed: Set<string>;
   timer: (() => void) | null;
   checking: boolean;
   again: boolean;
@@ -208,7 +223,7 @@ export function startScheduler(deps: SchedulerDeps): () => void {
   const watchOf = (runId: string): Watch => {
     let w = watches.get(runId);
     if (!w) {
-      w = { state: null, ignore: null, blocked: new Map(), covered: new Set(), idleSince: null, idleTold: false, doneTold: null, paused: null, timer: null, checking: false, again: false };
+      w = { state: null, ignore: null, blocked: new Map(), covered: new Set(), idleSince: null, idleTold: false, doneTold: null, paused: null, retries: new Map(), closed: new Set(), timer: null, checking: false, again: false };
       watches.set(runId, w);
     }
     return w;
@@ -219,6 +234,11 @@ export function startScheduler(deps: SchedulerDeps): () => void {
   };
 
   const sessionPhase = (id: string) => port.listSessions().find((s) => s.id === id)?.phase;
+  /** A session that isn't up: closed, gone, or never seen since a restart. */
+  const dead = (id: string) => {
+    const p = sessionPhase(id);
+    return !p || p === "offline" || p === "ended";
+  };
 
   // ── the run's state ──
 
@@ -242,11 +262,41 @@ export function startScheduler(deps: SchedulerDeps): () => void {
     if (Object.keys(corrections).length) await store.setSettings(runId, { corrections: {} });
     let carried = 0;
     const corrected: string[] = [];
+    const resumed: string[] = [];
     for (const t of await store.tasks(runId)) {
-      if (!t.session || (t.state !== "running" && t.state !== "blocked")) continue;
+      if (!t.session || !ACTIVE_STATES.includes(t.state)) continue;
+      // Its session died with the app (or a reload): resumed in place first (AM7.4).
+      let woke = false;
+      if (dead(t.session)) {
+        if (!port.resumeWorker) continue;
+        try {
+          await port.resumeWorker(t.session);
+          woke = true;
+          resumed.push(t.title);
+        } catch (e) {
+          await store
+            .post({
+              runId,
+              taskId: t.id,
+              kind: "problem",
+              author: "system",
+              body: `"${t.title}"'s session couldn't be resumed: ${why(e)}. To get it going now: open it from the rail and resume it (Ctrl+Shift+R), then press Continue again; or tell the orchestrator to requeue it (its work stays on ${t.branch ?? "its branch"}).`,
+            })
+            .catch(() => {});
+          continue;
+        }
+      }
+      // A landing the app's closing cut off: landed again from the start.
+      if (t.state === "landing") {
+        if (deps.land && !deps.landing?.(t.id))
+          void deps.land(runId, t.id).catch(async (e: unknown) => {
+            await store.post({ runId, taskId: t.id, kind: "problem", author: "system", body: `"${t.title}"'s landing didn't start again: ${why(e)}.` }).catch(() => {});
+          });
+        continue;
+      }
       const text = corrections[t.id]?.trim();
       if (t.state === "blocked" && !text) continue;
-      const prompt = text || CARRY_ON;
+      const prompt = text || (woke ? RESUMED : CARRY_ON);
       try {
         if (autopilot.get(t.session)?.state === "paused") await autopilot.resume(t.session, { prompt });
         else await port.sendPrompt(t.session, prompt);
@@ -257,6 +307,8 @@ export function startScheduler(deps: SchedulerDeps): () => void {
         await store.post({ runId, taskId: t.id, kind: "problem", author: "system", body: `"${t.title}" didn't go on at Continue: ${why(e)}.` }).catch(() => {});
       }
     }
+    if (resumed.length)
+      await store.post({ runId, kind: "news", author: "system", body: `Resumed the sessions that had closed: ${resumed.map((t) => `"${t}"`).join(", ")}.` });
     if (corrected.length)
       await store.post({
         runId,
@@ -371,6 +423,20 @@ export function startScheduler(deps: SchedulerDeps): () => void {
         w.covered.delete(id);
       }
     for (const x of tasks) if (x.state === "blocked" && !w.blocked.has(x.id)) w.blocked.set(x.id, t);
+    // A finished task's session still up only holds its slot: it's closed (AM7.4).
+    if (port.stopSession)
+      for (const x of tasks)
+        if ((x.state === "landed" || x.state === "dropped") && x.session && !w.closed.has(x.session) && !tasks.some((y) => y.session === x.session && ACTIVE_STATES.includes(y.state))) {
+          const p = sessionPhase(x.session);
+          if (p === "idle" || p === "done") {
+            w.closed.add(x.session);
+            try {
+              port.stopSession(x.session);
+            } catch (e) {
+              warn(`"${x.title}"'s session wasn't closed`)(e);
+            }
+          }
+        }
     // Stopped: nothing moves, the minute included.
     if (run.state === "paused") {
       w.timer?.();
@@ -404,6 +470,10 @@ export function startScheduler(deps: SchedulerDeps): () => void {
     }
     w.doneTold = null;
 
+    // Starts that failed are tried again after their wait (AM7.4).
+    for (const id of [...w.retries.keys()]) if (!tasks.some((x) => x.id === id && x.state === "queued")) w.retries.delete(id);
+    const skip = new Set([...w.retries].filter(([, r]) => r.at > t).map(([id]) => id));
+
     // The one-minute rule.
     const busy = tasks.filter((x) => BUSY_STATES.includes(x.state)).length;
     if (busy) {
@@ -415,7 +485,7 @@ export function startScheduler(deps: SchedulerDeps): () => void {
     const wanted = waited.length || (idle ? 1 : 0);
     // The orchestrator may be starting work itself: it goes first.
     if (wanted && !deps.thinking(runId)) {
-      const ctx = { limits, at: t, stopWhenDone: run.stopWhenDone };
+      const ctx = { limits, at: t, stopWhenDone: run.stopWhenDone, skip };
       let started = 0;
       let waits = 0;
       for (let i = 0; i < wanted; i++) {
@@ -433,8 +503,21 @@ export function startScheduler(deps: SchedulerDeps): () => void {
             i--;
             continue;
           }
-          await store.post({ runId, taskId: next.id, kind: "problem", author: "system", body: `"${next.title}" didn't start: ${why(e)}.` }).catch(() => {});
-          break;
+          // Back in the queue, tried again later; posted once per reason, not per try.
+          const was = w.retries.get(next.id);
+          const n = (was?.n ?? 0) + 1;
+          const wait = Math.min(START_RETRY_MAX_MS, START_RETRY_MS * 2 ** (n - 1));
+          const reason = why(e);
+          w.retries.set(next.id, { at: t + wait, n, why: reason });
+          skip.add(next.id);
+          if (was?.why !== reason)
+            await store
+              .post({ runId, taskId: next.id, kind: "problem", author: "system", body: `"${next.title}" didn't start: ${reason}. It stays queued and is tried again in ${Math.round(wait / 1000)} s, then less often.` })
+              .catch(() => {});
+          tasks = await store.tasks(runId);
+          i--;
+          if (waits++ >= 20) break;
+          continue;
         }
         started += 1;
         if (blocked) w.covered.add(blocked.id);
@@ -450,6 +533,7 @@ export function startScheduler(deps: SchedulerDeps): () => void {
     }
     // The next look: the next minute that comes due, else the limits' poll.
     const dues = [...w.blocked].filter(([id]) => !w.covered.has(id)).map(([, since]) => since + ONE_MINUTE);
+    for (const r of w.retries.values()) dues.push(r.at);
     if (busy === 0 && w.idleSince !== null) dues.push(w.idleSince + ONE_MINUTE);
     const soonest = Math.min(LIMITS_POLL_MS, ...dues.filter((d) => d > t).map((d) => d - t));
     // Due already but the orchestrator is thinking: look again shortly.

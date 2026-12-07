@@ -376,6 +376,20 @@ export function reconcileStatus(instanceId: string, at: number = Math.floor(Date
 }
 
 /**
+ * Give a card the status its screen shows when no hook has said anything yet: a
+ * console adopted after a page reload, or one just resumed (no `SessionStart`
+ * arrives over http). Until then the session reads as offline, so nothing (a run's
+ * Continue, a landing, `send_to_worker`) would reach it. Only a card with no status
+ * is seeded; the next hook takes over as usual. Returns whether it was seeded.
+ */
+export function seedStatus(instanceId: string, phase: "idle" | "working", at: number = Math.floor(Date.now() / 1000)): boolean {
+  if (latest.has(instanceId)) return false;
+  const entry: LiveStatus = { phase, compacting: false, subagents: 0, activity: null, updatedAt: at, needsSince: null, reason: "seen" };
+  commit(instanceId, undefined, entry, true);
+  return true;
+}
+
+/**
  * Optimistically mark an instance "done" because *you* interrupted it (Esc /
  * Ctrl+C / the rail interrupt action). Interrupting fires no hook we can observe,
  * so without this the dot would sit on ◐ working forever. If the interrupt didn't

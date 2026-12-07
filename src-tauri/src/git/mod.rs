@@ -339,6 +339,26 @@ pub fn prepare_slot(
     };
     let path = dir.join(&name);
     let path_str = path.to_string_lossy().into_owned();
+    // A branch with work of its own (a task started again after a requeue, AM7.4)
+    // is checked out as it is, never reset onto the base.
+    let has_work = git_output(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_some()
+        && git_output(root, &["rev-list", "--count", &format!("{base}..refs/heads/{branch}")]).is_some_and(|n| n != "0");
+    // Out in another slot (the one it ran in before): let go there first, when
+    // that slot is clean, so it can come out here. Its commits stay on the branch.
+    if has_work {
+        let key = path_key(&path_str);
+        let other = worktrees_of(root)?
+            .into_iter()
+            .find(|w| !w.is_main && !w.missing && w.branch.as_deref() == Some(branch.as_str()) && path_key(&w.path) != key);
+        if let Some(w) = other {
+            let there = Path::new(&w.path);
+            let dirty = git_stdout(there, &["status", "--porcelain"]).ok_or("couldn't read the other slot's status")?;
+            if !dirty.trim().is_empty() {
+                return Err(format!("{branch} is out in {} with uncommitted changes", w.path));
+            }
+            git_run(there, &["checkout", "-q", "--detach"])?;
+        }
+    }
 
     if path.exists() {
         let key = path_key(&path_str);
@@ -352,14 +372,22 @@ pub fn prepare_slot(
             let files: Vec<&str> = dirty.lines().take(5).collect();
             return Err(format!("slot {name} has uncommitted changes: {}", files.join("; ")));
         }
-        git_run(&path, &["checkout", "-q", "-B", &branch, &base])?;
+        if has_work {
+            git_run(&path, &["checkout", "-q", &branch])?;
+        } else {
+            git_run(&path, &["checkout", "-q", "-B", &branch, &base])?;
+        }
         return Ok(SlotResult { path: path_str, branch, base, created: false });
     }
 
     // A record of a folder that's gone would make `worktree add` refuse the path.
     let _ = git_run(root, &["worktree", "prune"]);
     std::fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
-    git_run(root, &["worktree", "add", "-B", &branch, &path_str, &base])?;
+    if has_work {
+        git_run(root, &["worktree", "add", &path_str, &branch])?;
+    } else {
+        git_run(root, &["worktree", "add", "-B", &branch, &path_str, &base])?;
+    }
     ensure_excluded(root, &dir);
     Ok(SlotResult { path: path_str, branch, base, created: true })
 }
@@ -3663,6 +3691,13 @@ mod tests {
         // The first task's branch keeps its unlanded commit.
         assert!(git_output(&dir, &["log", "-1", "--format=%s", "agent/r1-t1"]).unwrap().contains("task one"));
         assert!(prep("agent/r1-t3").is_ok());
+        // A task started again on its own branch (a requeue) keeps its work there.
+        prep("agent/r1-t1").unwrap();
+        assert_eq!(git_output(&slot, &["log", "-1", "--format=%s"]).unwrap(), "task one", "a branch with work isn't reset");
+        // In another slot too: the first lets go of the branch.
+        let other = prepare_slot(root.clone(), base.clone(), "proj-slot-2".into(), "agent/r1-t1".into(), None).unwrap();
+        assert_eq!(git_output(Path::new(&other.path), &["log", "-1", "--format=%s"]).unwrap(), "task one");
+        assert_eq!(git_output(&slot, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap(), "HEAD", "the old slot is detached");
         assert!(prepare_slot(root.clone(), base.clone(), "../x".into(), "agent/x".into(), None).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }

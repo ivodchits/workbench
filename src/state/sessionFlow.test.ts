@@ -176,6 +176,25 @@ describe("the status watchdog", () => {
     expect(typed()).toEqual(["next step"]);
   });
 
+  it("gives a running console no hook spoke for the status its screen shows (a reload, a resume)", () => {
+    const { id: resting } = target();
+    const { id: busy } = target();
+    const { id: booting } = target();
+    screens.set(resting, restScreen());
+    screens.set(busy, busyScreen("Running tests"));
+    screens.set(booting, ["Starting…"]);
+    const running = () => [resting, busy, booting];
+    expect(checkCards(new Map(), (id) => screens.get(id) ?? null, Date.now(), running)).toEqual([resting, busy]);
+    expect(status.getLiveStatuses().get(resting)).toMatchObject({ phase: "idle", reason: "seen" });
+    expect(status.getLiveStatuses().get(busy)).toMatchObject({ phase: "working" });
+    expect(status.getLiveStatuses().has(booting)).toBe(false);
+    // A hook's status is never overwritten.
+    hook(booting, "Stop");
+    screens.set(booting, busyScreen());
+    checkCards(new Map(), (id) => screens.get(id) ?? null, Date.now(), running);
+    expect(status.getLiveStatuses().get(booting)?.phase).toBe("done");
+  });
+
   it("lifts a compaction whose PostCompact never came, back to the phase it had", () => {
     const { id } = target();
     hook(id, "Stop");

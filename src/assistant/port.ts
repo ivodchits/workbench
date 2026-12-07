@@ -242,6 +242,10 @@ export interface WorkbenchPort {
    *  Refused when `sessionId` is a conversation of another folder of the project
    *  (Claude Code finds conversations per folder), naming that folder. */
   resumeSession(instanceId: string, sessionId?: string): Promise<void>;
+  /** A run's worker whose session died (the app closed, a page reload): its
+   *  console relaunched on its last conversation, in the background, and the
+   *  session live again before this resolves (AM7.4). Nothing for one that runs. */
+  resumeWorker(instanceId: string): Promise<void>;
   /** Answer the prompt `choiceId` with one of its options, with free text (a
    *  single question's "Type something"), or dismiss it. Refused when that prompt
    *  is no longer the open one. Returns what was answered. */

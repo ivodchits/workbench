@@ -51,11 +51,13 @@ export const ORCHESTRATOR_SPAWN: BrainSpawnOptions = {
 };
 
 /** A worker's first prompt: its task, and how a run's worker works. */
-export function workerPrompt(task: Pick<Task, "title" | "body">, branch: string, target: string | null): string {
+export function workerPrompt(task: Pick<Task, "title" | "body">, branch: string, target: string | null, again = false): string {
   const body = task.body.trim();
   return [
     task.title,
     ...(body ? [body] : []),
+    // Started again after a requeue (AM7.4): the branch keeps the earlier worker's commits.
+    ...(again ? [`An earlier worker started this task on ${branch}: read its commits first (git log) and carry on from them rather than starting over.`] : []),
     `You're a worker in an autonomous run on this project. You work in a worktree of your own, on the branch ${branch}${target ? ` made from ${target}` : ""}. Commit your work there as you go, with clear messages; don't push, and don't switch branches. Follow the project's CLAUDE.md and docs. When the task is done, say so plainly: what you did, and how you checked it.`,
   ].join("\n\n");
 }
@@ -68,6 +70,8 @@ export interface OrchestratorDeps {
   autopilot: AutopilotManager;
   /** The lander (AM2.3). */
   land(runId: string, taskId: string): Promise<unknown>;
+  /** Whether a task's landing is in progress (AM7.4: one cut off is landed again). */
+  landing?(taskId: string): boolean;
   stream: StreamFn;
   /** The orchestrators' threads only (`onlyThreads`). */
   threads: ThreadStore;
@@ -89,6 +93,20 @@ export interface OrchestratorDeps {
   limits?(): Promise<RateLimits | null>;
   later?: (ms: number, fn: () => void) => () => void;
   now?: () => number;
+  /** The folder this app's dev server serves from, when it runs as one (`tauri dev`):
+   *  a run on that very project gets a warning (AM7.4). */
+  devSource?: string | null;
+}
+
+/** The warning for a run on the project this dev server serves (AM7.4). */
+export const SELF_HOSTED =
+  "Workbench is running from a dev server (tauri dev) over this very project: each landing reloads the app, which pauses the run and closes its workers' sessions. To fix it now: Turn Off, build the app (npx tauri build --debug --no-bundle), copy the exe out of the repo, and start the run from that copy.";
+
+/** Whether a run on `root` would land into the folder the dev server serves. */
+export function hostsItself(root: string, devSource: string | null | undefined): boolean {
+  if (!devSource) return false;
+  const norm = (p: string) => p.replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase();
+  return norm(root) === norm(devSource);
 }
 
 export interface Orchestrator {
@@ -114,7 +132,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     // An improvement review's worker only reads, and reports its findings.
     // On another machine it starts from the home target as sent there (AM6.4).
     const from = before.machine ? `${homeBranch(runId)} (the run's ${target ?? "target"} from its home machine)` : target;
-    const prompt = reviewOf(settings, taskId) ? reviewPrompt(before, await guide()) : workerPrompt(before, taskBranch(runId, taskId), from);
+    const prompt = reviewOf(settings, taskId) ? reviewPrompt(before, await guide()) : workerPrompt(before, taskBranch(runId, taskId), from, !!before.branch);
     const task = await startTaskWorker(
       { store, port, now, ...(deps.limits && { limits: deps.limits }), ...(deps.machines && { machines: deps.machines }) },
       runId,
@@ -141,6 +159,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         await store.tell(runId, "landing_failed", { taskId, why }).catch(() => {});
       });
     },
+    ...(deps.landing && { landing: deps.landing }),
     digest: deps.digest,
     files: deps.files,
     spentToday: deps.spentToday,
@@ -239,6 +258,20 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     }
   });
 
+  // A run started on the project this dev server serves: warned once (AM7.4).
+  const warned = new Set<string>();
+  const warn = (r: { id: string; projectId: string; state: string }) => {
+    if (r.state === "off" || warned.has(r.id)) return;
+    warned.add(r.id);
+    const root = port.listProjects().find((p) => p.id === r.projectId)?.rootPath;
+    if (root && hostsItself(root, deps.devSource))
+      void store.post({ runId: r.id, kind: "problem", author: "system", body: SELF_HOSTED }).catch(() => {});
+  };
+  for (const r of store.runs()) warned.add(r.id);
+  const offWarn = store.subscribe((c) => {
+    if (c.kind === "run") warn(c.run);
+  });
+
   // What your answers and the decisions' timers set going (AM4.1).
   const offKeeper = startDecisionKeeper({
     store,
@@ -255,6 +288,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     port,
     autopilot,
     startWorker: (runId, taskId) => startWorker(runId, taskId, null),
+    land: deps.land,
+    ...(deps.landing && { landing: deps.landing }),
     thinking: (runId) => pump.thinking(runId),
     limits: () => deps.limits?.() ?? Promise.resolve(null),
     files: deps.files,
@@ -268,6 +303,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     engine,
     pump,
     dispose() {
+      offWarn();
       offMachines();
       watch.stop();
       offScheduler();

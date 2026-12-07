@@ -87,7 +87,7 @@ export function promptBoxReady(screen: readonly string[]): boolean {
 const BOX_ROWS_MAX = 24;
 
 /** The row of the prompt box's caret, or -1 when the screen shows no prompt box. */
-function promptRowAt(screen: readonly string[]): number {
+export function promptRowAt(screen: readonly string[]): number {
   for (let y = 1; y < screen.length; y++) {
     if (!PROMPT_ROW.test(screen[y]) || !RULE.test(screen[y - 1])) continue;
     for (let below = y + 1; below < Math.min(screen.length, y + 1 + BOX_ROWS_MAX); below++) {

@@ -167,6 +167,10 @@ export const STATE_LINES: Record<string, string> = {
   off: "Turned off.",
 };
 
+/** How a decided post of a default nobody answered ends: counted apart from what
+ *  the run settled itself (AM7.1's numbers). */
+export const NOBODY_ANSWERED = "(nobody answered)";
+
 /** The state post of a run found running when the app starts: it was paused by the app closing. */
 export const CLOSED_LINE = "Paused: the app was closed while it ran. Continue when you're ready.";
 
@@ -334,7 +338,7 @@ export function createRunStore(
       const d = await backend.closeDecision(decisionId, how, answer, how === "defaulted" ? "timer" : null);
       emit({ kind: "decision", decision: d });
       if (how === "defaulted") {
-        await post({ runId: d.runId, taskId: d.taskId, kind: "decided", author: "system", body: `${d.question}\n→ ${answer ?? d.defaultOption ?? "the default"} (nobody answered)` });
+        await post({ runId: d.runId, taskId: d.taskId, kind: "decided", author: "system", body: `${d.question}\n→ ${answer ?? d.defaultOption ?? "the default"} ${NOBODY_ANSWERED}` });
         await tell(d.runId, "defaulted", { decisionId, answer });
       }
       return d;

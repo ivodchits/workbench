@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ProjectRef, SessionPhase, SessionRef } from "../assistant/port";
 import type { LandResult } from "../ipc/git";
 import { fakeRunBackend } from "./fakeBackend.test-util";
-import { createLander, landingPrompt, LEAVE_UNLANDED, readVerdict, TRY_AGAIN, type LanderDeps } from "./landing";
+import { createLander, landingPrompt, LEAVE_UNLANDED, readVerdict, TRY_AGAIN, VERDICT_PROMPT, VERDICT_READS, type LanderDeps } from "./landing";
 import { createRunStore } from "./store";
 
 const PROJECT: ProjectRef = { id: "p1", name: "Game", rootPath: "/r/game", group: null, remote: false };
@@ -79,7 +79,7 @@ async function setup(opts: { replies?: Record<string, (string | SessionPhase)[]>
     }
     await flush();
   };
-  return { store, lander, run, task, order, prompts, stopped, fire, timers };
+  return { store, lander, run, task, order, prompts, stopped, fire, timers, last };
 }
 
 describe("the landing prompt and its answer", () => {
@@ -201,5 +201,32 @@ describe("landing", () => {
     const t = await task(1);
     await store.act(run.id, "stop");
     await expect(lander.land(run.id, t.id)).rejects.toThrow(/paused/);
+  });
+});
+
+describe("the landing verdict (AM7.4)", () => {
+  it("reads the reply again when its LANDING line comes a moment late", async () => {
+    const { lander, run, task, prompts, fire, last } = await setup({ replies: { w1: ["Rebased, tested and committed."] } });
+    const a = await task(1);
+    const landing = lander.land(run.id, a.id);
+    await flush();
+    expect(lander.inFlight(a.id)).toBe(true);
+    // The transcript catches up before the first re-read.
+    last.set("w1", "Rebased, tested and committed.\n\nLANDING: READY");
+    await fire(VERDICT_READS[0]);
+    expect(await landing).toBe("landed");
+    expect(prompts).toHaveLength(1);
+    expect(lander.inFlight(a.id)).toBe(false);
+  });
+
+  it("asks once for the line when the reply has none, before the attempt counts as failed", async () => {
+    const { store, lander, run, task, prompts, fire } = await setup({ replies: { w1: ["The branch is ready to land.", "LANDING: READY"] } });
+    const a = await task(1);
+    const landing = lander.land(run.id, a.id);
+    await flush();
+    for (const ms of VERDICT_READS) await fire(ms);
+    expect(await landing).toBe("landed");
+    expect(prompts.map(([, p]) => p)).toEqual([expect.stringContaining("Workbench reads only the last line of your reply"), VERDICT_PROMPT]);
+    expect((await store.posts(run.id, null, 20)).some((p) => p.kind === "problem")).toBe(false);
   });
 });

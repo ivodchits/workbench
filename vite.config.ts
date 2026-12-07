@@ -5,8 +5,15 @@ import react from "@vitejs/plugin-react";
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
-export default defineConfig(async () => ({
+export default defineConfig(async ({ command }) => ({
   plugins: [react()],
+
+  // The folder a dev server serves from (null in a build): a run on this project
+  // from this dev server would reload the app with each landing (AM7.4).
+  define: {
+    // @ts-expect-error process is a nodejs global
+    __WB_SOURCE_ROOT__: JSON.stringify(command === "serve" ? process.cwd() : null),
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

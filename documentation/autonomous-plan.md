@@ -2194,11 +2194,95 @@ unless changed.
     choice it made itself with `post` kind `decided`, so the metrics count it.
   - **A guard:** starting a run warns when Duck's main is a dev server (`tauri dev`)
     serving from the run's own project folder: its landings would reload the app.
+  - **When it can't fix it, it says what to do** (your note after the first run):
+    - the orchestrator fixes what its tools can first;
+    - otherwise it posts what's wrong, what it tried, and what you do now, step by
+      step, with Workbench's real controls only;
+    - it adds what to fix in Workbench later, and notes it for the report;
+    - its prompt lists your real controls, so it never sends you to one that
+      doesn't exist (in the first run it pointed you to a "landing UI").
 - **Done when:**
   - tests cover each item;
   - a run in the dev build survives a restart mid-task and mid-landing with no help
     from you;
   - leftover sessions closed by you: 0, over a run of an hour or more.
+- **Built (2026-12-06):**
+  - **Why 5 of 6 landings failed their first try:** the workers did write
+    `LANDING: READY`. Workbench read the reply about 0.1 s after the turn's end,
+    before its last lines reached the transcript file, so it got an older message.
+    - The lander now reads the reply again after 1, 2 and 4 s (`VERDICT_READS`).
+    - If there's still no line, it sends one short follow-up asking for it
+      (`VERDICT_PROMPT`).
+    - The landing prompt ends with both lines' exact form, each alone on its line.
+  - **Live after a reload or a resume:** no `SessionStart` arrives over the http
+    hooks, and the live status map lived only in the page. So after a reload,
+    every worker read offline until its next hook, and so did a resumed one.
+    - `adoptStrays` (`consoles.ts`): four seconds after the app starts, every
+      session whose PTY still runs but that no layout brought back comes back as a
+      background console attached to it. The PTYs live in the backend, so they
+      survive the page.
+    - The status watchdog gives a running console that no hook has spoken for the
+      status its screen shows: idle at the prompt box, working under a spinner
+      (`seedStatus`).
+  - **Resuming** (`port.resumeWorker`, local, fleet and remote):
+    - It relaunches the worker's console on its last conversation in the
+      background, and resolves once the session is live.
+    - A run's workers are marked at startup, so a prompt to a closed one
+      relaunches it in the background, never in front of you.
+    - **Continue** resumes each live task's dead session first, sending "Workbench
+      was restarted… carry on" (or your correction).
+    - It also lands again a task left in "landing" whose landing isn't in flight
+      (`lander.inFlight`).
+    - A session that can't be resumed is posted with what to do now.
+    - The orchestrator gets `resume_worker`, and `land_task` takes a cut-off
+      landing.
+  - **Slots:**
+    - The scheduler closes a landed or dropped task's session once it's idle. Each
+      is closed once.
+    - A start closes such a session still in the slot it takes.
+    - A failed task's open session keeps its slot, since its work is there.
+    - The orchestrator gets `close_session`, which leaves the task's state alone.
+  - **Requeue keeps the work:**
+    - `stop_worker` with requeue keeps the task's slot and branch.
+    - The next start prefers that slot.
+    - `prepare_slot` (Rust) no longer resets a branch that has commits of its own
+      onto the base. Before, a requeue lost them, or failed because the branch was
+      out in its old slot. It checks the branch out as it is, detaching it first in
+      another slot if that one is clean.
+    - The new worker is told to read the earlier commits and carry on.
+  - **Starts that fail** stay queued and are skipped until their retry: 30 s,
+    doubling to 5 min. They're posted once per reason. This ends the first run's
+    loop of 165 posts: a failed start's own task change woke the scheduler, which
+    started it again at once.
+  - **Permissions** (`permissions.ts`):
+    - Workbench answers Yes itself, posted as `decided`, to a prompt the trust
+      watcher allows (not in shadow mode) whose every absolute path is inside the
+      worker's folder or the temp folder, with no `..`, push, `--force` or sudo
+      (`staysInside`).
+    - The decision panel has a third option, "allow for this task". It's
+      remembered in the run's `allowed`, and the same call from that task's worker
+      is answered Yes again.
+    - The numbers count Workbench's own `decided` posts as self-decisions, and
+      still leave defaults nobody answered apart (`NOBODY_ANSWERED`).
+  - **The orchestrator's prompt:**
+    - it posts its own choices as `decided`;
+    - it fixes what it can with its tools, in order;
+    - when it can't, it posts in the shape above, with your real controls listed
+      and a "fix later" line in its notebook;
+    - it keeps slots tidy.
+  - **The guard:** under a dev server (HMR on), a run whose project is the folder
+    the server serves gets a problem post saying what to do (`SELF_HOSTED`,
+    `__WB_SOURCE_ROOT__` from `vite.config.ts`).
+  - Tests: the landing verdict re-read and follow-up; Continue's resume and
+    re-landing; the start backoff posted once; finished sessions closed; the new
+    tools and the requeue; the requeue prompt; slot choice; permission settling and
+    "allow for this task"; containment; stray adoption; status seeding; the guard;
+    and Rust's requeued-branch slot test.
+  - **Live test owed** (the next longer run, with AM7.1's):
+    - a restart mid-task and mid-landing with no help from you;
+    - a page reload with workers running;
+    - an hour or more with no leftover sessions closed by hand;
+    - a contained permission prompt answered without you.
 
 ### Step AM7.5 — The control room, polished (your notes from the first run)
 - **Goal:** The control room is as good to work in as a session.
@@ -2264,6 +2348,6 @@ unless changed.
 - [ ] AM7.1 A first run on a small project (first run done 2026-12-06 and recorded; owed: a longer run after AM7.4, with the laptop)
 - [ ] AM7.2 Duck starts a run
 - [ ] AM7.3 Unfinished work first
-- [ ] AM7.4 Recovery and tidy slots (from the first run)
+- [x] AM7.4 Recovery and tidy slots (from the first run; live test owed: a restart mid-task and mid-landing, a reload with workers running, an hour with no leftovers, a contained prompt settled — with AM7.1's longer run)
 - [ ] AM7.5 The control room, polished (your notes from the first run)
 - [ ] AM7.6 Normal autonomy on Workbench, and 3.0.0

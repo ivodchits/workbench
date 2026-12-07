@@ -5,7 +5,8 @@
 // - **The board:** add_task, update_task, drop_task, reorder_tasks. A task's
 //   machine (AM6.4) is set only from the user's own words.
 // - **Workers:** start_worker, send_to_worker, answer_worker, interrupt_worker,
-//   stop_worker, land_task.
+//   stop_worker, land_task; resume_worker and close_session (AM7.4) to bring a
+//   worker back after a restart and to close what's left of finished ones.
 // - **Reading:** run_state, worker_digest, read_worker_tail, read_project_file,
 //   search_project, git_log.
 // - **You:** ask_user, choose_next_task (AM4.1), post, note, keep_instruction and
@@ -66,6 +67,7 @@ export interface RunHost {
     | "sendPrompt"
     | "interruptSession"
     | "stopSession"
+    | "resumeWorker"
     | "choiceOf"
     | "answerChoice"
     | "git"
@@ -77,6 +79,9 @@ export interface RunHost {
   startWorker(runId: string, taskId: string, steps: PlanStep[] | null): Promise<{ task: Task; message: string | null }>;
   /** Land a finished task (its outcome comes back as an event); fire and forget. */
   land(runId: string, taskId: string): void;
+  /** Whether a task's landing is in progress: one in "landing" that isn't was cut
+   *  off (the app closed), and can be landed again (AM7.4). */
+  landing?(taskId: string): boolean;
   /** A Haiku digest of a session's latest activity. */
   digest(instanceId: string): Promise<{ headline: string; done: string[]; openQuestions: string[]; needsYou: string | null } | null>;
   /** The run folder's files (`notebook.md`, `report.md`). */
@@ -532,7 +537,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
   const stopWorker = defineTool({
     name: "stop_worker",
     description:
-      "End a task's worker: its shepherd stops and its session closes (the session and the work on its branch stay). The task goes back to the queue with requeue: true, else it's failed. Posted with the reason.",
+      "End a task's worker: its shepherd stops and its session closes (the work on its branch stays). The task goes back to the queue with requeue: true, else it's failed. A requeued task starts again in its own slot on its own branch, with the earlier commits, and its new worker is told to carry on from them. Posted with the reason.",
     schema: z.object({ task_id: taskId, why: z.string().min(1).max(500), requeue: z.boolean().optional() }),
     tier: "reversible",
     async run({ task_id, why, requeue }, ctx) {
@@ -546,7 +551,8 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
         runId: run.id,
         title: t.title,
         source: t.source,
-        ...(requeue ? { state: "queued" as const, session: null, slot: null, started: null } : { state: "failed" as const, ended: now() }),
+        // Requeued, it keeps its slot and branch: started again, it carries on there (AM7.4).
+        ...(requeue ? { state: "queued" as const, session: null, started: null } : { state: "failed" as const, ended: now() }),
       });
       const where = t.branch && t.slot ? ` Its work stays on ${t.branch} in slot ${t.slot}.` : "";
       await store.post({ runId: run.id, taskId: t.id, kind: "problem", author: "orchestrator", body: `Stopped the worker on "${t.title}": ${why.trim()}.${requeue ? " It's queued again." : where}` });
@@ -554,10 +560,55 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     },
   });
 
+  const resumeWorker = defineTool({
+    name: "resume_worker",
+    description:
+      "Bring back a task's worker whose session closed (the app was closed, the page reloaded, or the user closed it): its conversation is resumed in its slot, in the background, so it keeps all its context, and it's sent text (else \"carry on where you were\"). Its shepherd goes on too. Use it instead of stop_worker with requeue whenever the session can come back: a fresh start loses what was only in the session.",
+    schema: z.object({ task_id: taskId, text: z.string().min(1).max(20_000).optional() }),
+    tier: "reversible",
+    timeoutMs: 120_000,
+    async run({ task_id, text }, ctx) {
+      const run = runOf(host, ctx.threadId);
+      liveFor(run, "the message");
+      const t = await taskOf(host, run, task_id);
+      const id = sessionOf(t);
+      if (t.state !== "running" && t.state !== "blocked" && t.state !== "landing") throw new Error(`"${t.title}" is ${t.state}: only a live task's worker is resumed`);
+      const phase = host.port.listSessions().find((x) => x.id === id)?.phase;
+      const was = !phase || phase === "offline" || phase === "ended" ? "closed" : "running";
+      await host.port.resumeWorker(id);
+      if (t.state === "landing") return { resumed: t.id, was, note: "it's landing: land_task lands it again if its landing was cut off" };
+      const prompt = text?.trim() || "Your session was resumed. Carry on where you were.";
+      const shepherd = host.autopilot.get(id);
+      if (shepherd?.state === "paused") await host.autopilot.resume(id, { prompt });
+      else await host.port.sendPrompt(id, prompt);
+      if (t.state === "blocked" && text?.trim()) await store.putTask({ id: t.id, runId: run.id, title: t.title, source: t.source, state: "running" });
+      return { resumed: t.id, was };
+    },
+  });
+
+  const closeSession = defineTool({
+    name: "close_session",
+    description:
+      "Close the session of a task that's over (landed, dropped or failed) and still open: it frees its slot and keeps the rail tidy. The task's state doesn't change, its branch and its work stay, and its conversation can still be read. For a live task use stop_worker.",
+    schema: z.object({ task_id: taskId }),
+    tier: "reversible",
+    async run({ task_id }, ctx) {
+      const run = runOf(host, ctx.threadId);
+      const t = await taskOf(host, run, task_id);
+      const id = sessionOf(t);
+      if (!FINISHED.has(t.state) && t.state !== "queued") throw new Error(`"${t.title}" is ${t.state}: stop_worker ends a live task's worker`);
+      const phase = host.port.listSessions().find((x) => x.id === id)?.phase;
+      if (!phase || phase === "offline" || phase === "ended") return { closed: t.id, note: "its session was closed already" };
+      if ((host.autopilot.get(id)?.state ?? "stopped") !== "stopped") host.autopilot.stop(id, "its session was closed");
+      host.port.stopSession(id);
+      return { closed: t.id };
+    },
+  });
+
   const landTask = defineTool({
     name: "land_task",
     description:
-      "Land a finished task: its worker rebases onto the target branch, runs the tests the docs require and commits, then the target is fast-forwarded (one task at a time per project). Returns at once; the outcome comes back as an event (task_landed, landing_failed, or a decision for the user after two failures).",
+      "Land a finished task: its worker rebases onto the target branch, runs the tests the docs require and commits, then the target is fast-forwarded (one task at a time per project). Returns at once; the outcome comes back as an event (task_landed, landing_failed, or a decision for the user after two failures). A task stuck in landing whose landing was cut off (the app closed) is landed again from the start.",
     schema: z.object({ task_id: taskId }),
     tier: "reversible",
     async run({ task_id }, ctx) {
@@ -566,7 +617,8 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       const t = await taskOf(host, run, task_id);
       sessionOf(t);
       if (!t.branch) throw new Error(`"${t.title}" has no branch to land`);
-      if (t.state !== "running" && t.state !== "blocked") throw new Error(`"${t.title}" is ${t.state}`);
+      if (t.state === "landing" && (host.landing?.(t.id) ?? true)) throw new Error(`"${t.title}" is landing already: its outcome comes back as an event`);
+      if (t.state !== "running" && t.state !== "blocked" && t.state !== "landing") throw new Error(`"${t.title}" is ${t.state}`);
       if (reviewOf(store.settings(run.id), t.id)) throw new Error(`"${t.title}" is an improvement review: it only reads, and never lands. Judge its findings with judge_improvement.`);
       host.land(run.id, t.id);
       return { landing: t.id, note: "its outcome comes back as an event" };
@@ -1067,6 +1119,8 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     answerWorker,
     interruptWorker,
     stopWorker,
+    resumeWorker,
+    closeSession,
     landTask,
     workerDigest,
     readWorkerTail,

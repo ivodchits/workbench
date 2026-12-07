@@ -155,6 +155,7 @@ export function createFleetPort(
     projectFiles: (pid, paths, max) => route(byProject(pid), "projectFiles", [pid, paths, max], () => local.projectFiles(pid, paths, max)) as never,
     startSession: (id) => fire(bySession(id), "startSession", [id], () => local.startSession(id)),
     resumeSession: (id, sid) => route(bySession(id), "resumeSession", [id, sid], () => local.resumeSession(id, sid)) as never,
+    resumeWorker: (id) => route(bySession(id), "resumeWorker", [id], () => local.resumeWorker(id)) as never,
     answerChoice(id, choiceId, answer) {
       const r = bySession(id);
       if (!r) return local.answerChoice(id, choiceId, answer);

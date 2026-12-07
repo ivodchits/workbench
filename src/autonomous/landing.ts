@@ -61,9 +61,21 @@ export function landingPrompt(branch: string, target: string, lastFailure: strin
     "3. Run the tests this project's docs require before a commit (CLAUDE.md, documentation/), and fix what fails.",
     `4. Commit, so the worktree is clean. Don't push, don't merge and don't switch branches: Workbench fast-forwards \`${homeTarget ?? target}\` to your branch itself.`,
     "",
-    "End your reply with one line: `LANDING: READY` once the branch is rebased, tested and committed, or `LANDING: FAILED — <why>` if it can't be.",
+    "Workbench reads only the last line of your reply. End it with exactly one of these, alone on its line:",
+    "LANDING: READY",
+    "LANDING: FAILED — <why>",
+    "READY once the branch is rebased, tested and committed; FAILED, with the reason, if it can't be.",
   ].join("\n");
 }
+
+/** One more word with a worker whose landing reply had no LANDING line. */
+export const VERDICT_PROMPT =
+  "Workbench couldn't find your landing verdict. Reply with just one line: `LANDING: READY` if the branch is rebased, tested and committed, or `LANDING: FAILED — <why>` if it isn't.";
+/** The reply's last lines can reach the transcript a moment after the turn's end
+ *  (AM7.1: the line was there, read 0.1 s too early): read again after these waits. */
+export const VERDICT_READS = [1000, 2000, 4000];
+
+const NO_LINE = "the worker didn't say whether the branch is ready (no LANDING line)";
 
 /** The worker's word on its landing turn, from its last reply. */
 export function readVerdict(reply: string | null): { ready: true } | { ready: false; why: string } {
@@ -74,7 +86,7 @@ export function readVerdict(reply: string | null): { ready: true } | { ready: fa
     if (m[1].toUpperCase() === "READY") return { ready: true };
     return { ready: false, why: m[2].trim() || "the worker didn't say why" };
   }
-  return { ready: false, why: "the worker didn't say whether the branch is ready (no LANDING line)" };
+  return { ready: false, why: NO_LINE };
 }
 
 export interface LanderDeps {
@@ -92,6 +104,8 @@ export interface LanderDeps {
   /** Before the landing prompt goes in: its shepherd is stopped, so it doesn't
    *  review the landing turns. */
   beforeLanding?: (instanceId: string) => void;
+  /** Waits between reads of a reply without a verdict; `VERDICT_READS` when absent. */
+  verdictReads?: readonly number[];
   /** Run `fn` after `ms`; returns its cancel. */
   later?: (ms: number, fn: () => void) => () => void;
   turnLimitMs?: number;
@@ -103,6 +117,9 @@ export interface Lander {
   /** Land a finished task; resolves with how it went for now ("waiting": held back
    *  by your checkout and retrying; "yours": put to you after two failures). */
   land(runId: string, taskId: string): Promise<LandingOutcome>;
+  /** Whether the task's landing is in progress here (queued, under way, or waiting
+   *  on your checkout): one that isn't, yet "landing", was cut off (AM7.4). */
+  inFlight(taskId: string): boolean;
   dispose(): void;
 }
 
@@ -164,6 +181,21 @@ export function createLander(deps: LanderDeps): Lander {
       });
     return next;
   };
+
+  const pause = (ms: number) => new Promise<void>((r) => void later(ms, r));
+  const noLine = (v: ReturnType<typeof readVerdict>) => !v.ready && v.why === NO_LINE;
+
+  /** The landing turn's verdict: the reply read again while its last lines may
+   *  still be on their way, then one short follow-up asking for the line. */
+  async function verdict(session: string, reply: string | null): Promise<ReturnType<typeof readVerdict>> {
+    let v = readVerdict(reply);
+    for (const ms of deps.verdictReads ?? VERDICT_READS) {
+      if (!noLine(v)) return v;
+      await pause(ms);
+      v = readVerdict(await port.lastResponse(session));
+    }
+    return noLine(v) ? readVerdict(await turn(session, VERDICT_PROMPT)) : v;
+  }
 
   /** Send the prompt and wait for the turn it starts to end; the reply. */
   async function turn(session: string, prompt: string): Promise<string | null> {
@@ -261,16 +293,16 @@ export function createLander(deps: LanderDeps): Lander {
     for (;;) {
       if (!a.ready) {
         deps.beforeLanding?.(t.session!);
-        let reply: string | null;
+        let v: ReturnType<typeof readVerdict>;
         try {
           // There, it rebases onto the home target as sent just now.
           if (away) await sendBranch(port, run.projectId, place!.projectId, target, homeBranch(runId));
-          reply = await turn(t.session!, away ? landingPrompt(t.branch!, homeBranch(runId), a.why, target) : landingPrompt(t.branch!, target, a.why));
+          const reply = await turn(t.session!, away ? landingPrompt(t.branch!, homeBranch(runId), a.why, target) : landingPrompt(t.branch!, target, a.why));
+          v = await verdict(t.session!, reply);
         } catch (e) {
           if (await fail(errorText(e))) return toYou(t, a);
           continue;
         }
-        const v = readVerdict(reply);
         if (!v.ready) {
           if (await fail(v.why)) return toYou(t, a);
           continue;
@@ -341,8 +373,15 @@ export function createLander(deps: LanderDeps): Lander {
       void answered(c.decision).catch((e: unknown) => console.warn("autonomous: a landing answer wasn't carried out", e));
   });
 
+  const queued = new Set<string>();
   return {
-    land: landing,
+    land(runId, taskId) {
+      queued.add(taskId);
+      const p = landing(runId, taskId);
+      void p.finally(() => queued.delete(taskId)).catch(() => {});
+      return p;
+    },
+    inFlight: (taskId) => queued.has(taskId) || attempts.has(taskId),
     dispose() {
       disposed = true;
       off();

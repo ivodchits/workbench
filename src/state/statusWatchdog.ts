@@ -15,8 +15,9 @@
 // State layer that reads terminals, as `promptOutbox.ts` does.
 
 import { readScreen } from "../panels/terminalPool";
-import { screenAtRest } from "./remoteCreate";
-import { getLiveStatuses, reconcileStatus, type LiveStatus } from "./status";
+import { getOpenConsoles } from "./consoles";
+import { promptRowAt, screenAtRest } from "./remoteCreate";
+import { getLiveStatuses, reconcileStatus, seedStatus, type LiveStatus } from "./status";
 
 /** How often the cards are looked at. */
 const CHECK_MS = 5_000;
@@ -37,8 +38,18 @@ export function checkCards(
   restSince: Map<string, number>,
   read: (instanceId: string) => string[] | null,
   now: number,
+  running: () => readonly string[] = () => [],
 ): string[] {
   const settled: string[] = [];
+  // A running console no hook has spoken for (adopted after a page reload, or just
+  // resumed) gets the status its screen shows (AM7.4): until then it reads offline.
+  const statuses = getLiveStatuses();
+  for (const id of running()) {
+    if (statuses.has(id)) continue;
+    const screen = read(id);
+    if (!screen || promptRowAt(screen) < 0) continue;
+    if (seedStatus(id, screenAtRest(screen) ? "idle" : "working", Math.floor(now / 1000))) settled.push(id);
+  }
   const seen = new Set<string>();
   for (const [id, live] of getLiveStatuses()) {
     if (!unsettled(live)) continue;
@@ -65,5 +76,6 @@ let timer: ReturnType<typeof setInterval> | null = null;
 export function initStatusWatchdog(): void {
   if (timer) return;
   const restSince = new Map<string, number>();
-  timer = setInterval(() => checkCards(restSince, readScreen, Date.now()), CHECK_MS);
+  const running = () => getOpenConsoles().filter((c) => c.status === "running" && !c.headless).map((c) => c.instanceId);
+  timer = setInterval(() => checkCards(restSince, readScreen, Date.now(), running), CHECK_MS);
 }
