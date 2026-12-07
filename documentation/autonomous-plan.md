@@ -2131,6 +2131,36 @@ unless changed.
   starts a run there with no tasks named, it shows in the control room, and a
   second ask while it runs gets its status, not a second run. Tests cover the tool's
   arguments, the quoted-words check and the live-run case.
+- **Built (2026-12-06):**
+  - **Duck's `start_autonomous`** (`tools/runs.ts`, with `run_status` and
+    `tell_run`) starts the run through the run store, as `auto.start` does.
+    - A project with a run on gets that run's status back (`alreadyOn`), and
+      nothing new starts.
+    - A run that's live puts its project in autonomous mode by itself
+      (`inAutoMode`), so it's in the control room.
+  - **Arguments:**
+    - `project` is matched by name.
+    - `machine` picks that machine's copy (the fleet's `machine` tag), where the
+      run then lives (AM6.7). Without it, this machine's copy comes first, as the
+      fleet lists it.
+    - `tasks` (quoted) becomes the brief. With none, the brief is
+      `UNFINISHED_BRIEF`: continue the unfinished work, oldest first, leaving
+      alone what a session is on (AM7.3).
+    - `brain`, and `stop_when_done` (default off).
+    - The other settings are the project's last run's (its bookkeeping left out:
+      `settingsPatch`), else the defaults.
+  - **Only your words:**
+    - `tasks` must be quoted from your latest message, as for `tell_run`.
+    - A `machine` you didn't name is refused.
+    - So is a `brain` other than auto, unless you said "api" or "subscription".
+  - Duck's reply names the project, where the run lives, the brief's first line,
+    the brain, and whether it stops when done.
+  - Tests: no tasks gives the unfinished brief; your tasks, brain and stop come
+    only from your words, and the last run's settings carry over; a run that's on
+    gives its status, not a second run; the machine you name, else this one's
+    copy.
+  - **Live test owed:** "run workbench autonomously", typed and spoken, starting
+    a run that shows in the control room.
 
 ### Step AM7.3 — Unfinished work first
 - **Goal:** A run with no tasks given, and the orchestrator whenever it picks
@@ -2384,7 +2414,7 @@ unless changed.
 - [x] AM6.6 Everywhere, per machine (live test owed: the phone and Duck against a real run with a task on the laptop, a laptop worker's transcript and picture; runs elsewhere moved to AM6.7)
 - [x] AM6.7 Runs that live elsewhere (live test owed: a run on the laptop's project landing there, the lease moved mid-run, the home off)
 - [ ] AM7.1 A first run on a small project (first run done 2026-12-06 and recorded; owed: a longer run after AM7.4, with the laptop)
-- [ ] AM7.2 Duck starts a run
+- [x] AM7.2 Duck starts a run (live test owed: "run workbench autonomously" typed and spoken, the run in the control room)
 - [x] AM7.3 Unfinished work first (live test owed: a run with no tasks picking the oldest free item, never one in an open session)
 - [x] AM7.4 Recovery and tidy slots (from the first run; live test owed: a restart mid-task and mid-landing, a reload with workers running, an hour with no leftovers, a contained prompt settled — with AM7.1's longer run)
 - [ ] AM7.5 The control room, polished (your notes from the first run)

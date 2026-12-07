@@ -1,7 +1,9 @@
 // Autonomous runs, for Duck (autonomous plan AM6.3). Duck is your assistant, not
 // a run's orchestrator: it reads how a run is going (`run_status`) and passes your
 // words into it (`tell_run`), where they land in the run's feed and inbox as if
-// you'd typed them there. A run's news reaches you through Duck's announcer
+// you'd typed them there. It starts one on your word (`start_autonomous`, AM7.2):
+// "run demiurge autonomously" needs no tasks, as the run then continues the
+// project's unfinished work (AM7.3). A run's news reaches you through Duck's announcer
 // (`autonomous/duckNews.ts`), so it is said aloud by Duck's usual rules.
 //
 // What reaches a run as your words must be your words: `tell_run` takes them quoted
@@ -14,13 +16,13 @@ import { z } from "zod";
 import type { Decision, Post, Run, Task } from "../../ipc/autonomous";
 import { dueWords, KIND_WORD } from "../../autonomous/decisionWords";
 import { YOURS } from "../../autonomous/scheduler";
-import type { Away } from "../../autonomous/settings";
+import { settingsPatch, type Away, type Brain, type RunSettings } from "../../autonomous/settings";
 import type { RunStore } from "../../autonomous/store";
 import type { ProjectRef } from "../port";
 import { defineTool, type ToolContext } from "./registry";
 
 /** What the tools read and act through: the app's run store. */
-export type DuckRuns = Pick<RunStore, "runs" | "run" | "live" | "tasks" | "decisions" | "posts" | "say" | "answer"> & Partial<Pick<RunStore, "settings">>;
+export type DuckRuns = Pick<RunStore, "runs" | "run" | "live" | "tasks" | "decisions" | "posts" | "say" | "answer"> & Partial<Pick<RunStore, "settings" | "start">>;
 
 /** A machine's name by its fleet id, or null when it isn't one of the user's now. */
 type MachineName = (id: string) => string | null;
@@ -210,4 +212,71 @@ export const tellRun = defineTool({
   },
 });
 
-export const RUN_TOOLS = [runStatus, tellRun];
+/** A run's brief when you name no tasks (AM7.2): it continues what's unfinished. */
+export const UNFINISHED_BRIEF =
+  "Continue the project's unfinished work: the plans' unticked steps and the branches that never landed, oldest first, leaving alone whatever a session is on. Start new work only when nothing unfinished is left.";
+
+const BRAIN_WORD: Record<Brain, string> = { auto: "the API under the daily cap, then the subscription", api: "the API", subscription: "the subscription" };
+
+/** The project to start a run on: by name, on the machine named (else this one's
+ *  copy first, as the fleet lists it). */
+function projectToStart(projects: readonly ProjectRef[], name: string, machine: string | undefined): ProjectRef {
+  const want = name.trim().toLowerCase();
+  let near = projects.filter((p) => p.name.toLowerCase() === want);
+  if (!near.length) near = projects.filter((p) => p.name.toLowerCase().includes(want));
+  if (machine) {
+    const m = machine.trim().toLowerCase();
+    const there = near.filter((p) => (p.machine ?? "").toLowerCase() === m || (p.machine ?? "").toLowerCase().includes(m));
+    if (!there.length) throw new Error(near.length ? `${machine} has no project "${name}"` : `no project "${name}"`);
+    near = there;
+  }
+  if (!near.length) throw new Error(`no project "${name}"`);
+  const names = new Set(near.map((p) => p.name.toLowerCase()));
+  if (names.size > 1) throw new Error(`"${name}" could be ${near.map((p) => p.name).join(", ")}: which one?`);
+  return near[0];
+}
+
+export const startAutonomous = defineTool({
+  name: "start_autonomous",
+  description:
+    "Start an autonomous run on one of the user's projects, when they ask for it (\"run demiurge autonomously\", \"start an autonomous run on the game\"). The run's orchestrator and its workers then work through it while they're away; it shows in the project's control room. tasks: what the user said the run should do, quoted from their latest message; omit it when they named none, and the run continues the project's unfinished work (the plans' open steps, branches that never landed). machine: the machine whose copy of the project the run lives on, only when they named one. brain: api, subscription or auto (the default: the API under the daily cap), only when they said. stop_when_done: when they said to stop once the tasks are done. A project with a run on already gets that run's status back instead of a second run.",
+  schema: z.object({
+    project: z.string().min(1).describe("The project, by name."),
+    tasks: z.string().min(1).max(8000).optional().describe("The user's words for what the run should do, quoted from their latest message. Omit when they named no tasks."),
+    machine: z.string().min(1).max(100).optional().describe("The machine whose copy of the project the run lives on, by name; only when they named one."),
+    brain: z.enum(["auto", "api", "subscription"]).optional().describe("Where the orchestrator thinks; only when they said."),
+    stop_when_done: z.boolean().optional().describe("Stop once its tasks are done (default: go on with unfinished work)."),
+  }),
+  tier: "reversible",
+  async run({ project, tasks, machine, brain, stop_when_done }, ctx) {
+    const runs = ctx.runs;
+    if (!runs?.start) throw new Error("Autonomous runs can't be started here.");
+    const p = projectToStart(projectsOf(ctx), project, machine);
+    // A run on already: its status, not a second run.
+    const live = runs.live(p.id);
+    if (live) {
+      const machines = ctx.fleet?.machines() ?? [];
+      const report = await runReport(runs, live, p.name, Date.now(), (id) => machines.find((m) => m.id === id)?.name ?? null);
+      return { alreadyOn: true, note: `${p.name} has a run on already; this is how it's going. Nothing new was started.`, run: report };
+    }
+    // Only the user's own words become a brief.
+    if (tasks && !saidBy(ctx.request, tasks))
+      throw new Error("tasks takes the user's own words, quoted from their latest message; these aren't in it. Omit tasks when they named none.");
+    if (machine && !saidBy(ctx.request, machine)) throw new Error(`The user didn't name ${machine}: omit machine unless they did.`);
+    if (brain && brain !== "auto" && !saidBy(ctx.request, brain === "api" ? "api" : "subscription"))
+      throw new Error(`The user didn't ask for the ${brain === "api" ? "API" : "subscription"}: omit brain unless they did.`);
+    // The project's last run's settings (its own bookkeeping left out), else the defaults.
+    const last = runs.runs(p.id)[0];
+    const settings: Partial<RunSettings> = { ...(last && runs.settings ? settingsPatch(runs.settings(last.id)) : {}), ...(brain && { brain }) };
+    const brief = tasks?.trim() || UNFINISHED_BRIEF;
+    const run = await runs.start(p.id, brief, stop_when_done ?? false, settings);
+    const s = runs.settings?.(run.id);
+    return [
+      `Started an autonomous run on ${p.name}${s?.home ? `, living on ${s.home.name}` : p.machine ? ` on ${p.machine}` : ""}.`,
+      `Brief: ${cut(firstLine(brief), 200)}`,
+      `Its orchestrator thinks on ${BRAIN_WORD[s?.brain ?? brain ?? "auto"]}; it ${stop_when_done ? "stops when its tasks are done" : "goes on with unfinished work after them"}. It's in ${p.name}'s control room.`,
+    ].join("\n");
+  },
+});
+
+export const RUN_TOOLS = [runStatus, tellRun, startAutonomous];

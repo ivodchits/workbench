@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { fakeRunBackend } from "../../autonomous/fakeBackend.test-util";
 import { createRunStore } from "../../autonomous/store";
 import { fakePort, project, toolCtx } from "../fakePort.test-util";
-import { RUN_TOOLS, runStatus, saidBy, tellRun } from "./runs";
+import { RUN_TOOLS, runStatus, saidBy, startAutonomous, tellRun, UNFINISHED_BRIEF } from "./runs";
 import { TOOLS } from "../toolset";
 
 async function setup() {
@@ -155,5 +155,55 @@ describe("Duck's run tools", () => {
     expect(saidBy("Tell it: ship it!", "ship it")).toBe(true);
     expect(saidBy("Tell it: shipping it", "ship it")).toBe(false);
     expect(saidBy("anything", "  ...  ")).toBe(false);
+  });
+});
+
+describe("start_autonomous (AM7.2)", () => {
+  it("starts a run on your word with no tasks named: it continues the unfinished work", async () => {
+    const { store, ctx } = await setup();
+    ctx.request = "run the game autonomously";
+    const out = await startAutonomous.run({ project: "game" }, ctx);
+    expect(out).toMatch(/^Started an autonomous run on Game/);
+    expect(out).toContain("Brief: Continue the project's unfinished work");
+    expect(out).toContain("thinks on the API under the daily cap, then the subscription");
+    const run = store.live("p2")!;
+    expect(run).toMatchObject({ brief: UNFINISHED_BRIEF, stopWhenDone: false, state: "running" });
+  });
+
+  it("takes your tasks, brain and stop only from your own words, and the last run's settings", async () => {
+    const { store, ctx } = await setup();
+    const old = await store.start("p1", "Old work", true, { workers: 2, effort: "high" });
+    await store.act(old.id, "off");
+    ctx.request = "start workbench autonomously on the subscription: finish the tutors plan, and stop when that's done";
+    await expect(startAutonomous.run({ project: "workbench", tasks: "rewrite everything in Rust" }, ctx)).rejects.toThrow("the user's own words");
+    await expect(startAutonomous.run({ project: "workbench", brain: "api" }, ctx)).rejects.toThrow("didn't ask for the API");
+    await expect(startAutonomous.run({ project: "workbench", machine: "laptop" }, ctx)).rejects.toThrow(/no project|didn't name/);
+    await startAutonomous.run({ project: "workbench", tasks: "finish the tutors plan", brain: "subscription", stop_when_done: true }, ctx);
+    const run = store.live("p1")!;
+    expect(run).toMatchObject({ brief: "finish the tutors plan", stopWhenDone: true });
+    expect(store.settings(run.id)).toMatchObject({ brain: "subscription", workers: 2, effort: "high", usage: {}, standing: [] });
+  });
+
+  it("gives a run that's on its status, not a second run", async () => {
+    const { store, ctx } = await setup();
+    await store.start("p1", "Fix the save bug", false);
+    ctx.request = "run workbench autonomously";
+    const out = (await startAutonomous.run({ project: "Workbench" }, ctx)) as { alreadyOn: boolean; run: { brief: string } };
+    expect(out).toMatchObject({ alreadyOn: true, run: { brief: "Fix the save bug" } });
+    expect(store.runs("p1")).toHaveLength(1);
+  });
+
+  it("starts on the machine you name, else this machine's copy", async () => {
+    const backend = fakeRunBackend();
+    const store = createRunStore(backend, () => backend.clock.now);
+    const port = fakePort({
+      projects: [project({ id: "d1", name: "Demiurge", machine: "desktop" }), project({ id: "l1", name: "Demiurge", machine: "laptop" })],
+    });
+    const ctx = { ...toolCtx(port), runs: store, request: "run demiurge autonomously on the laptop" };
+    await startAutonomous.run({ project: "demiurge", machine: "laptop" }, ctx);
+    expect(store.live("l1")).toBeDefined();
+    ctx.request = "run demiurge autonomously";
+    await startAutonomous.run({ project: "demiurge" }, ctx);
+    expect(store.live("d1")).toBeDefined();
   });
 });
