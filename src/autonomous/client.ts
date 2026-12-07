@@ -306,6 +306,11 @@ export function readRunFile(runId: string, name: string): void {
   send({ type: "auto.file", runId, name });
 }
 
+/** Write a run's diagnostics file now (AM7.7); it lands in `files` and the history. */
+export function diagnoseRun(runId: string): void {
+  send({ type: "auto.diagnose", runId });
+}
+
 /** A run's machines (AM6.4), again: a machine may have connected since. Quietly,
  *  so a Duck that doesn't know them yet flashes nothing. */
 export function askMachines(runId: string): void {

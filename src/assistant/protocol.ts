@@ -425,7 +425,10 @@ export type ClientMessage =
   | { type: "auto.history"; runId: string }
   /** A file of a run's folder (`report.md`, `decisions/<task>.md`); answered with
    *  `auto.file`. */
-  | { type: "auto.file"; runId: string; name: string };
+  | { type: "auto.file"; runId: string; name: string }
+  /** Write a run's diagnostics file now (AM7.7): answered with `auto.history`
+   *  (the folder's files) and `auto.file` (the diagnostics). */
+  | { type: "auto.diagnose"; runId: string };
 
 export type ReaderAction = "pause" | "resume" | "next" | "prev" | "stop";
 

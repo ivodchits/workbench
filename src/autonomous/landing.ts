@@ -34,6 +34,7 @@ import { homeBranch, machineLabel, NO_MACHINES, placeOf, runMachines, sendBranch
 import { ACTIVE_STATES } from "./workers";
 import { runSettings } from "./settings";
 import type { RunStore } from "./store";
+import { failed, trace } from "./trace";
 
 /** Failed attempts before it's yours. */
 export const LANDING_TRIES = 2;
@@ -76,6 +77,11 @@ export const VERDICT_PROMPT =
 export const VERDICT_READS = [1000, 2000, 4000];
 
 const NO_LINE = "the worker didn't say whether the branch is ready (no LANDING line)";
+
+/** How much of a reply's end the trace keeps. */
+const REPLY_END = 600;
+const replyEnd = (reply: string | null) => (reply === null ? null : reply.length > REPLY_END ? `…${reply.slice(-REPLY_END)}` : reply);
+const verdictText = (v: { ready: true } | { ready: false; why: string }) => (v.ready ? "READY" : v.why === NO_LINE ? "no line" : `FAILED: ${v.why}`);
 
 /** The worker's word on its landing turn, from its last reply. */
 export function readVerdict(reply: string | null): { ready: true } | { ready: false; why: string } {
@@ -186,15 +192,23 @@ export function createLander(deps: LanderDeps): Lander {
   const noLine = (v: ReturnType<typeof readVerdict>) => !v.ready && v.why === NO_LINE;
 
   /** The landing turn's verdict: the reply read again while its last lines may
-   *  still be on their way, then one short follow-up asking for the line. */
-  async function verdict(session: string, reply: string | null): Promise<ReturnType<typeof readVerdict>> {
+   *  still be on their way, then one short follow-up asking for the line. Each
+   *  read goes to the run's trace (AM7.7), with the reply's end. */
+  async function verdict(session: string, reply: string | null, log: (d: Record<string, unknown>) => void): Promise<ReturnType<typeof readVerdict>> {
     let v = readVerdict(reply);
+    log({ step: "reply", verdict: verdictText(v), reply: replyEnd(reply) });
     for (const ms of deps.verdictReads ?? VERDICT_READS) {
       if (!noLine(v)) return v;
       await pause(ms);
-      v = readVerdict(await port.lastResponse(session));
+      const again = await port.lastResponse(session);
+      v = readVerdict(again);
+      log({ step: "read again", afterMs: ms, verdict: verdictText(v), reply: replyEnd(again) });
     }
-    return noLine(v) ? readVerdict(await turn(session, VERDICT_PROMPT)) : v;
+    if (!noLine(v)) return v;
+    const asked = await turn(session, VERDICT_PROMPT);
+    v = readVerdict(asked);
+    log({ step: "asked for the line", verdict: verdictText(v), reply: replyEnd(asked) });
+    return v;
   }
 
   /** Send the prompt and wait for the turn it starts to end; the reply. */
@@ -226,7 +240,7 @@ export function createLander(deps: LanderDeps): Lander {
 
   async function finish(t: Task, r: LandResult, target: string): Promise<LandingOutcome> {
     attempts.delete(t.id);
-    await store.putTask({ ...t, state: "landed", ended: Date.now() });
+    await store.putTask({ ...t, state: "landed", ended: Date.now(), why: r.outcome === "empty" ? "nothing to land" : `landed on ${target}` });
     await post(t, "landed", r.outcome === "empty" ? `"${t.title}" had nothing to land.` : `Landed "${t.title}" on ${target}${r.head ? ` (${r.head})` : ""}.`);
     await store.tell(t.runId, "task_landed", { taskId: t.id, head: r.head, empty: r.outcome === "empty" });
     // Its session goes once it has sat idle, unless another task took it on.
@@ -237,8 +251,10 @@ export function createLander(deps: LanderDeps): Lander {
           const s = port.listSessions().find((x) => x.id === session);
           if (!s || (s.phase !== "done" && s.phase !== "idle")) return;
           const reused = (await store.tasks(t.runId)).some((x) => x.session === session && ACTIVE_STATES.includes(x.state));
-          if (!reused) port.stopSession(session);
-        })().catch(() => {});
+          if (reused) return;
+          trace(t.runId, "session", { action: "close", why: "idle after landing", taskId: t.id, session });
+          port.stopSession(session);
+        })().catch(failed(t.runId, "a landed task's session wasn't closed"));
       });
     return r.outcome === "empty" ? "empty" : "landed";
   }
@@ -246,7 +262,7 @@ export function createLander(deps: LanderDeps): Lander {
   /** Two failures: a decision for you. */
   async function toYou(t: Task, a: Attempt): Promise<LandingOutcome> {
     attempts.delete(t.id);
-    await store.putTask({ ...t, state: "blocked" });
+    await store.putTask({ ...t, state: "blocked", why: `didn't land after ${a.failures} tries: ${a.why ?? "?"}` });
     await store.ask({
       runId: t.runId,
       taskId: t.id,
@@ -280,12 +296,15 @@ export function createLander(deps: LanderDeps): Lander {
     const away = place?.machine ?? null;
     const a = attempts.get(taskId) ?? { failures: 0, behind: 0, why: null, ready: false, toldBlocked: false };
     attempts.set(taskId, a);
-    t = await store.putTask({ ...t, state: "landing" });
+    t = await store.putTask({ ...t, state: "landing", why: a.failures ? `landing again (${a.failures} failed)` : "landing" });
+    const log = (d: Record<string, unknown>) => trace(runId, "landing", { taskId, ...d });
+    log({ step: "start", target, branch: t.branch, session: t.session, failures: a.failures, ready: a.ready, ...(away && { machine: away.id }) });
 
     const fail = async (why: string): Promise<boolean> => {
       a.failures += 1;
       a.why = why;
       a.ready = false;
+      log({ step: "failed", why, failures: a.failures });
       await post(t!, "problem", `Landing "${t!.title}" failed (${a.failures} of ${LANDING_TRIES}): ${why}`);
       return a.failures >= LANDING_TRIES;
     };
@@ -298,7 +317,7 @@ export function createLander(deps: LanderDeps): Lander {
           // There, it rebases onto the home target as sent just now.
           if (away) await sendBranch(port, run.projectId, place!.projectId, target, homeBranch(runId));
           const reply = await turn(t.session!, away ? landingPrompt(t.branch!, homeBranch(runId), a.why, target) : landingPrompt(t.branch!, target, a.why));
-          v = await verdict(t.session!, reply);
+          v = await verdict(t.session!, reply, log);
         } catch (e) {
           if (await fail(errorText(e))) return toYou(t, a);
           continue;
@@ -319,6 +338,7 @@ export function createLander(deps: LanderDeps): Lander {
       } catch (e) {
         r = { outcome: "failed", head: null, message: errorText(e) };
       }
+      log({ step: "fast-forward", outcome: r.outcome, head: r.head, message: r.message });
       switch (r.outcome) {
         case "landed":
         case "empty":
@@ -363,14 +383,14 @@ export function createLander(deps: LanderDeps): Lander {
       await landing(d.runId, d.taskId);
       return;
     }
-    await store.putTask({ ...t, state: "failed", ended: Date.now() });
+    await store.putTask({ ...t, state: "failed", ended: Date.now(), why: "you left it unlanded" });
     await post(t, "unlanded", `Left "${t.title}" unlanded: its work stays on ${t.branch} in slot ${t.slot}${onMachine(t)}.`);
     await store.tell(d.runId, "task_unlanded", { taskId: t.id, branch: t.branch, slot: t.slot, ...(t.machine && { machine: machineLabel(machinesOf(t.runId), t.machine) }) });
   }
 
   const off = store.subscribe((c) => {
     if (c.kind === "decision" && c.decision.kind === "landing" && c.decision.state === "answered")
-      void answered(c.decision).catch((e: unknown) => console.warn("autonomous: a landing answer wasn't carried out", e));
+      void answered(c.decision).catch(failed(c.decision.runId, "a landing answer wasn't carried out", { taskId: c.decision.taskId }));
   });
 
   const queued = new Set<string>();

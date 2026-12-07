@@ -88,7 +88,7 @@ fn install_process_failed_handler(window: &tauri::WebviewWindow) {
         let webview = match platform.controller().CoreWebView2() {
             Ok(w) => w,
             Err(e) => {
-                eprintln!("[renderer] no CoreWebView2: {e}");
+                crate::applog::note("warn", &format!("[renderer] no CoreWebView2: {e}"));
                 return;
             }
         };
@@ -100,11 +100,11 @@ fn install_process_failed_handler(window: &tauri::WebviewWindow) {
             let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
             args.ProcessFailedKind(&mut kind)?;
             if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
-                eprintln!("[renderer] the page's process exited; reloading");
+                crate::applog::note("warn", "[renderer] the page's process exited; reloading");
                 ARMED.store(false, Ordering::Relaxed);
                 sender.Reload()?;
             } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE {
-                eprintln!("[renderer] the page stopped responding");
+                crate::applog::note("warn", "[renderer] the page stopped responding");
                 if !cfg!(debug_assertions) {
                     ARMED.store(false, Ordering::Relaxed);
                     kill_renderers(&env);
@@ -112,17 +112,17 @@ fn install_process_failed_handler(window: &tauri::WebviewWindow) {
             } else {
                 // GPU and utility processes restart on their own; a dead browser
                 // process can't be recovered in place. Log and leave them.
-                eprintln!("[renderer] a WebView2 process failed (kind {})", kind.0);
+                crate::applog::note("warn", &format!("[renderer] a WebView2 process failed (kind {})", kind.0));
             }
             Ok(())
         }));
         let mut token = Default::default();
         if let Err(e) = webview.add_ProcessFailed(&handler, &mut token) {
-            eprintln!("[renderer] add_ProcessFailed failed: {e}");
+            crate::applog::note("warn", &format!("[renderer] add_ProcessFailed failed: {e}"));
         }
     });
     if let Err(e) = res {
-        eprintln!("[renderer] with_webview failed: {e}");
+        crate::applog::note("warn", &format!("[renderer] with_webview failed: {e}"));
     }
 }
 
@@ -152,21 +152,21 @@ fn spawn_watchdog(window: tauri::WebviewWindow) {
                 if now.saturating_sub(quiet_from) < STALE.as_millis() as u64 {
                     continue;
                 }
-                eprintln!(
-                    "[renderer] no heartbeat for {}s while shown; restarting the page",
-                    (now - quiet_from) / 1000
+                crate::applog::note(
+                    "warn",
+                    &format!("[renderer] no heartbeat for {}s while shown; restarting the page", (now - quiet_from) / 1000),
                 );
                 ARMED.store(false, Ordering::Relaxed);
                 // COM objects must be used on the main thread, which stays free
                 // while the page is stuck (the page runs in its own process).
                 let res = window.with_webview(|platform| kill_renderers(&platform.environment()));
                 if let Err(e) = res {
-                    eprintln!("[renderer] with_webview failed: {e}");
+                    crate::applog::note("warn", &format!("[renderer] with_webview failed: {e}"));
                 }
             }
         })
         .map(|_| ())
-        .unwrap_or_else(|e| eprintln!("[renderer] watchdog thread didn't start: {e}"));
+        .unwrap_or_else(|e| crate::applog::note("warn", &format!("[renderer] watchdog thread didn't start: {e}")));
 }
 
 /// Terminate this WebView2 environment's renderer processes. The main frame's
@@ -190,7 +190,7 @@ fn kill_renderers(
         {
             Ok(i) => i,
             Err(e) => {
-                eprintln!("[renderer] couldn't list WebView2 processes: {e}");
+                crate::applog::note("warn", &format!("[renderer] couldn't list WebView2 processes: {e}"));
                 return;
             }
         };
@@ -211,13 +211,13 @@ fn kill_renderers(
             match OpenProcess(PROCESS_TERMINATE, false, pid as u32) {
                 Ok(h) => {
                     if let Err(e) = TerminateProcess(h, 1) {
-                        eprintln!("[renderer] couldn't end renderer {pid}: {e}");
+                        crate::applog::note("warn", &format!("[renderer] couldn't end renderer {pid}: {e}"));
                     } else {
-                        eprintln!("[renderer] ended renderer {pid}");
+                        crate::applog::note("info", &format!("[renderer] ended renderer {pid}"));
                     }
                     let _ = CloseHandle(h);
                 }
-                Err(e) => eprintln!("[renderer] couldn't open renderer {pid}: {e}"),
+                Err(e) => crate::applog::note("warn", &format!("[renderer] couldn't open renderer {pid}: {e}")),
             }
         }
     }

@@ -2423,6 +2423,85 @@ unless changed.
 - **Done when:** a multi-hour run on Workbench lands work you keep, with overrules rare
   and nothing lost across rotations.
 
+### Step AM7.7 — Logging for diagnosis (added 2026-12-06, built before AM7.6)
+- **Goal:** After any run, what went wrong inside Workbench can be found out, not
+  only what the run did.
+- **Why:** The first run was diagnosed from the feed, the decisions and the
+  orchestrator's thread. That was enough for what the run did and decided. But:
+  - about 20 failure paths only went to the page's DevTools console, kept nowhere;
+  - only a task's current state was kept, not its history;
+  - a landing's verdict reads, which would have explained the `LANDING` failures
+    at once, weren't recorded;
+  - session resumes and closes, start retries, and permission settles weren't
+    recorded either;
+  - a reload couldn't be told from a quit.
+- **Build:**
+  - **A run's trace** (`src/autonomous/trace.ts`): lines in the run's outbox
+    (`auto_events`, dir "out"), beside the orchestrator's `turn`, `worker_started`,
+    `rotation` and `handoff`.
+    - `task`: each change of a task's state, with from, to, why, slot, session,
+      branch and machine. The store writes it in `putTask`; callers give `why`
+      (`NewTask.why`, not stored).
+    - `landing`: the start, each verdict read (the reply's last 600 characters, the
+      verdict, the re-reads, the follow-up), each failure, and the fast-forward's
+      outcome.
+    - `session`:
+      - a resume at Continue or by `resume_worker`;
+      - a close (a leftover in the scheduler's sweep or in a slot about to start,
+        idle after landing, `stop_worker`, `close_session`), with the reason.
+    - `schedule`:
+      - a start, with why;
+      - a start that failed, with its tries and backoff;
+      - a start waiting for its machine;
+      - "nothing to start", once per stretch.
+    - `permission`: each worker prompt routed, with the assessment, and the rule
+      that settled it or that it went to you.
+    - `error`: every caught failure that hit a run (`traceError`, `failed`). These
+      are the autonomous `console.warn`s of the scheduler, decisions, offline,
+      landing, permissions, shepherd, history, cleanup and the store's listeners.
+  - **The app log file** (`src-tauri/src/applog.rs`, `src/ipc/appLog.ts`):
+    - `logs/workbench.log` in app data (`workbench.dev.log` for a debug build).
+      Past 2 MB it moves to `….1.log`. Times are UTC.
+    - The page's `console.warn` and `console.error`, uncaught errors and unhandled
+      rejections are kept: batched every 2 s, at most 300 lines a minute (the
+      dropped ones are counted), and flushed on `pagehide`. Each line says which
+      page it came from (main, torn, voice, daylog).
+    - On the app's side:
+      - its start, with the version;
+      - panics, with their thread and place;
+      - the renderer watchdog's recoveries (`[renderer] …`, which reload the page).
+    - A page load is logged, and so is how many running terminals were taken back
+      4 s later. That's how a reload is told from a start. A console whose status
+      was seeded from its screen is logged too.
+  - **A run's diagnostics file** (`src/autonomous/diagnostics.ts`, `diagnostics.md`
+    in the run folder), all in one file, times in UTC:
+    - the run: its state, ending, settings, spend and usage;
+    - the tasks: state, slot, branch, session (and its phase now), machine,
+      transcript id, start and end;
+    - every decision;
+    - the timeline: posts, inbox and outbox (the trace included), merged by time,
+      its start cut to fit the folder's 2 MB;
+    - the app log's lines from the run's time.
+    - It's written at Turn Off, after the cleanup, and by the History's Files
+      button "write diagnostics" (`auto.diagnose`).
+- **Built (2026-12-06):** as above.
+  - Tests:
+    - task moves traced with why, and unchanged states not traced;
+    - errors traced with their run, console-only without one;
+    - long fields cut;
+    - a failing sink never fails its caller;
+    - a landing's verdict reads in the trace, the late-reply case included;
+    - the app log's line format, batching, per-minute cap and one-time failure
+      notice;
+    - the diagnostics file's sections, the app log's time window, the size cut,
+      and a missing run refused;
+    - Rust: the UTC stamps, append, rotate, tail, the line cut and the flood cap.
+  - **Live test owed** (with AM7.1's longer run):
+    - the log file filling in a real run, a reload in it, and a renderer recovery
+      if one happens;
+    - `diagnostics.md` written at Turn Off and from the button;
+    - a problem looked into from it alone.
+
 ---
 
 ## Progress
@@ -2454,3 +2533,4 @@ unless changed.
 - [x] AM7.4 Recovery and tidy slots (from the first run; live test owed: a restart mid-task and mid-landing, a reload with workers running, an hour with no leftovers, a contained prompt settled — with AM7.1's longer run)
 - [x] AM7.5 The control room, polished (your notes from the first run; live test owed: each on screen in the dev build, a drawing reaching a worker)
 - [ ] AM7.6 Normal autonomy on Workbench, and 3.0.0
+- [x] AM7.7 Logging for diagnosis (added 2026-12-06, built before AM7.6; live test owed: the log in a real run, diagnostics.md at Turn Off and from the button, a problem looked into from it alone)

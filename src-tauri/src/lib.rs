@@ -24,6 +24,7 @@ mod profiles;
 mod pty;
 mod registry;
 mod remote;
+mod applog;
 mod renderer_watchdog;
 mod shutdown;
 mod skills;
@@ -74,6 +75,8 @@ pub fn run() {
             // survives restarts (design §4.6). Created on first launch.
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
+            // The app's log file (AM7.7), first, so a failure below is kept.
+            applog::install(&dir);
             // A debug build (`tauri dev`) uses a separate database file so it can
             // run alongside an installed release without sharing the registry,
             // layouts, or persisted hook port. The frontend isolates `prefs.json`
@@ -202,6 +205,8 @@ pub fn run() {
             pty::pty_session_live,
             pty::pty_live_list,
             renderer_watchdog::ui_heartbeat,
+            applog::app_log_write,
+            applog::app_log_tail,
             pty::default_working_dir,
             pty::remote_cmd_spawn,
             hooks::hook_server_status,

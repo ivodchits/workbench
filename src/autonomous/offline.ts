@@ -26,6 +26,7 @@ import type { Decision, Run, Task } from "../ipc/autonomous";
 import { homeAway, machineLabel, projectOn, runMachines, type RunMachines } from "./away";
 import type { Away } from "./settings";
 import type { RunStore } from "./store";
+import { failed } from "./trace";
 
 /** How long a task waits for its machine before you're asked. */
 export const AWAY_ASK_MS = 30 * 60_000;
@@ -102,7 +103,7 @@ const LIVE = new Set<Run["state"]>(["running", "paused", "finishing"]);
 
 export function startMachineWatch(deps: OfflineDeps): MachineWatch {
   const { store, machines, now } = deps;
-  const warn = (what: string) => (e: unknown) => console.warn(`autonomous: ${what}`, e);
+  const warn = (what: string, runId?: string | null) => failed(runId, what);
   let stopped = false;
   /** The settings' `away` is read and written in order, per run. */
   const queues = new Map<string, Promise<unknown>>();
@@ -232,7 +233,7 @@ export function startMachineWatch(deps: OfflineDeps): MachineWatch {
             deps.autopilot.pause(t.session, `${name(id)} went away`);
             held = true;
           } catch (e) {
-            warn(`"${t.title}"'s shepherd wasn't held`)(e);
+            warn(`"${t.title}"'s shepherd wasn't held`, run.id)(e);
           }
         }
         if (t.state === "running") await store.putTask({ ...t, state: "blocked" });
@@ -325,7 +326,7 @@ export function startMachineWatch(deps: OfflineDeps): MachineWatch {
         if (t.state === "blocked" && !waitsOnYou) await store.putTask({ ...t, state: "running" });
         const paused = deps.autopilot.get(t.session)?.state === "paused";
         // Held while the run is stopped: Continue sends it on.
-        if (a.held && paused && store.run(run.id)?.state !== "paused") await deps.autopilot.resume(t.session).catch(warn(`"${t.title}"'s shepherd didn't go on`));
+        if (a.held && paused && store.run(run.id)?.state !== "paused") await deps.autopilot.resume(t.session).catch(warn(`"${t.title}"'s shepherd didn't go on`, run.id));
         await post(run.id, taskId, "news", `${name(id)} is back: "${t.title}" carries on.`);
       }
     }
@@ -356,7 +357,7 @@ export function startMachineWatch(deps: OfflineDeps): MachineWatch {
       runId,
       deps.later(Math.max(0, Math.min(...due) - now()), () => {
         timers.delete(runId);
-        void ask(runId).catch(warn("a machine decision wasn't asked"));
+        void ask(runId).catch(warn("a machine decision wasn't asked", runId));
       }),
     );
   }
@@ -446,7 +447,7 @@ export function startMachineWatch(deps: OfflineDeps): MachineWatch {
     try {
       if ((deps.autopilot.get(t.session)?.state ?? "stopped") !== "stopped") deps.autopilot.stop(t.session, "it runs elsewhere now");
     } catch (e) {
-      warn(`"${t.title}"'s shepherd wasn't stopped`)(e);
+      warn(`"${t.title}"'s shepherd wasn't stopped`, t.runId)(e);
     }
   }
 
@@ -465,8 +466,8 @@ export function startMachineWatch(deps: OfflineDeps): MachineWatch {
     if (c.kind === "decision") {
       const o = originOf(c.decision);
       if (o && (c.decision.state === "answered" || c.decision.state === "defaulted"))
-        void answered(c.decision, o).catch(warn("a machine decision wasn't carried out"));
-    } else if (c.kind === "task") void taskChanged(c.task).catch(warn("a task's wait wasn't updated"));
+        void answered(c.decision, o).catch(warn("a machine decision wasn't carried out", c.decision.runId));
+    } else if (c.kind === "task") void taskChanged(c.task).catch(warn("a task's wait wasn't updated", c.task.runId));
     else if (c.kind === "run" && !LIVE.has(c.run.state)) {
       timers.get(c.run.id)?.();
       timers.delete(c.run.id);

@@ -14,6 +14,7 @@
 //
 // State layer that reads terminals, as `promptOutbox.ts` does.
 
+import { appLog } from "../ipc/appLog";
 import { readScreen } from "../panels/terminalPool";
 import { getOpenConsoles } from "./consoles";
 import { promptRowAt, screenAtRest } from "./remoteCreate";
@@ -48,7 +49,11 @@ export function checkCards(
     if (statuses.has(id)) continue;
     const screen = read(id);
     if (!screen || promptRowAt(screen) < 0) continue;
-    if (seedStatus(id, screenAtRest(screen) ? "idle" : "working", Math.floor(now / 1000))) settled.push(id);
+    const seeded = screenAtRest(screen) ? "idle" : "working";
+    if (seedStatus(id, seeded, Math.floor(now / 1000))) {
+      settled.push(id);
+      appLog("info", `status: ${id} had no status; seeded ${seeded} from its screen`);
+    }
   }
   const seen = new Set<string>();
   for (const [id, live] of getLiveStatuses()) {

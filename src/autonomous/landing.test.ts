@@ -5,6 +5,7 @@ import type { LandResult } from "../ipc/git";
 import { fakeRunBackend } from "./fakeBackend.test-util";
 import { createLander, landingPrompt, LEAVE_UNLANDED, readVerdict, TRY_AGAIN, VERDICT_PROMPT, VERDICT_READS, type LanderDeps } from "./landing";
 import { createRunStore } from "./store";
+import { setTraceSink } from "./trace";
 
 const PROJECT: ProjectRef = { id: "p1", name: "Game", rootPath: "/r/game", group: null, remote: false };
 
@@ -217,6 +218,41 @@ describe("the landing verdict (AM7.4)", () => {
     expect(await landing).toBe("landed");
     expect(prompts).toHaveLength(1);
     expect(lander.inFlight(a.id)).toBe(false);
+  });
+
+  it("keeps each read of the verdict in the run's trace, with the reply's end (AM7.7)", async () => {
+    const { store, lander, run, task, fire } = await setup({ replies: { w1: ["Rebased and tested.", "nothing", "LANDING: READY"] } });
+    const kept: { kind: string; data: Record<string, unknown> }[] = [];
+    const off = setTraceSink(async (_r, kind, data) => void kept.push({ kind, data }));
+    try {
+      const a = await task(1);
+      const landing = lander.land(run.id, a.id);
+      await flush();
+      for (const ms of VERDICT_READS) await fire(ms);
+      // The follow-up got prose too: the attempt fails, and the worker is asked again.
+      for (const ms of VERDICT_READS) await fire(ms);
+      expect(await landing).toBe("landed");
+      const steps = kept.filter((k) => k.kind === "landing").map((k) => [k.data.step, k.data.verdict ?? k.data.outcome ?? k.data.why ?? null]);
+      expect(steps).toEqual([
+        ["start", null],
+        ["reply", "no line"],
+        ["read again", "no line"],
+        ["read again", "no line"],
+        ["read again", "no line"],
+        ["asked for the line", "no line"],
+        ["failed", "the worker didn't say whether the branch is ready (no LANDING line)"],
+        ["reply", "READY"],
+        ["fast-forward", "landed"],
+      ]);
+      expect(kept.find((k) => k.data.step === "reply")!.data.reply).toBe("Rebased and tested.");
+      // Its state changes are traced with why, by the store.
+      expect(kept.filter((k) => k.kind === "task").map((k) => k.data.to)).toEqual(["running", "landing", "landed"]);
+      const moves = kept.filter((k) => k.kind === "task");
+      expect(moves[moves.length - 1].data.why).toBe("landed on main");
+      expect((await store.posts(run.id, null, 20)).filter((p) => p.kind === "problem")).toHaveLength(1);
+    } finally {
+      off();
+    }
   });
 
   it("asks once for the line when the reply has none, before the attempt counts as failed", async () => {

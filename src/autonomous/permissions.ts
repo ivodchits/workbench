@@ -24,6 +24,7 @@ import { callLine, pickYes } from "../assistant/trust/session";
 import type { Decision } from "../ipc/autonomous";
 import { goneAway } from "./offline";
 import type { RunStore } from "./store";
+import { failed, trace } from "./trace";
 import { ACTIVE_STATES, taskPrompt } from "./workers";
 
 /** A session that is one of a run's workers. */
@@ -136,6 +137,16 @@ export async function routePermission(
         ? `the trust watcher allows it (${assessment.reason}) and it stays in the worker's folder`
         : null;
   const yes = why && choice.kind ? pickYes(choice as ChoiceRef) : null;
+  trace(worker.runId, "permission", {
+    taskId: worker.taskId,
+    session: session.id,
+    tool: choice.toolName,
+    call: what,
+    assessment: assessment ? { outcome: assessment.outcome, reason: assessment.reason, shadow: assessment.shadow } : null,
+    settled: why && yes !== null && settle ? why : null,
+    // Why it went to you: nothing allowed it, or it allowed it but no Yes was found.
+    ...(why && yes === null && { noYes: true }),
+  });
   if (why && yes !== null && settle) {
     settle.answer(session.id, choice.id, yes);
     await store.post({ runId: worker.runId, taskId: worker.taskId, kind: "decided", author: "system", body: `Allowed ${session.title}'s ${what.slice(0, 300)}: ${why}.` });
@@ -158,7 +169,7 @@ export async function routePermission(
     origin: { instanceId: session.id, choiceId: choice.id, tool: choice.toolName, call: what },
   });
   const task = (await store.tasks(worker.runId)).find((t) => t.id === worker.taskId);
-  if (task?.state === "running") await store.putTask({ ...task, state: "blocked" });
+  if (task?.state === "running") await store.putTask({ ...task, state: "blocked", why: `asks permission: ${what.slice(0, 200)}` });
   await store.tell(worker.runId, "permission", {
     decisionId: d.id,
     taskId: worker.taskId,
@@ -181,7 +192,7 @@ export function startPermissionAnswers(store: RunStore, port: AnswerPort): () =>
   const unblock = async (d: Decision) => {
     if (!d.taskId || goneAway(store, d.runId, d.taskId)) return;
     const t = (await store.tasks(d.runId)).find((x) => x.id === d.taskId);
-    if (t?.state === "blocked") await store.putTask({ ...t, state: "running" });
+    if (t?.state === "blocked") await store.putTask({ ...t, state: "running", why: "its permission prompt closed" });
   };
 
   const apply = async (d: Decision, origin: Origin) => {
@@ -224,7 +235,7 @@ export function startPermissionAnswers(store: RunStore, port: AnswerPort): () =>
       return;
     }
     const was = open.delete(d.id);
-    if (d.state === "answered" && was) void apply(d, origin).catch((e: unknown) => console.warn("autonomous: an answer wasn't carried", e));
+    if (d.state === "answered" && was) void apply(d, origin).catch(failed(d.runId, "a permission answer wasn't carried", { decisionId: d.id }));
   };
 
   /** Withdraw the decisions whose prompt is gone. */
@@ -254,7 +265,7 @@ export function startPermissionAnswers(store: RunStore, port: AnswerPort): () =>
       for (const d of await store.decisions(run.id, true)) if (!open.has(d.id)) track(d);
     }
     sweep();
-  })().catch((e: unknown) => console.warn("autonomous: open permission decisions weren't read", e));
+  })().catch(failed(null, "open permission decisions weren't read"));
   return () => {
     off();
     offChoices();
@@ -296,7 +307,7 @@ export function startRemotePrompts(
     }
   }
   const again = () => {
-    looking = looking.then(look).catch((e: unknown) => console.warn("autonomous: a worker's prompt on another machine didn't reach its run", e));
+    looking = looking.then(look).catch(failed(null, "a worker's prompt on another machine didn't reach its run"));
   };
   // Those put already (a restart): not again.
   void (async () => {

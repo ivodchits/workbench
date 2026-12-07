@@ -80,6 +80,7 @@ export function fileEntries(files: readonly string[], tasks: readonly Task[]): F
   const label = (n: string): string => {
     if (n === "report.md") return "the final report";
     if (n === "notebook.md") return "the orchestrator's notebook";
+    if (n === "diagnostics.md") return "diagnostics (for finding problems)";
     const m = /^(decisions|plans)\/(.+)\.md$/.exec(n);
     if (m) return `${m[1] === "decisions" ? "decisions log" : "plan"} · ${title(m[2])}`;
     const r = /^improvement-(\d{4}-\d{2}-\d{2})\.md$/.exec(n);

@@ -33,6 +33,7 @@ import { projectPath } from "../../util/projectPath";
 import type { Decision, Post, Run, Task } from "../../ipc/autonomous";
 import { CORRECTION_MAX, STANDING_MAX, type Away, type RunSettings } from "../../autonomous/settings";
 import { isWaits } from "../../autonomous/offline";
+import { trace } from "../../autonomous/trace";
 import { BUSY_STATES, chosenMax, REPORT, workLeft, YOURS } from "../../autonomous/scheduler";
 import {
   barRefusal,
@@ -611,7 +612,9 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
         source: t.source,
         // Requeued, it keeps its slot and branch: started again, it carries on there (AM7.4).
         ...(requeue ? { state: "queued" as const, session: null, started: null } : { state: "failed" as const, ended: now() }),
+        why: `stop_worker: ${why.trim()}`,
       });
+      trace(run.id, "session", { action: "close", why: `stop_worker${requeue ? " (requeue)" : ""}: ${why.trim()}`, taskId: t.id, session: id });
       const where = t.branch && t.slot ? ` Its work stays on ${t.branch} in slot ${t.slot}.` : "";
       await store.post({ runId: run.id, taskId: t.id, kind: "problem", author: "orchestrator", body: `Stopped the worker on "${t.title}": ${why.trim()}.${requeue ? " It's queued again." : where}` });
       return { stopped: t.id, state: requeue ? "queued" : "failed" };
@@ -633,13 +636,14 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       if (t.state !== "running" && t.state !== "blocked" && t.state !== "landing") throw new Error(`"${t.title}" is ${t.state}: only a live task's worker is resumed`);
       const phase = host.port.listSessions().find((x) => x.id === id)?.phase;
       const was = !phase || phase === "offline" || phase === "ended" ? "closed" : "running";
+      trace(run.id, "session", { action: "resume", why: "resume_worker", taskId: t.id, session: id, phase: phase ?? null });
       await host.port.resumeWorker(id);
       if (t.state === "landing") return { resumed: t.id, was, note: "it's landing: land_task lands it again if its landing was cut off" };
       const prompt = text?.trim() || "Your session was resumed. Carry on where you were.";
       const shepherd = host.autopilot.get(id);
       if (shepherd?.state === "paused") await host.autopilot.resume(id, { prompt });
       else await host.port.sendPrompt(id, prompt);
-      if (t.state === "blocked" && text?.trim()) await store.putTask({ id: t.id, runId: run.id, title: t.title, source: t.source, state: "running" });
+      if (t.state === "blocked" && text?.trim()) await store.putTask({ id: t.id, runId: run.id, title: t.title, source: t.source, state: "running", why: "resume_worker with a message" });
       return { resumed: t.id, was };
     },
   });
@@ -658,6 +662,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       const phase = host.port.listSessions().find((x) => x.id === id)?.phase;
       if (!phase || phase === "offline" || phase === "ended") return { closed: t.id, note: "its session was closed already" };
       if ((host.autopilot.get(id)?.state ?? "stopped") !== "stopped") host.autopilot.stop(id, "its session was closed");
+      trace(run.id, "session", { action: "close", why: "close_session", taskId: t.id, session: id, phase });
       host.port.stopSession(id);
       return { closed: t.id };
     },

@@ -21,6 +21,7 @@ import type { WorkbenchPort } from "../assistant/port";
 import type { Decision, Run, Task } from "../ipc/autonomous";
 import { goneAway, isWaits } from "./offline";
 import type { RunStore } from "./store";
+import { failed as traced } from "./trace";
 
 /** The three answers to a next-task follow-up. */
 export const DISCARD = "discard the started work";
@@ -108,7 +109,7 @@ export function startDecisionKeeper(deps: KeeperDeps): () => void {
 
   const note = (d: Pick<Decision, "runId" | "taskId">, kind: string, body: string) =>
     store.post({ runId: d.runId, taskId: d.taskId, kind, author: "system", body });
-  const warn = (what: string) => (e: unknown) => console.warn(`autonomous: ${what}`, e);
+  const warn = (what: string, runId?: string | null) => traced(runId, what);
 
   /** Your answer couldn't be carried out: the feed says so, and the orchestrator
    *  is told, to pass it on itself. */
@@ -261,7 +262,7 @@ export function startDecisionKeeper(deps: KeeperDeps): () => void {
       d.id,
       deps.later(Math.max(0, d.due - now()), () => {
         timers.delete(d.id);
-        void fire(d).catch(warn("a decision's default wasn't applied"));
+        void fire(d).catch(warn("a decision's default wasn't applied", d.runId));
       }),
     );
   }
@@ -283,13 +284,13 @@ export function startDecisionKeeper(deps: KeeperDeps): () => void {
     if (o) {
       if (d.state === "open") prompts.set(d.id, { decision: d, origin: o });
       else if (prompts.delete(d.id) && (d.state === "answered" || d.state === "defaulted"))
-        void whenLive(d, () => toPrompt(d, o), "The worker gets your answer at Continue.").catch(warn("an answer wasn't carried to its worker"));
+        void whenLive(d, () => toPrompt(d, o), "The worker gets your answer at Continue.").catch(warn("an answer wasn't carried to its worker", d.runId));
     }
     if (d.state !== "answered" || d.answeredBy !== "you") return;
     const next = nextTaskOrigin(d);
-    if (next) void nextPicked(d, next).catch(warn("a next-task pick wasn't carried out"));
+    if (next) void nextPicked(d, next).catch(warn("a next-task pick wasn't carried out", d.runId));
     const f = followupOrigin(d);
-    if (f) void followup(d, f).catch(warn("a next-task follow-up wasn't carried out"));
+    if (f) void followup(d, f).catch(warn("a next-task follow-up wasn't carried out", d.runId));
   }
 
   async function runChanged(r: Run) {
@@ -316,12 +317,12 @@ export function startDecisionKeeper(deps: KeeperDeps): () => void {
     }
     const work = held.get(r.id) ?? [];
     held.delete(r.id);
-    for (const w of work) await w().catch(warn("what waited for Continue wasn't carried out"));
+    for (const w of work) await w().catch(warn("what waited for Continue wasn't carried out", r.id));
   }
 
   const off = store.subscribe((c) => {
     if (c.kind === "decision") track(c.decision);
-    else if (c.kind === "run") void runChanged(c.run).catch(warn("a run's timers weren't updated"));
+    else if (c.kind === "run") void runChanged(c.run).catch(warn("a run's timers weren't updated", c.run.id));
   });
   const offChoices = port.onChoices(sweep);
 

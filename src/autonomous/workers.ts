@@ -29,6 +29,7 @@ import { homeBranch, NO_MACHINES, placeOf, runMachines, sendBranch, type BranchP
 import { ACTIVE_STATES, cantStart, sameMachine } from "./scheduler";
 import { runSettings, type RunSettings } from "./settings";
 import type { RunStore } from "./store";
+import { errorText, failed, trace } from "./trace";
 
 export { ACTIVE_STATES, cantStart, sameMachine };
 
@@ -152,7 +153,10 @@ async function start(deps: WorkerDeps, runId: string, taskId: string, opts: Star
     slot = task.slot;
   } else slot = freeSlot(place.rootPath, there, kept);
   // A finished task's session still in the slot goes first (AM7.4).
-  for (const old of leftovers(port, there).filter((t) => t.slot === slot)) port.stopSession?.(old.session!);
+  for (const old of leftovers(port, there).filter((t) => t.slot === slot)) {
+    trace(runId, "session", { action: "close", why: `leftover in ${slot}, before "${task.title}" starts there`, taskId: old.id, session: old.session });
+    port.stopSession?.(old.session!);
+  }
   const model = opts.model ?? task.model ?? settings.model;
   const effort = opts.effort ?? task.effort ?? settings.effort;
   // Its own branch, or the unfinished one it carries on (AM7.3).
@@ -167,7 +171,7 @@ async function start(deps: WorkerDeps, runId: string, taskId: string, opts: Star
   }
 
   // Held before the session starts, so the next start sees the slot taken.
-  const held = await store.putTask({ ...task, state: "running", slot, branch, model, effort, started: now(), session: null });
+  const held = await store.putTask({ ...task, state: "running", slot, branch, model, effort, started: now(), session: null, why: "starting a worker" });
   let made: Awaited<ReturnType<WorkerPort["startWorker"]>>;
   try {
     made = await port.startWorker({
@@ -183,7 +187,7 @@ async function start(deps: WorkerDeps, runId: string, taskId: string, opts: Star
       prompt: opts.prompt?.trim() || taskPrompt(task),
     });
   } catch (e) {
-    await store.putTask(task).catch(() => {});
+    await store.putTask({ ...task, why: `its start failed: ${errorText(e)}` }).catch(failed(runId, "a task whose start failed wasn't put back", { taskId }));
     throw e;
   }
   const saved = await store.putTask({ ...held, session: made.id });

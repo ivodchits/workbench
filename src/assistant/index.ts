@@ -126,7 +126,9 @@ import { callCost } from "./apiWorker";
 import { isOwnWorker, routePermission, startPermissionAnswers, startRemotePrompts, workerOf } from "../autonomous/permissions";
 import { createShepherdSink, routeWorkerMedia } from "../autonomous/shepherd";
 import { createLander } from "../autonomous/landing";
-import { autoFileAppend, autoFileList, autoFileRead, autoFileWrite } from "../ipc/autonomous";
+import { autoEventList, autoFileAppend, autoFileList, autoFileRead, autoFileWrite } from "../ipc/autonomous";
+import { appLogTail } from "../ipc/appLog";
+import { DIAGNOSTICS, writeDiagnostics } from "../autonomous/diagnostics";
 import { recordTranscripts, runHistory, type RunHistory } from "../autonomous/history";
 import { decisionPush, pushDecisions } from "../autonomous/phone";
 import { runNews } from "../autonomous/duckNews";
@@ -389,6 +391,8 @@ const TIMINGS_DAYS = 30;
 export interface RunHistoryHost {
   history(runId: string): Promise<RunHistory>;
   file(runId: string, name: string): Promise<string | null>;
+  /** Write the run's diagnostics file now (AM7.7); its name in the run folder. */
+  diagnose?(runId: string): Promise<string>;
   /** A run's machines (AM6.4): the chip menu's choices, and a move from it. */
   machines?(runId: string): Promise<MachinesView>;
   move?(runId: string, taskId: string, machine: string | null): Promise<unknown>;
@@ -816,6 +820,13 @@ export function endpoint(
         if (!history) throw new Error("A run's history isn't available here.");
         answer({ type: "auto.file", runId: msg.runId, name: msg.name, text: await history.file(msg.runId, msg.name) });
         return;
+      case "auto.diagnose": {
+        if (!history?.diagnose) throw new Error("A run's diagnostics can't be written here.");
+        const name = await history.diagnose(msg.runId);
+        answer({ type: "auto.history", history: await history.history(msg.runId) });
+        answer({ type: "auto.file", runId: msg.runId, name, text: await history.file(msg.runId, name) });
+        return;
+      }
       case "auto.machines":
         if (!history?.machines) throw new Error("A run's machines aren't known here.");
         answer({ type: "auto.machines", runId: msg.runId, machines: await history.machines(msg.runId) });
@@ -2091,6 +2102,21 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
   // Each live run's mind (AM3.1): its own engine and threads, woken by the run's inbox.
   const orchestratorThreads = createThreadStore(onlyThreads(ipcBackend, (t) => t.mode === ORCHESTRATOR_MODE.id));
   await orchestratorThreads.load().catch((e: unknown) => console.error("duck: the orchestrators' threads didn't load", e));
+  // A run's diagnostics file (AM7.7): at Turn Off, and when you ask for it.
+  const runDiagnostics = (runId: string) =>
+    writeDiagnostics(
+      {
+        store: runStore,
+        events: autoEventList,
+        write: autoFileWrite,
+        appLog: appLogTail,
+        session: (id) => {
+          const x = d.fleetPort.listSessions().find((s) => s.id === id);
+          return x ? { phase: x.phase } : null;
+        },
+      },
+      runId,
+    );
   // On the fleet's port: a task the user put on another machine starts and is
   // driven there (AM6.4); everything else is this machine's, as before.
   const orchestrator = createOrchestrator({
@@ -2100,6 +2126,7 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
     autopilot,
     land: (runId, taskId) => lander.land(runId, taskId),
     landing: (taskId) => lander.inFlight(taskId),
+    diagnostics: runDiagnostics,
     stream: async (params, opts) => (await getClient()).beta.messages.stream(params, opts),
     threads: orchestratorThreads,
     config,
@@ -2187,6 +2214,10 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
           runId,
         ),
       file: autoFileRead,
+      diagnose: async (runId) => {
+        await runDiagnostics(runId);
+        return DIAGNOSTICS;
+      },
       // A task's machine (AM6.4): the chip's menu and a move from it.
       // As the run sees them: its home, maybe another machine (AM6.7).
       machines: async (runId) => {

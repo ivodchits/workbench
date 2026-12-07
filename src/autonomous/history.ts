@@ -21,6 +21,7 @@ import type { StoredFile } from "../ipc/assistant";
 import type { Decision, Post, Run, Task } from "../ipc/autonomous";
 import { runMetrics, type RunMetrics } from "./metrics";
 import type { RunStore } from "./store";
+import { failed } from "./trace";
 
 export interface WorkerRecord {
   taskId: string;
@@ -136,7 +137,7 @@ export function recordTranscripts(store: RunStore, transcriptOf: (instanceId: st
         }
         if (Object.keys(add).length) await store.setSettings(runId, { transcripts: { ...have, ...add } });
       })
-      .catch((e: unknown) => console.warn("autonomous: a worker's transcript wasn't recorded", e));
+      .catch(failed(runId, "a worker's transcript wasn't recorded"));
   };
   return store.subscribe((c) => {
     if (c.kind === "task") record(c.task.runId, [c.task]);

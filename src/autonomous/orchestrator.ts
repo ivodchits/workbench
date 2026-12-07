@@ -30,6 +30,7 @@ import { startTaskWorker, taskBranch } from "./workers";
 import { homeAway, homeBranch, NO_MACHINES, type RunMachines } from "./away";
 import { cleanUpRun } from "./cleanup";
 import { startMachineWatch } from "./offline";
+import { failed, setTraceSink } from "./trace";
 
 /** The docs the first turn lists: markdown the project tracks, at most this many. */
 const DOCS_MAX = 150;
@@ -96,6 +97,8 @@ export interface OrchestratorDeps {
   /** The folder this app's dev server serves from, when it runs as one (`tauri dev`):
    *  a run on that very project gets a warning (AM7.4). */
   devSource?: string | null;
+  /** Write a run's diagnostics file (AM7.7): at Turn Off. */
+  diagnostics?(runId: string): Promise<unknown>;
 }
 
 /** The warning for a run on the project this dev server serves (AM7.4). */
@@ -118,6 +121,8 @@ export interface Orchestrator {
 export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
   const { store, port, autopilot } = deps;
   const now = deps.now ?? Date.now;
+  // What Workbench does and what fails inside it, kept in each run's trace (AM7.7).
+  const offTrace = setTraceSink((runId, kind, data) => store.log(runId, kind, data));
 
   /** `config/improvement.md` as it stands, else the built-in guide (AM5.3). */
   const guide = async () => (await deps.config?.current().catch(() => null))?.prompts.improvement ?? IMPROVEMENT_GUIDE;
@@ -237,7 +242,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
   const machines = deps.machines ?? NO_MACHINES;
   const cleanupDeps = { store, machines, port, files: deps.files };
   const cleanUp = (runId: string, only?: string) =>
-    cleanUpRun(cleanupDeps, runId, only).catch((e: unknown) => console.warn("autonomous: a run's cleanup failed", e));
+    cleanUpRun(cleanupDeps, runId, only).catch(failed(runId, "a run's cleanup failed", { machine: only ?? null }));
   const watch = startMachineWatch({
     store,
     machines,
@@ -248,7 +253,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     now,
   });
   const offMachines = machines.onChange((id, online) => {
-    void watch.changed(id, online).catch((e: unknown) => console.warn("autonomous: a machine's coming or going wasn't handled", e));
+    void watch.changed(id, online).catch(failed(null, `machine ${id} ${online ? "coming" : "going"} wasn't handled`));
     if (!online) return;
     for (const r of store.runs()) {
       const s = store.settings(r.id);
@@ -294,6 +299,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     limits: () => deps.limits?.() ?? Promise.resolve(null),
     files: deps.files,
     cleanUp: (runId) => cleanUp(runId),
+    diagnostics: deps.diagnostics,
     machineName: (id) => machines.name(id),
     later: deps.later ?? defaultLater,
     now,
@@ -303,6 +309,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     engine,
     pump,
     dispose() {
+      offTrace();
       offWarn();
       offMachines();
       watch.stop();

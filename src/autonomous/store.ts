@@ -38,6 +38,7 @@ import {
 } from "../ipc/autonomous";
 import { messageData, overrules } from "./inbox";
 import { runSettings, type RunSettings } from "./settings";
+import { traceError, trace } from "./trace";
 import { addUsage, type Layer, type LayerUsage } from "./usage";
 
 export interface RunBackend {
@@ -93,6 +94,22 @@ export type RunChange =
   /** Something arrived in the orchestrator's inbox (the pump wakes on it). */
   | { kind: "inbox"; event: RunEvent };
 
+/** The run a change is about. */
+export function runIdOf(c: RunChange): string {
+  switch (c.kind) {
+    case "run":
+      return c.run.id;
+    case "task":
+      return c.task.runId;
+    case "decision":
+      return c.decision.runId;
+    case "post":
+      return c.post.runId;
+    case "inbox":
+      return c.event.runId;
+  }
+}
+
 /** A decision to put to you; the store fills in the rest. */
 export type NewDecision = Pick<Decision, "runId" | "kind" | "question"> &
   Partial<Pick<Decision, "id" | "taskId" | "context" | "options" | "defaultOption" | "media" | "origin" | "due">>;
@@ -101,7 +118,11 @@ export type NewDecision = Pick<Decision, "runId" | "kind" | "question"> &
 export type NewPost = Pick<Post, "runId" | "kind" | "body" | "author"> & Partial<Pick<Post, "taskId" | "media" | "replyTo">>;
 
 /** A task to add or change. */
-export type NewTask = Pick<Task, "runId" | "title" | "source"> & Partial<Omit<Task, "runId" | "title" | "source">>;
+export type NewTask = Pick<Task, "runId" | "title" | "source"> &
+  Partial<Omit<Task, "runId" | "title" | "source">> & {
+    /** Why its state changes, for the run's trace (AM7.7); not stored on the task. */
+    why?: string;
+  };
 
 export interface SayOptions {
   /** The post you reply to: its text travels with your words to the orchestrator. */
@@ -191,7 +212,7 @@ export function createRunStore(
       try {
         l(c);
       } catch (e) {
-        console.warn("autonomous: a listener failed", e);
+        traceError(runIdOf(c), "a listener failed", e, { change: c.kind });
       }
     }
   };
@@ -375,6 +396,18 @@ export function createRunStore(
         updated: 0,
       });
       emit({ kind: "task", task: saved });
+      if (prior?.state !== saved.state)
+        trace(saved.runId, "task", {
+          id: saved.id,
+          title: saved.title,
+          from: prior?.state ?? null,
+          to: saved.state,
+          why: t.why,
+          slot: saved.slot,
+          session: saved.session,
+          branch: saved.branch,
+          machine: saved.machine,
+        });
       return saved;
     },
     async setDecisionMedia(decisionId, media) {

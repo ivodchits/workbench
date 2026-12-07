@@ -42,6 +42,7 @@ import { recordNumbers } from "./metrics";
 import { isWaits } from "./offline";
 import type { RunSettings } from "./settings";
 import type { RunStore } from "./store";
+import { failed, trace } from "./trace";
 
 /** The run folder's report. */
 export const REPORT = "report.md";
@@ -181,6 +182,8 @@ export interface SchedulerDeps {
   };
   /** Clean up after a run that turned off (AM6.5, `cleanup.ts`): after its report. */
   cleanUp?(runId: string): Promise<unknown>;
+  /** Write the run's diagnostics file (AM7.7, `diagnostics.ts`): last, at Turn Off. */
+  diagnostics?(runId: string): Promise<unknown>;
   /** A machine's name by its fleet id, for the report (AM6.6). */
   machineName?(id: string): string | null;
   later(ms: number, fn: () => void): () => void;
@@ -207,6 +210,8 @@ interface Watch {
   retries: Map<string, { at: number; n: number; why: string }>;
   /** Finished tasks' sessions closed already. */
   closed: Set<string>;
+  /** The last "nothing to start" traced (its skipped tasks), so it isn't traced each look. */
+  nothingTraced: string | null;
   timer: (() => void) | null;
   checking: boolean;
   again: boolean;
@@ -217,13 +222,13 @@ export function startScheduler(deps: SchedulerDeps): () => void {
   const { store, port, autopilot, now } = deps;
   const watches = new Map<string, Watch>();
   let disposed = false;
-  const warn = (what: string) => (e: unknown) => console.warn(`autonomous: ${what}`, e);
+  const warn = (what: string, runId?: string | null) => failed(runId, what);
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
   const watchOf = (runId: string): Watch => {
     let w = watches.get(runId);
     if (!w) {
-      w = { state: null, ignore: null, blocked: new Map(), covered: new Set(), idleSince: null, idleTold: false, doneTold: null, paused: null, retries: new Map(), closed: new Set(), timer: null, checking: false, again: false };
+      w = { state: null, ignore: null, blocked: new Map(), covered: new Set(), idleSince: null, idleTold: false, doneTold: null, paused: null, retries: new Map(), closed: new Set(), nothingTraced: null, timer: null, checking: false, again: false };
       watches.set(runId, w);
     }
     return w;
@@ -250,7 +255,7 @@ export function startScheduler(deps: SchedulerDeps): () => void {
         if (autopilot.get(t.session)?.state === "running") autopilot.pause(t.session, "the run was stopped");
         if (sessionPhase(t.session) === "working") port.interruptSession(t.session);
       } catch (e) {
-        warn(`"${t.title}" wasn't stopped`)(e);
+        warn(`"${t.title}" wasn't stopped`, runId)(e);
       }
     }
   }
@@ -273,7 +278,9 @@ export function startScheduler(deps: SchedulerDeps): () => void {
           await port.resumeWorker(t.session);
           woke = true;
           resumed.push(t.title);
+          trace(runId, "session", { action: "resume", why: "dead at Continue", taskId: t.id, session: t.session, state: t.state });
         } catch (e) {
+          trace(runId, "session", { action: "resume", why: "dead at Continue", taskId: t.id, session: t.session, error: why(e) });
           await store
             .post({
               runId,
@@ -288,10 +295,13 @@ export function startScheduler(deps: SchedulerDeps): () => void {
       }
       // A landing the app's closing cut off: landed again from the start.
       if (t.state === "landing") {
-        if (deps.land && !deps.landing?.(t.id))
+        if (deps.land && !deps.landing?.(t.id)) {
+          trace(runId, "landing", { step: "again", why: "cut off (found at Continue)", taskId: t.id });
           void deps.land(runId, t.id).catch(async (e: unknown) => {
+            trace(runId, "error", { what: "a cut-off landing didn't start again", taskId: t.id, error: why(e) });
             await store.post({ runId, taskId: t.id, kind: "problem", author: "system", body: `"${t.title}"'s landing didn't start again: ${why(e)}.` }).catch(() => {});
           });
+        }
         continue;
       }
       const text = corrections[t.id]?.trim();
@@ -300,10 +310,11 @@ export function startScheduler(deps: SchedulerDeps): () => void {
       try {
         if (autopilot.get(t.session)?.state === "paused") await autopilot.resume(t.session, { prompt });
         else await port.sendPrompt(t.session, prompt);
-        if (t.state === "blocked") await store.putTask({ ...t, state: "running" });
+        if (t.state === "blocked") await store.putTask({ ...t, state: "running", why: "Continue sent your correction" });
         if (text) corrected.push(t.title);
         else carried += 1;
       } catch (e) {
+        trace(runId, "error", { what: "a task didn't go on at Continue", taskId: t.id, session: t.session, error: why(e) });
         await store.post({ runId, taskId: t.id, kind: "problem", author: "system", body: `"${t.title}" didn't go on at Continue: ${why(e)}.` }).catch(() => {});
       }
     }
@@ -332,14 +343,15 @@ export function startScheduler(deps: SchedulerDeps): () => void {
         if ((autopilot.get(t.session)?.state ?? "stopped") !== "stopped") autopilot.stop(t.session, "the run was turned off");
         if (t.state === "running" && sessionPhase(t.session) === "working") port.interruptSession(t.session);
       } catch (e) {
-        warn(`"${t.title}" wasn't stopped at Turn Off`)(e);
+        warn(`"${t.title}" wasn't stopped at Turn Off`, runId)(e);
       }
     }
     const reason = store.run(runId)?.endReason;
     await report(runId, tasks, !reason || reason === "you" ? "you turned it off" : reason);
     // Its numbers (AM7.1), before the cleanup's section.
-    await recordNumbers(store, deps.files, REPORT, runId, now()).catch(warn("the run's numbers weren't recorded"));
-    await deps.cleanUp?.(runId).catch(warn("the run's cleanup failed"));
+    await recordNumbers(store, deps.files, REPORT, runId, now()).catch(warn("the run's numbers weren't recorded", runId));
+    await deps.cleanUp?.(runId).catch(warn("the run's cleanup failed", runId));
+    await deps.diagnostics?.(runId).catch(warn("the run's diagnostics file wasn't written", runId));
   }
 
   /** The report, unless the orchestrator wrote one. */
@@ -402,7 +414,7 @@ export function startScheduler(deps: SchedulerDeps): () => void {
     try {
       await look(runId, w);
     } catch (e) {
-      warn("a run's scheduler check failed")(e);
+      warn("a run's scheduler check failed", runId)(e);
     } finally {
       w.checking = false;
     }
@@ -430,10 +442,11 @@ export function startScheduler(deps: SchedulerDeps): () => void {
           const p = sessionPhase(x.session);
           if (p === "idle" || p === "done") {
             w.closed.add(x.session);
+            trace(runId, "session", { action: "close", why: `leftover of a ${x.state} task`, taskId: x.id, session: x.session, phase: p });
             try {
               port.stopSession(x.session);
             } catch (e) {
-              warn(`"${x.title}"'s session wasn't closed`)(e);
+              warn(`"${x.title}"'s session wasn't closed`, runId)(e);
             }
           }
         }
@@ -498,6 +511,7 @@ export function startScheduler(deps: SchedulerDeps): () => void {
         } catch (e) {
           // It waits for its machine now (posted): the next in the queue instead.
           if (isWaits(e) && waits++ < 20) {
+            trace(runId, "schedule", { action: "waits", taskId: next.id, why: why(e) });
             tasks = await store.tasks(runId);
             settings = store.settings(runId);
             i--;
@@ -509,6 +523,7 @@ export function startScheduler(deps: SchedulerDeps): () => void {
           const wait = Math.min(START_RETRY_MAX_MS, START_RETRY_MS * 2 ** (n - 1));
           const reason = why(e);
           w.retries.set(next.id, { at: t + wait, n, why: reason });
+          trace(runId, "schedule", { action: "start failed", taskId: next.id, tries: n, retryInMs: wait, why: reason });
           skip.add(next.id);
           if (was?.why !== reason)
             await store
@@ -520,12 +535,17 @@ export function startScheduler(deps: SchedulerDeps): () => void {
           continue;
         }
         started += 1;
+        trace(runId, "schedule", { action: "started", taskId: next.id, why: because });
         if (blocked) w.covered.add(blocked.id);
         await store.post({ runId, taskId: next.id, kind: "news", author: "system", body: `${because[0].toUpperCase()}${because.slice(1)}: started "${next.title}", next in the queue.` });
         await store.tell(runId, "worker_started", { taskId: next.id, why: because });
         tasks = await store.tasks(runId);
       }
       // Nothing to start: past its brief, the orchestrator queues the next work.
+      // Traced once per stretch (the look repeats while nothing changes).
+      const nothing = started ? null : [...skip].sort().join(",");
+      if (nothing !== null && nothing !== w.nothingTraced) trace(runId, "schedule", { action: "nothing to start", wanted, skipped: [...skip] });
+      w.nothingTraced = nothing;
       if (!started && !run.stopWhenDone && !w.idleTold) {
         w.idleTold = true;
         await store.tell(runId, "idle", { waiting: waited.map((x) => x.id) });
@@ -542,12 +562,12 @@ export function startScheduler(deps: SchedulerDeps): () => void {
 
   const off = store.subscribe((c) => {
     if (disposed) return;
-    if (c.kind === "run") return void runChanged(c.run).catch(warn("a run's change wasn't carried out"));
+    if (c.kind === "run") return void runChanged(c.run).catch(warn("a run's change wasn't carried out", c.run.id));
     if (c.kind === "task" && watches.has(c.task.runId)) void check(c.task.runId);
   });
 
   // Runs going on from before (a restart): seen as they are, then watched.
-  for (const r of store.runs()) if (r.state !== "off") void runChanged(r).catch(warn("a run wasn't watched"));
+  for (const r of store.runs()) if (r.state !== "off") void runChanged(r).catch(warn("a run wasn't watched", r.id));
 
   return () => {
     disposed = true;

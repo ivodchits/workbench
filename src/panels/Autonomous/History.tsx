@@ -15,7 +15,8 @@ import { useEffect, useMemo, useState } from "react";
 
 import "../../theme/autonomous.css";
 
-import { fileKey, openHistory, readRunFile, useAutoState } from "../../autonomous/client";
+import { diagnoseRun, fileKey, openHistory, readRunFile, useAutoState } from "../../autonomous/client";
+import { DIAGNOSTICS } from "../../autonomous/diagnostics";
 import type { RunHistory } from "../../autonomous/history";
 import { metricsText } from "../../autonomous/metrics";
 import type { Decision, Run, Task } from "../../ipc/autonomous";
@@ -205,9 +206,31 @@ function Files({ run, tasks, history }: { run: Run; tasks: Task[]; history: RunH
   const entries = useMemo(() => fileEntries(history?.files ?? [], tasks), [history, tasks]);
   const [open, setOpen] = useState<string | null>(() => (history?.files.includes("report.md") ? "report.md" : null));
   if (!history) return <div className="wb-auto-empty">loading…</div>;
-  if (!entries.length) return <div className="wb-auto-empty">the run's folder is empty</div>;
+  // Everything about the run in one file, for finding out what went wrong (AM7.7).
+  const diagnose = (
+    <button
+      type="button"
+      className="wb-auto-link"
+      style={{ marginBottom: 6 }}
+      onClick={() => {
+        diagnoseRun(run.id);
+        setOpen(DIAGNOSTICS);
+      }}
+      title="write the run's tasks, decisions, feed, events, Workbench's own trace and the app log's lines from its time into diagnostics.md"
+    >
+      {history.files.includes(DIAGNOSTICS) ? "write the diagnostics again" : "write diagnostics"}
+    </button>
+  );
+  if (!entries.length)
+    return (
+      <>
+        {diagnose}
+        <div className="wb-auto-empty">the run's folder is empty</div>
+      </>
+    );
   return (
     <>
+      {diagnose}
       {entries.map((f) => (
         <div key={f.name}>
           <button type="button" className="wb-auto-row" onClick={() => setOpen((o) => (o === f.name ? null : f.name))} title={f.name}>

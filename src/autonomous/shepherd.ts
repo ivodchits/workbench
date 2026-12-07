@@ -21,6 +21,7 @@ import type { StoredFile } from "../ipc/assistant";
 import type { Task } from "../ipc/autonomous";
 import { workerOf } from "./permissions";
 import type { RunStore } from "./store";
+import { traceError } from "./trace";
 
 /** The run folder's files (`assistant_auto_file_*`). */
 export interface RunFiles {
@@ -56,15 +57,15 @@ export function createShepherdSink(store: RunStore, files: RunFiles): ShepherdSi
     const next = (queues.get(key) ?? Promise.resolve()).then(work, work);
     queues.set(key, next);
     void next
-      .catch((e: unknown) => console.warn("autonomous: a shepherd's log line wasn't written", e))
+      .catch((e: unknown) => traceError(key.split(":")[1], "a shepherd's log line wasn't written", e))
       .finally(() => {
         if (queues.get(key) === next) queues.delete(key);
       });
   };
 
-  const block = async (run: RunRef) => {
+  const block = async (run: RunRef, why: string) => {
     const t = (await store.tasks(run.runId)).find((x) => x.id === run.taskId);
-    if (t?.state === "running") await store.putTask({ ...t, state: "blocked" });
+    if (t?.state === "running") await store.putTask({ ...t, state: "blocked", why });
   };
 
   async function escalate(run: RunRef, instanceId: string, e: Escalation): Promise<void> {
@@ -72,11 +73,11 @@ export function createShepherdSink(store: RunStore, files: RunFiles): ShepherdSi
     const base = { taskId, session: instanceId };
     switch (e.kind) {
       case "paused":
-        await block(run);
+        await block(run, `its shepherd paused: ${e.why}`);
         await store.tell(runId, SHEPHERD_EVENTS.paused, { ...base, why: e.why, question: e.question, summary: e.summary });
         return;
       case "prompt":
-        await block(run);
+        await block(run, `a ${e.what} prompt the shepherd left to the run: ${e.why}`);
         await store.tell(runId, SHEPHERD_EVENTS.prompt, { ...base, what: e.what, choiceId: e.choiceId, text: e.text, why: e.why });
         return;
       case "stopped":
@@ -103,7 +104,7 @@ export function createShepherdSink(store: RunStore, files: RunFiles): ShepherdSi
       // In order per task: a block lands before the event about it is read.
       inOrder(`e:${run.runId}:${run.taskId}`, () =>
         escalate(run, instanceId, e).catch((err: unknown) =>
-          console.warn(`autonomous: a shepherd's ${e.kind}${BLOCKING.has(e.kind) ? " (blocking)" : ""} didn't reach its run`, err),
+          traceError(run.runId, `a shepherd's ${e.kind}${BLOCKING.has(e.kind) ? " (blocking)" : ""} didn't reach its run`, err, { taskId: run.taskId }),
         ),
       );
     },
