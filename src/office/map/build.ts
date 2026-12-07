@@ -25,6 +25,7 @@ import {
   SPOTS,
   TILE,
   TUTOR_SPOTS,
+  ORCHESTRATOR_AT,
   placements,
   type Placement,
   type PropRef,
@@ -86,6 +87,8 @@ export interface OfficeMap {
   /** Where tutors stand (they don't walk; nobody walks through a tutor's spot, taken
    *  or not). */
   tutorSpots: readonly TutorSpot[];
+  /** The orchestrator's feet (AM7.8). */
+  orchestrator: { x: number; y: number };
 }
 
 function resolve(ref: PropRef): [string, Prop] {
@@ -136,7 +139,7 @@ export function buildOffice(): OfficeMap {
 
   const foots: Footprint[] = [];
   const props = placements().map((pl) => place(pl, foots));
-  for (const t of TUTOR_SPOTS) foots.push({ x0: t.x - TUTOR_FOOT, y0: t.y - TUTOR_FOOT, x1: t.x + TUTOR_FOOT, y1: t.y });
+  for (const t of [...TUTOR_SPOTS, ORCHESTRATOR_AT]) foots.push({ x0: t.x - TUTOR_FOOT, y0: t.y - TUTOR_FOOT, x1: t.x + TUTOR_FOOT, y1: t.y });
 
   const seats = DESKS.map(({ room, x, y }, index): Seat => {
     props.push(place({ prop: "desk", x, y }, foots));
@@ -176,6 +179,7 @@ export function buildOffice(): OfficeMap {
     door: DOOR,
     duck: DUCK_AT,
     tutorSpots: TUTOR_SPOTS,
+    orchestrator: ORCHESTRATOR_AT,
   };
 }
 

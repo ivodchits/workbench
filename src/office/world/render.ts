@@ -24,7 +24,7 @@ import { ballAt, kickerScore, type KickerMatch } from "./groups";
 import { SKY_COLORS, hoursOf, officeTime, skyAt } from "./ambience";
 import { tvScreen } from "../games/emulator/screen";
 import { boardScreen } from "../games/screen";
-import { HEART_MS, LUPA_ID, tutorHoverId, type Budget, type Bubble, type Contractor, type DuckEntity, type Entity, type Heart, type TutorEntity, type Screen, type WorkerEntity, type World } from "./entities";
+import { HEART_MS, LUPA_ID, standing, tutorHoverId, type Budget, type Bubble, type Contractor, type DuckEntity, type Entity, type Heart, type TutorEntity, type Screen, type WorkerEntity, type World } from "./entities";
 import type { Ball, LupaEntity } from "./lupa";
 
 export const OFFICE_W = MAP_W * TILE;
@@ -238,7 +238,7 @@ export function createRenderer(office: OfficeMap): Renderer {
           base: at.y,
           draw: (c: CanvasRenderingContext2D, ms: number) => (e.kind === "duck" ? drawDuck(c, e, at, ms) : drawWorker(c, e, at, ms)),
         })),
-        ...world.tutors.map((t) => ({ base: t.y, draw: (c: CanvasRenderingContext2D, ms: number) => drawTutor(c, t, ms) })),
+        ...standing(world).map((t) => ({ base: t.y, draw: (c: CanvasRenderingContext2D, ms: number) => drawTutor(c, t, ms) })),
         { base: lupaAt.y, draw: (c: CanvasRenderingContext2D, ms: number) => drawLupa(c, world.lupa, lupaAt, ms) },
         // A held ball is drawn over everything, below.
         ...(world.ball.carried || world.ball.held ? [] : [{ base: ballAt.y, draw: (c: CanvasRenderingContext2D) => (drawBall(c, ballAt), Infinity) }]),
@@ -249,7 +249,7 @@ export function createRenderer(office: OfficeMap): Renderer {
 
       for (const c of world.contractors) next = Math.min(next, drawContractorTag(ctx, office, c, view, ms, asks));
       for (const { e, at } of people.sort((a, b) => a.at.y - b.at.y)) next = Math.min(next, drawOverhead(ctx, e, at, view, ms, asks));
-      for (const t of world.tutors) next = Math.min(next, drawTutorOverhead(ctx, t, view, ms));
+      for (const t of standing(world)) next = Math.min(next, drawTutorOverhead(ctx, t, view, ms));
       next = Math.min(next, drawLupaOverhead(ctx, world.lupa, lupaAt, view, ms));
       if (world.ball.held) drawBall(ctx, ballAt);
       next = Math.min(next, drawHearts(ctx, world, people, lupaAt, ms));

@@ -252,6 +252,13 @@ export interface RemoteOpenFileAction {
   path: string;
 }
 
+/** Show a project's autonomous control room on the desktop (AM7.8: "open on the
+ *  desktop" in the office's control room), the project made the active one. */
+export interface RemoteOpenControlRoomAction {
+  type: "openControlRoom";
+  projectId: string;
+}
+
 /** A relative path an `openFile` may name: parts of `[A-Za-z0-9_.-]`, none `.` or `..`. */
 export const openFilePathOk = (p: string): boolean =>
   p.length > 0 && p.length <= 200 && p.split("/").every((part) => /^[A-Za-z0-9_.-]+$/.test(part) && part !== "." && part !== "..");
@@ -263,7 +270,8 @@ export type RemoteAction =
   | RemoteCreateAction
   | RemoteChooseAction
   | RemoteOpenMediaAction
-  | RemoteOpenFileAction;
+  | RemoteOpenFileAction
+  | RemoteOpenControlRoomAction;
 
 /** A text frame on the terminal-mirror socket (`/api/term`); output itself is binary. */
 export type TermControl =
@@ -372,8 +380,13 @@ export type RemoteDuckMessage =
   | { type: "auto.say"; runId: string; text: string; replyTo?: number | null; attachments?: string[] }
   /** Your answer to a decision: an option's label or your own words. */
   | { type: "auto.answer"; decisionId: string; answer: string }
-  /** Stop or Continue. */
-  | { type: "auto.act"; runId: string; action: "stop" | "continue" }
+  /** Stop or Continue; from the office (on this PC) also Turn Off, letting the steps
+   *  finish (`finish`) or now (`off`). */
+  | { type: "auto.act"; runId: string; action: "stop" | "continue" | "finish" | "off" }
+  /** From the office only (AM7.8): start a run on a project with no run on, with
+   *  your words for what it should do (empty: its unfinished work) and the
+   *  project's last run's settings. */
+  | { type: "auto.begin"; projectId: string; brief: string; stopWhenDone: boolean }
   /** The run's machines (AM6.6): its tasks' machine names and the menu's choices;
    *  answered with `auto.machines`. */
   | { type: "auto.machines"; runId: string }

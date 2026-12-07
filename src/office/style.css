@@ -161,7 +161,7 @@ body {
   color: var(--done);
 }
 
-:is(#session, #duck, #hire, #notes, #ask, #chatter, #standup, #tutor) button {
+:is(#session, #duck, #hire, #notes, #ask, #chatter, #standup, #tutor, #control) button {
   font: inherit;
   color: var(--text);
   background: var(--night);
@@ -171,7 +171,7 @@ body {
   cursor: pointer;
 }
 
-:is(#session, #duck, #hire, #notes, #ask, #chatter, #standup, #tutor) button:hover {
+:is(#session, #duck, #hire, #notes, #ask, #chatter, #standup, #tutor, #control) button:hover {
   border-color: var(--muted);
 }
 
@@ -1744,4 +1744,525 @@ body.below #side {
 #notes .status {
   margin: 0;
   font-size: 11px;
+}
+
+/* ── The orchestrator's window (autonomous plan AM7.8): the control room ─────── */
+
+#control {
+  --orch: #3aa597;
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  grid-template: 100% / 100%;
+  background: rgb(10 9 14 / 0.72);
+  z-index: 3;
+}
+
+#control[hidden],
+#control [hidden] {
+  display: none !important;
+}
+
+#control .window {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(520px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--rim);
+  border-top: 3px solid var(--orch);
+  border-radius: 6px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.6);
+  min-height: 0;
+}
+
+#control .window.in-room {
+  width: min(1040px, calc(100% - 32px));
+  height: calc(100% - 32px);
+}
+
+#control header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#control h2 {
+  margin: 0;
+  font-size: 15px;
+  color: color-mix(in srgb, var(--orch) 70%, #fff);
+}
+
+#control .sub {
+  color: var(--muted);
+}
+
+#control .tabs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-left: 8px;
+}
+
+#control .tab.on {
+  border-color: var(--orch);
+}
+
+#control .tab.attn .count {
+  color: var(--needs);
+}
+
+#control header .close {
+  margin-left: auto;
+  padding: 0 6px;
+  color: var(--muted);
+}
+
+#control button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+#control :is(textarea, input:not([type="checkbox"])) {
+  font: inherit;
+  color: var(--text);
+  background: var(--night);
+  border: 1px solid var(--rim);
+  border-radius: 4px;
+  padding: 6px 8px;
+  resize: vertical;
+}
+
+#control :is(textarea, input):focus {
+  outline: none;
+  border-color: var(--orch);
+}
+
+#control .foot {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  font-size: 12px;
+}
+
+#control .status {
+  flex: 1;
+  color: var(--muted);
+}
+
+#control .status.bad {
+  color: var(--needs);
+}
+
+#control .conn {
+  color: var(--wb-textFaint);
+}
+
+#control .conn.live {
+  color: var(--done);
+}
+
+/* The picker. */
+#control .pick {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+#control .lead,
+#control .note {
+  margin: 0;
+}
+
+#control .note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#control .projects {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+#control .proj {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 10px;
+  text-align: left;
+}
+
+#control .proj .what {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#control .proj.on {
+  border-color: var(--orch);
+  background: color-mix(in srgb, var(--orch) 14%, var(--night));
+}
+
+#control .pick .row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+#control .check {
+  color: var(--muted);
+  cursor: pointer;
+}
+
+#control .start:not(:disabled) {
+  border-color: var(--orch);
+  color: color-mix(in srgb, var(--orch) 60%, #fff);
+}
+
+/* The room. */
+#control .room {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+}
+
+#control .bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#control .bar .state.running,
+#control .bar .state.finishing {
+  color: var(--duck);
+}
+
+#control .bar .state.paused {
+  color: var(--needs);
+}
+
+#control .bar .brief {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+#control .bar .meta {
+  color: var(--wb-textFaint);
+  white-space: nowrap;
+}
+
+#control .offwrap {
+  position: relative;
+}
+
+#control .off {
+  color: var(--needs);
+}
+
+#control .menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 280px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--rim);
+  border-radius: 4px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.5);
+}
+
+#control .menu button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+}
+
+#control .menu button span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#control .now {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+#control .now:empty {
+  display: none;
+}
+
+#control .now .row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+#control .now .word.running,
+#control .now .word.landing {
+  color: var(--duck);
+}
+
+#control .now .word.blocked {
+  color: var(--needs);
+}
+
+#control .now .word.waiting,
+#control .now .for,
+#control .now .rest {
+  color: var(--muted);
+}
+
+#control .now .last {
+  padding-left: 16px;
+  color: var(--wb-textFaint);
+}
+
+#control .machine {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+#control .machine.away {
+  color: var(--needs);
+}
+
+#control .cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+
+@media (max-width: 760px) {
+  #control .cols {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+#control :is(.decide, .feed) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+#control h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: normal;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+#control .decide .list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+#control .empty {
+  color: var(--wb-textFaint);
+}
+
+#control .card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--needs);
+  border-radius: 4px;
+  background: var(--night);
+}
+
+#control .card.sent {
+  opacity: 0.6;
+}
+
+#control :is(.card-head, .post-head) {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+#control .tag {
+  color: var(--orch);
+}
+
+#control .tag.decided {
+  color: var(--done);
+}
+
+#control .task {
+  color: var(--text);
+}
+
+#control .when {
+  margin-left: auto;
+  color: var(--wb-textFaint);
+}
+
+/* A card's who-waits line, under its head. */
+#control .card-head .when {
+  flex-basis: 100%;
+  margin-left: 0;
+}
+
+#control .question {
+  white-space: pre-wrap;
+}
+
+#control .context,
+#control .optnotes,
+#control .due {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+#control .optnotes .label {
+  color: var(--text);
+}
+
+#control .options {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+#control .options .default {
+  border-color: var(--orch);
+}
+
+#control .options .mark {
+  color: var(--muted);
+}
+
+#control .own {
+  display: flex;
+  gap: 6px;
+}
+
+#control .own input {
+  flex: 1;
+  min-width: 0;
+}
+
+#control .files {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#control .feed .scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#control .feed .list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#control .earlier {
+  align-self: center;
+}
+
+#control .post {
+  padding: 6px 8px;
+  border-left: 2px solid var(--rim);
+}
+
+#control .post.you {
+  border-left-color: var(--duck);
+}
+
+#control .post.orchestrator {
+  border-left-color: var(--orch);
+}
+
+#control .post.replying {
+  background: color-mix(in srgb, var(--orch) 10%, transparent);
+}
+
+#control .post .author {
+  color: var(--text);
+}
+
+#control .post .body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#control .post .quote {
+  color: var(--muted);
+  font-size: 12px;
+  border-left: 2px solid var(--rim);
+  padding-left: 6px;
+}
+
+#control .reply {
+  padding: 0 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+#control .reply.overrule {
+  color: var(--needs);
+}
+
+#control .replybar {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#control .composer {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+}
+
+#control .composer textarea {
+  flex: 1;
+  min-width: 0;
 }

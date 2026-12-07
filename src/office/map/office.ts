@@ -288,3 +288,7 @@ export const TUTOR_SPOTS: readonly TutorSpot[] = [
   { id: "meeting", x: 254, y: 346 },
   { id: "kitchen", x: 384, y: 342 },
 ];
+
+/** Where the orchestrator stands (autonomous plan AM7.8), always: the meeting room's
+ *  far end, by the table, Otto's whiteboard at the other. His feet. */
+export const ORCHESTRATOR_AT = { x: 352, y: 348 } as const;

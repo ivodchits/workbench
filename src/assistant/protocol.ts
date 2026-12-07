@@ -399,7 +399,18 @@ export type ClientMessage =
   | { type: "waiting.drop"; id: string }
   // ── autonomous mode (autonomous plan, AM1.1) ──
   /** Start a run on a project with your brief. */
-  | { type: "auto.start"; projectId: string; brief: string; stopWhenDone: boolean; settings?: Partial<RunSettings>; media?: StoredFile[] }
+  | {
+      type: "auto.start";
+      projectId: string;
+      brief: string;
+      stopWhenDone: boolean;
+      settings?: Partial<RunSettings>;
+      media?: StoredFile[];
+      /** As Duck's `start_autonomous` (AM7.8, the office's start): refused when the
+       *  project has a run on; the project's last run's settings under `settings`;
+       *  an empty brief is its unfinished work. */
+      carry?: boolean;
+    }
   /** Stop, Continue, Turn Off letting the steps finish (`finish`), or Turn Off now. */
   | { type: "auto.act"; runId: string; action: RunAction }
   /** Change a run's settings (the brain chip, ignore the limits, the workers). */

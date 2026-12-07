@@ -67,6 +67,8 @@ import {
   setSceneWriter,
   setWatching,
   isTutorProject,
+  liveRuns,
+  ORCHESTRATOR_ID,
   tutorById,
   tutorOfHover,
   tutorSession,
@@ -89,6 +91,9 @@ import { createChatter } from "./chatter";
 import { createChatterPanel } from "./chatterPanel";
 import { createStandupPanel } from "./standupPanel";
 import { createTutorOverlay } from "./tutor";
+import { createControlRoom } from "./controlRoom";
+import { orchestratorTip } from "./orchestrator";
+import { ORCHESTRATOR_NAME } from "./art/tutors";
 import type { RemoteTutor } from "../remote/tutor";
 import { phaseText } from "./describe";
 import type { GameDef } from "./games/game";
@@ -207,6 +212,7 @@ const link = connect(
     snapshot = state.snapshot;
     officeSnapshot(state.snapshot);
     tutors.update(state.snapshot);
+    control.update(state.snapshot);
     showRooms(roomsEl, state.snapshot.projects, roomOf, pickRoom);
     hireForm.update(state.snapshot);
     if (ask.id) ask.update(whoAt(ask.id));
@@ -245,6 +251,12 @@ const tutors = createTutorOverlay(document.querySelector<HTMLElement>("#tutor")!
     tutors.close();
     games.show(game);
   },
+});
+// The orchestrator's window (autonomous plan AM7.8): the control room over the office.
+const control = createControlRoom(document.querySelector<HTMLElement>("#control")!, link, {
+  name: ORCHESTRATOR_NAME,
+  isTutor: isTutorProject,
+  closed: () => loop.invalidate(),
 });
 const notes = createNotesPanel(document.querySelector<HTMLElement>("#notes")!, link, () => select(null));
 const duckChat = createDuckChat(document.querySelector<HTMLElement>("#duck")!, link, () => select(null), (turn) => {
@@ -396,6 +408,10 @@ addEventListener("keydown", (e) => {
     if (e.key === "Escape") tutors.close();
     return;
   }
+  if (control.open) {
+    if (e.key === "Escape") control.close();
+    return;
+  }
   if (e.key === "Escape" && ask.id) {
     openAsk(null);
     return;
@@ -433,14 +449,15 @@ let pointer: { x: number; y: number } | null = null;
 function showTip(): void {
   const duck = view.hover === DUCK_ID;
   const tutor = drag ? null : tutorById(tutorOfHover(view.hover) ?? "");
+  const orchestrator = !drag && tutorOfHover(view.hover) === ORCHESTRATOR_ID;
   const dog = view.hover === LUPA_ID && !drag && !ballDrag;
   const ball = view.hover === BALL_ID && !drag && !ballDrag;
-  const who = view.hover && pointer && !view.overlay && !duck && !tutor && !drag?.moved && view.hover !== ask.id ? whoAt(view.hover) : null;
+  const who = view.hover && pointer && !view.overlay && !duck && !tutor && !orchestrator && !drag?.moved && view.hover !== ask.id ? whoAt(view.hover) : null;
   const desk = !view.hover && !drag && hoverDesk !== null;
   const game = !view.hover && !drag ? hoverGame : null;
   const table = !view.hover && !drag && !game && hoverTable;
   const shelf = !view.hover && !drag && !game && !table && hoverShelf;
-  tip.hidden = !((who || duck || tutor || dog || ball || desk || game || table || shelf) && pointer && !view.overlay);
+  tip.hidden = !((who || duck || tutor || orchestrator || dog || ball || desk || game || table || shelf) && pointer && !view.overlay);
   if (tip.hidden || !pointer) return;
   const free = who && !who.instance && who.worker && workerFree(who.worker.id);
   const hint = free ? "drag onto a free desk: a new session" : hoverAsk ? "click the bubble to answer here" : null;
@@ -450,6 +467,8 @@ function showTip(): void {
       ? ["Duck", `${duckDoing()} · click to talk`]
       : tutor
         ? tutorTip(tutor)
+      : orchestrator
+        ? orchestratorTip(ORCHESTRATOR_NAME, liveRuns(), (id) => snapshot?.projects.find((p) => p.id === id)?.name ?? "a project")
       : dog
         ? lupaTip()
       : ball
@@ -618,7 +637,11 @@ canvas.addEventListener("click", (e) => {
   const desk = id ? null : freeDeskAt(...sceneAt(e));
   const game = id || desk !== null ? null : gameAt(...sceneAt(e));
   const tutor = tutorOfHover(id);
-  if (tutor) {
+  if (tutor === ORCHESTRATOR_ID) {
+    hoverAt(null);
+    select(null);
+    control.show();
+  } else if (tutor) {
     hoverAt(null);
     select(null);
     tutors.show(tutor);

@@ -9,7 +9,7 @@ import { DUCK_ANIMS, DUCK_H, DUCK_W, type DuckAnim, type DuckView } from "../art
 import type { BubbleTone, Overhead, TagGlyph } from "../art/labels";
 import type { OfficeMap, Point, Seat } from "../map/build";
 import type { TutorSpot } from "../map/office";
-import type { TutorAnim, TutorSprite } from "../art/tutors";
+import { ORCHESTRATOR_NAME, ORCHESTRATOR_SPRITE, type TutorAnim, type TutorSprite } from "../art/tutors";
 import { GUESTS, ROSTER, type Team, type Worker } from "../roster";
 import { createBall, createLupa, type Ball, type LupaEntity } from "./lupa";
 import { play, type Clip, type Playing } from "./anim";
@@ -107,6 +107,9 @@ export interface World {
   duck: DuckEntity;
   /** The tutors found, each at their spot. */
   tutors: TutorEntity[];
+  /** The orchestrator (autonomous plan AM7.8): drawn, hovered and animated as a tutor,
+   *  but always there, at the office's `orchestrator` spot. */
+  orchestrator: TutorEntity;
   /** By seat index. */
   screens: Screen[];
   contractors: Contractor[];
@@ -306,6 +309,7 @@ export function createWorld(office: OfficeMap, ms = 0): World {
     workers,
     duck,
     tutors: [],
+    orchestrator: orchestratorEntity(office, ms),
     screens,
     contractors: [],
     stepAt: ms,
@@ -318,6 +322,18 @@ export function createWorld(office: OfficeMap, ms = 0): World {
   };
 }
 
+/** The orchestrator's id, as a tutor's: no manifest's (those are lowercase). */
+export const ORCHESTRATOR_ID = "@orchestrator";
+
+function orchestratorEntity(office: OfficeMap, ms: number): TutorEntity {
+  const sprite = ORCHESTRATOR_SPRITE;
+  const { x, y } = office.orchestrator;
+  return { id: ORCHESTRATOR_ID, name: ORCHESTRATOR_NAME, sprite, spot: "orchestrator", x, y, anim: "idle", playing: play(tutorClip(sprite, "idle"), ms), bubble: null };
+}
+
+/** The tutors and the orchestrator: everyone standing at a spot. */
+export const standing = (world: World): TutorEntity[] => [...world.tutors, world.orchestrator];
+
 /** A tutor's id for hover and the view. */
 export const tutorHoverId = (id: string): string => `tutor:${id}`;
 
@@ -327,7 +343,7 @@ export const tutorOfHover = (hover: string | null | undefined): string | null =>
 /** The frontmost tutor whose sprite covers (x, y). */
 export function tutorAt(world: World, x: number, y: number): TutorEntity | undefined {
   let hit: TutorEntity | undefined;
-  for (const t of world.tutors) {
+  for (const t of standing(world)) {
     const { w, h } = t.sprite;
     if (x >= t.x - w / 2 && x < t.x + w / 2 && y >= t.y - h && y < t.y && (!hit || t.y >= hit.y)) hit = t;
   }

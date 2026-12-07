@@ -31,6 +31,7 @@ import { closeConsole, openConsole, resumeConsole } from "./consoles";
 import { answerHeadless, interruptHeadless, isHeadless } from "./headless";
 import { setActiveProject } from "./activeProject";
 import { openProjectFile } from "./editors";
+import { showAutoView } from "./autoMode";
 import { activatePanel } from "./dock";
 import { encodePaste } from "./composer";
 import { setQueued } from "./queue";
@@ -62,6 +63,10 @@ export function handleRemoteAction(action: RemoteAction): void {
   }
   if (action.type === "openFile") {
     openRemoteFile(action.projectId, action.path);
+    return;
+  }
+  if (action.type === "openControlRoom") {
+    openControlRoom(action.projectId);
     return;
   }
   if (action.type === "openMedia") {
@@ -504,6 +509,14 @@ export function openRemoteFile(projectId: string, path: string): boolean {
   const abs = `${p.rootPath.replace(/[\\/]+$/, "")}${sep}${path.split("/").join(sep)}`;
   setActiveProject(p.id);
   openProjectFile({ projectId: p.id, rootPath: p.rootPath, label: p.name }, { path: abs, preview: path.endsWith(".md") });
+  return true;
+}
+
+/** Shows a project's control room (AM7.8), the project made the active one. */
+export function openControlRoom(projectId: string): boolean {
+  if (!getRegistry().projects.some((x) => x.id === projectId)) return false;
+  setActiveProject(projectId);
+  showAutoView(projectId, true);
   return true;
 }
 

@@ -216,6 +216,24 @@ export const tellRun = defineTool({
 export const UNFINISHED_BRIEF =
   "Continue the project's unfinished work: the plans' unticked steps and the branches that never landed, oldest first, leaving alone whatever a session is on. Start new work only when nothing unfinished is left.";
 
+/** Start a run as Duck's `start_autonomous` and the office's picker do (AM7.2,
+ *  AM7.8): refused when the project has a run on; the project's last run's settings
+ *  (its own bookkeeping left out), else the defaults, under `over`; an empty brief is
+ *  the project's unfinished work. */
+export async function startCarried(
+  runs: Pick<RunStore, "live" | "runs" | "settings" | "start">,
+  projectId: string,
+  brief: string,
+  stopWhenDone: boolean,
+  over: Partial<RunSettings> = {},
+  media?: unknown[],
+): Promise<Run> {
+  if (runs.live(projectId)) throw new Error("That project has a run on already.");
+  const last = runs.runs(projectId)[0];
+  const settings: Partial<RunSettings> = { ...(last ? settingsPatch(runs.settings(last.id)) : {}), ...over };
+  return runs.start(projectId, brief.trim() || UNFINISHED_BRIEF, stopWhenDone, settings, media);
+}
+
 const BRAIN_WORD: Record<Brain, string> = { auto: "the API under the daily cap, then the subscription", api: "the API", subscription: "the subscription" };
 
 /** The project to start a run on: by name, on the machine named (else this one's
@@ -265,11 +283,9 @@ export const startAutonomous = defineTool({
     if (machine && !saidBy(ctx.request, machine)) throw new Error(`The user didn't name ${machine}: omit machine unless they did.`);
     if (brain && brain !== "auto" && !saidBy(ctx.request, brain === "api" ? "api" : "subscription"))
       throw new Error(`The user didn't ask for the ${brain === "api" ? "API" : "subscription"}: omit brain unless they did.`);
-    // The project's last run's settings (its own bookkeeping left out), else the defaults.
-    const last = runs.runs(p.id)[0];
-    const settings: Partial<RunSettings> = { ...(last && runs.settings ? settingsPatch(runs.settings(last.id)) : {}), ...(brain && { brain }) };
     const brief = tasks?.trim() || UNFINISHED_BRIEF;
-    const run = await runs.start(p.id, brief, stop_when_done ?? false, settings);
+    const settings = runs.settings;
+    const run = await startCarried({ live: runs.live, runs: runs.runs, settings: (id) => (settings ? settings(id) : {}) as RunSettings, start: runs.start }, p.id, brief, stop_when_done ?? false, brain ? { brain } : {});
     const s = runs.settings?.(run.id);
     return [
       `Started an autonomous run on ${p.name}${s?.home ? `, living on ${s.home.name}` : p.machine ? ` on ${p.machine}` : ""}.`,

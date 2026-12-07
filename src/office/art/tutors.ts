@@ -10,6 +10,7 @@
 
 import { FERNANDO_ANIMS, FERNANDO_H, FERNANDO_W, fernandoFrame } from "./fernando";
 import { OTTO_ANIMS, OTTO_COLOR, OTTO_H, OTTO_W, ottoFrame } from "./otto";
+import { ORCHESTRATOR_ANIMS, ORCHESTRATOR_COLOR, ORCHESTRATOR_H, ORCHESTRATOR_W, orchestratorFrame } from "./orchestrator";
 import { FRAME_H, FRAME_W, frame, type Anim, type Look } from "./characters";
 import { CLOTH, HAIR, PANTS, SHOES, SKIN } from "./palette";
 import { bitmap, draw, type Bitmap, type ColorMap, type Part } from "./pixels";
@@ -58,6 +59,25 @@ const otto: TutorSprite = {
   },
   frame: (anim, index) => ottoFrame(OTTO_ANIMS[anim][index % OTTO_ANIMS[anim].length].pose),
 };
+
+/** The orchestrator (autonomous plan AM7.8): drawn as a tutor is, but no manifest's
+ *  key names him; he's the office's own. */
+export const ORCHESTRATOR_SPRITE: TutorSprite = {
+  key: "orchestrator",
+  w: ORCHESTRATOR_W,
+  h: ORCHESTRATOR_H,
+  headroom: 1,
+  color: ORCHESTRATOR_COLOR,
+  ms: {
+    idle: ORCHESTRATOR_ANIMS.idle.map((f) => f.ms),
+    teach: ORCHESTRATOR_ANIMS.teach.map((f) => f.ms),
+    ask: ORCHESTRATOR_ANIMS.ask.map((f) => f.ms),
+  },
+  frame: (anim, index) => orchestratorFrame(ORCHESTRATOR_ANIMS[anim][index % ORCHESTRATOR_ANIMS[anim].length].pose),
+};
+
+/** His name tag. */
+export const ORCHESTRATOR_NAME = "Conrad";
 
 // ── The generic tutor ────────────────────────────────────────────────────────
 

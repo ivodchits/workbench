@@ -11,7 +11,8 @@
 // snapshot: each stands at their spot, and their project's sessions sit with them, not
 // at a desk.
 
-import type { RemoteInstance, RemoteSnapshot } from "../remote/protocol";
+import type { RemoteInstance, RemoteRun, RemoteSnapshot } from "../remote/protocol";
+import { orchestratorMood } from "./orchestrator";
 import type { RemoteTutor } from "../remote/tutor";
 import { tutorSprite } from "./art/tutors";
 import { buildOffice } from "./map/build";
@@ -19,7 +20,7 @@ import type { Link } from "./net";
 import { addToLog, addTutorLine, logEvents, type LogEntry } from "./log";
 import { ROSTER, TEAM_NAMES, type Team } from "./roster";
 import { debugClick, deskAt } from "./world/debug";
-import { BALL_ID, HEART_MS, LUPA_ID, createWorld, onDuck, placeTutors, setTutorAnim, tutorAt, tutorHoverId, tutorOfHover, workerAt as hit } from "./world/entities";
+import { BALL_ID, HEART_MS, LUPA_ID, ORCHESTRATOR_ID, createWorld, onDuck, placeTutors, setTutorAnim, tutorAt, tutorHoverId, tutorOfHover, workerAt as hit } from "./world/entities";
 import { grabBall, holdBall, lupaDoing, onBall, onLupa, petLupa, stepBall, stepLupa, throwBall } from "./world/lupa";
 import { SIM_STEP } from "./loop";
 import { ANYA_ID, isGuest } from "./roster";
@@ -38,7 +39,7 @@ import { callStandup, standupTable, type Reported } from "./world/standup";
 import type { StandupResult } from "../remote/standup";
 import type { Who } from "./describe";
 
-export { BALL_ID, LUPA_ID, OFFICE_H, OFFICE_W, tutorOfHover };
+export { BALL_ID, LUPA_ID, OFFICE_H, OFFICE_W, ORCHESTRATOR_ID, tutorOfHover };
 
 /** How long to gather changes to the sticky map before saving it. */
 const SAVE_AFTER = 1000;
@@ -132,7 +133,17 @@ function actOut(ms: number): void {
     setTutorAnim(t, anim, ms);
     t.bubble = bubble ? { text: bubble, tone: "needs" } : null;
   }
+  // The orchestrator (AM7.8) acts out the runs.
+  const o = world.orchestrator;
+  const mood = orchestratorMood(liveRuns());
+  if (o.anim !== mood.anim || (o.bubble?.text ?? null) !== mood.bubble) {
+    setTutorAnim(o, mood.anim, ms);
+    o.bubble = mood.bubble ? { text: mood.bubble, tone: "needs" } : null;
+  }
 }
+
+/** The desktop's live autonomous runs (AM7.8), newest first. */
+export const liveRuns = (): RemoteRun[] => latest?.runs ?? [];
 
 /** The snapshot as the desks see it: without the tutors' sessions. */
 function forDesks(snapshot: RemoteSnapshot): RemoteSnapshot {

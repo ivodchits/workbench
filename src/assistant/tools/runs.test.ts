@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { fakeRunBackend } from "../../autonomous/fakeBackend.test-util";
 import { createRunStore } from "../../autonomous/store";
 import { fakePort, project, toolCtx } from "../fakePort.test-util";
-import { RUN_TOOLS, runStatus, saidBy, startAutonomous, tellRun, UNFINISHED_BRIEF } from "./runs";
+import { RUN_TOOLS, runStatus, saidBy, startAutonomous, startCarried, tellRun, UNFINISHED_BRIEF } from "./runs";
 import { TOOLS } from "../toolset";
 
 async function setup() {
@@ -205,5 +205,27 @@ describe("start_autonomous (AM7.2)", () => {
     ctx.request = "run demiurge autonomously";
     await startAutonomous.run({ project: "demiurge" }, ctx);
     expect(store.live("d1")).toBeDefined();
+  });
+});
+
+describe("startCarried: the office's start (AM7.8)", () => {
+  it("starts on the last run's settings, an empty brief being the unfinished work", async () => {
+    const { store } = await setup();
+    const old = await store.start("p1", "Old work", true, { workers: 2, effort: "high" });
+    await store.act(old.id, "off");
+    const run = await startCarried(store, "p1", "  ", false);
+    expect(run).toMatchObject({ brief: UNFINISHED_BRIEF, stopWhenDone: false, state: "running" });
+    expect(store.settings(run.id)).toMatchObject({ workers: 2, effort: "high", usage: {}, standing: [] });
+    // With no run before: the defaults, and your words as the brief.
+    const fresh = await startCarried(store, "p2", " Fix the save bug ", true, { brain: "api" });
+    expect(fresh).toMatchObject({ brief: "Fix the save bug", stopWhenDone: true });
+    expect(store.settings(fresh.id)).toMatchObject({ brain: "api", workers: 3 });
+  });
+
+  it("refuses a project with a run on", async () => {
+    const { store } = await setup();
+    await store.start("p1", "Fix the save bug", false);
+    await expect(startCarried(store, "p1", "", false)).rejects.toThrow("has a run on already");
+    expect(store.runs("p1")).toHaveLength(1);
   });
 });

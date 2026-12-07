@@ -6,7 +6,7 @@ import { GUESTS, ROSTER, isGuest } from "../roster";
 import { frameAt } from "./anim";
 import { tutorSprite } from "../art/tutors";
 import { TUTOR_SPOTS } from "../map/office";
-import { assignSpots, createWorld, placeTutors, setAnim, setTutorAnim, tutorAt, workerAt } from "./entities";
+import { ORCHESTRATOR_ID, assignSpots, createWorld, placeTutors, setAnim, setTutorAnim, tutorAt, workerAt } from "./entities";
 
 const office = buildOffice();
 
@@ -124,5 +124,21 @@ describe("placing tutors", () => {
     expect(world.tutors[0].anim).toBe("teach");
     expect(placeTutors(world, office, [otto], 30)).toBe(true);
     expect(world.tutors.map((t) => t.id)).toEqual(["otto"]);
+  });
+});
+
+describe("the orchestrator (AM7.8)", () => {
+  it("stands in the meeting room from the start, hit as a tutor is, and stays when tutors change", () => {
+    const world = createWorld(office);
+    const o = world.orchestrator;
+    expect(o.id).toBe(ORCHESTRATOR_ID);
+    expect(o.sprite.key).toBe("orchestrator");
+    expect(office.rooms[Math.floor((o.y - 1) / 16)][Math.floor(o.x / 16)]).toBe("meeting");
+    expect(tutorAt(world, o.x, o.y - 5)?.id).toBe(ORCHESTRATOR_ID);
+    placeTutors(world, office, [{ id: "otto", name: "Otto", spot: "meeting", sprite: tutorSprite("otto") }], 0);
+    expect(world.orchestrator).toBe(o);
+    // Not on top of Otto.
+    const otto = world.tutors[0];
+    expect(Math.abs(otto.x - o.x)).toBeGreaterThan((otto.sprite.w + o.sprite.w) / 2);
   });
 });

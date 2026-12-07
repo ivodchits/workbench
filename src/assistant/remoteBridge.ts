@@ -141,11 +141,18 @@ const Message = z.discriminatedUnion("type", [
     attachments: z.array(id).max(MAX_ATTACHMENTS).optional(),
   }),
   z.object({ type: z.literal("auto.answer"), decisionId: id, answer: z.string().trim().min(1).max(TEXT_MAX) }),
-  z.object({ type: z.literal("auto.act"), runId: id, action: z.enum(["stop", "continue"]) }),
+  z.object({ type: z.literal("auto.act"), runId: id, action: z.enum(["stop", "continue", "finish", "off"]) }),
+  z.object({ type: z.literal("auto.begin"), projectId: id, brief: z.string().trim().max(TEXT_MAX), stopWhenDone: z.boolean() }),
   // A task's machine (AM6.6).
   z.object({ type: z.literal("auto.machines"), runId: id }),
   z.object({ type: z.literal("auto.move"), runId: id, taskId: id, machine: id.nullable() }),
 ]);
+
+/** What only the office may send, a page on this PC (AM7.8): starting a run and
+ *  turning one off stay off the phone, whose address may be public. */
+function officeOnly(m: RemoteDuckMessage): boolean {
+  return m.type === "auto.begin" || (m.type === "auto.act" && (m.action === "finish" || m.action === "off"));
+}
 
 /** What the office may not send: it's no host, and it uploads nothing. */
 const OFFICE_REFUSED = new Set<unknown>(["hello", "device.result", "reminder.action", "offline.sync", "attach.chunk"]);
@@ -189,6 +196,7 @@ export function parseRemote(
   const r = Message.safeParse(raw);
   if (!r.success) return typeof type === "string" ? `"${type}" can't be sent from the phone` : "not a Duck message";
   const m: RemoteDuckMessage = r.data;
+  if (officeOnly(m) && !office) return m.type === "auto.begin" ? "a run is started from the desktop or the office" : "a run is turned off from the desktop or the office";
   switch (m.type) {
     case "send": {
       const files = (m.attachments ?? []).map(file);
@@ -227,6 +235,8 @@ export function parseRemote(
         ...(files.length && { media: files.map((f) => ({ ...f!, path: f!.path! })) }),
       };
     }
+    case "auto.begin":
+      return { type: "auto.start", projectId: m.projectId, brief: m.brief, stopWhenDone: m.stopWhenDone, carry: true };
     default:
       return m;
   }

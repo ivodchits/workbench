@@ -79,15 +79,35 @@ describe("parseRemote", () => {
     expect(parseRemote({ type: "auto.move", runId: "r1", taskId: "t1", machine: "L" }, fix)).toEqual({ type: "auto.move", runId: "r1", taskId: "t1", machine: "L" });
     expect(parseRemote({ type: "auto.move", runId: "r1", taskId: "t1", machine: null }, fix)).toEqual({ type: "auto.move", runId: "r1", taskId: "t1", machine: null });
     expect(parseRemote({ type: "auto.move", runId: "r1", taskId: "t1" }, fix)).toMatch(/can't be sent from the phone/);
-    // Starting a run, its settings and turning it off stay on the desktop.
+    // Starting a run, its settings and turning it off stay on the desktop (and the
+    // office, AM7.8).
     for (const m of [
-      { type: "auto.act", runId: "r1", action: "off" },
-      { type: "auto.act", runId: "r1", action: "finish" },
       { type: "auto.start", projectId: "p1", brief: "x", stopWhenDone: true },
       { type: "auto.settings", runId: "r1", settings: { brain: "api" } },
       { type: "auto.history", runId: "r1" },
     ])
       expect(parseRemote(m, fix)).toMatch(/can't be sent from the phone/);
+    expect(parseRemote({ type: "auto.act", runId: "r1", action: "off" }, fix)).toMatch(/turned off from the desktop or the office/);
+    expect(parseRemote({ type: "auto.act", runId: "r1", action: "finish" }, fix)).toMatch(/turned off from the desktop or the office/);
+    expect(parseRemote({ type: "auto.begin", projectId: "p1", brief: "", stopWhenDone: false }, fix)).toMatch(/started from the desktop or the office/);
+  });
+
+  it("lets the office start a run and turn one off (AM7.8)", () => {
+    // A start is Duck's own, as `start_autonomous`: the last run's settings, an empty
+    // brief its unfinished work, refused with a run on (`carry`).
+    expect(parseRemote({ type: "auto.begin", projectId: "p1", brief: "  fix the tests ", stopWhenDone: true }, fix, undefined, true)).toEqual({
+      type: "auto.start",
+      projectId: "p1",
+      brief: "fix the tests",
+      stopWhenDone: true,
+      carry: true,
+    });
+    expect(parseRemote({ type: "auto.begin", projectId: "p1", brief: "", stopWhenDone: false }, fix, undefined, true)).toMatchObject({ type: "auto.start", brief: "", carry: true });
+    // Its settings and media can't come this way.
+    expect(parseRemote({ type: "auto.begin", projectId: "p1", brief: "x", stopWhenDone: false, settings: { brain: "api" } }, fix, undefined, true)).not.toHaveProperty("settings");
+    for (const action of ["off", "finish", "stop"] as const)
+      expect(parseRemote({ type: "auto.act", runId: "r1", action }, fix, undefined, true)).toEqual({ type: "auto.act", runId: "r1", action });
+    expect(parseRemote({ type: "auto.begin", projectId: "p1", stopWhenDone: false }, fix, undefined, true)).toMatch(/can't be sent/);
   });
 });
 

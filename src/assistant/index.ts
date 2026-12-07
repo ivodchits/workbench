@@ -208,6 +208,7 @@ import { createSkills, type Skill, type SkillsHost } from "./skills";
 import { allModes, isModeId, modeOf, ORCHESTRATOR_MODE, thinksOnSession } from "./modes";
 import { createOrchestrator } from "../autonomous/orchestrator";
 import { settingsPatch } from "../autonomous/settings";
+import { startCarried } from "./tools/runs";
 import { AUTONOMOUS_PURPOSE } from "../autonomous/pump";
 import { skillsList, skillWrite } from "../ipc/duckSkills";
 import { FLOOR } from "./trust/floor";
@@ -779,7 +780,13 @@ export function endpoint(
         return;
       }
       case "auto.start": {
-        await needRuns().start(msg.projectId, msg.brief, msg.stopWhenDone, settingsPatch(msg.settings), msg.media);
+        const r = needRuns();
+        if (!msg.carry) {
+          await r.start(msg.projectId, msg.brief, msg.stopWhenDone, settingsPatch(msg.settings), msg.media);
+          return;
+        }
+        // The office's start (AM7.8), as Duck's `start_autonomous`.
+        await startCarried(r, msg.projectId, msg.brief, msg.stopWhenDone, settingsPatch(msg.settings), msg.media);
         return;
       }
       case "auto.act":

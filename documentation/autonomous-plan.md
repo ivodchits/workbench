@@ -2502,6 +2502,90 @@ unless changed.
     - `diagnostics.md` written at Turn Off and from the button;
     - a problem looked into from it alone.
 
+
+### Step AM7.8 — The orchestrator in the office (added 2026-12-07)
+- **Goal:** The control room opens from the office: the orchestrator stands in the
+  meeting room, and clicking him opens it in a window over the office.
+- **Build:**
+  - **Him:** a character of his own (`art/orchestrator.ts`), standing in the meeting
+    room at all times, by the far end of the table (Otto has the whiteboard end). A
+    headset and a clipboard. He acts out the runs:
+    - no run, or every run stopped: standing about;
+    - a run working: directing (clipboard up, ticking it off, talking into the headset);
+    - a decision open in any run: the clipboard held up with a `?`, and the `?` bubble.
+    His tooltip says which, for how many runs.
+  - **The click:**
+    - no live run: a picker. Your projects (a tutor's left out), what the run should
+      do (empty: the project's unfinished work, as Duck's `start_autonomous`), and
+      "turn off when everything asked is done". Start starts it with the project's
+      last run's settings, else the defaults, and the window becomes its control room.
+    - a run is live: its control room, no picker. With more than one, a tab each.
+  - **The window** (`controlRoom.ts`), the desktop control room's run view: the
+    header (state, the brief's first line, model · effort · spent, Stop / Continue,
+    Turn off: finish or now), the now strip, Decide on the left (the cards, their
+    options and your own answer), the Feed on the right (posts, reply / overrule,
+    older pages) with the composer under it, and "open on the desktop", which
+    switches the app to that project's control room. Settings and past runs stay on
+    the desktop; the office uploads no files.
+  - **Over the bridge:** the window has its own Duck socket, as the phone's run screen
+    does (`auto.open`, `auto.posts`, `auto.say`, `auto.answer`, `auto.act`,
+    `auto.machines`). New, for the office only (a page on this PC; refused from a
+    phone): `auto.begin { projectId, brief, stopWhenDone }`, refused when the project
+    has a live run, and `auto.act` with `finish` and `off`. "Open on the desktop" is a
+    remote action, `openControlRoom { projectId }`.
+- **Done when:** in the office, clicking him with no run shows the picker, Start
+  starts a run that shows in his window and on the desktop, and a second click opens
+  it straight away; a decision makes him hold up the `?`, and it's answered from the
+  window.
+- **Built** (2026-12-07; live test owed: in the real app, with a real run):
+  - **Conrad** (`art/orchestrator.ts`, drawn as a tutor: `ORCHESTRATOR_SPRITE` in
+    `art/tutors.ts`, which no manifest's key names): 24×27 as Otto, a headset and a
+    clipboard, a navy waistcoat. Standing about: breathes, blinks, glances either way,
+    the clipboard at his side. Directing: the clipboard up, lines ticked off, a word
+    into the headset. A run needs you: the clipboard held up with a `?`, shaken, and
+    the `?` bubble. His accent is the pen's teal.
+  - **His spot:** `ORCHESTRATOR_AT` (352, 348), the far end of the meeting table
+    (Otto's at the whiteboard end), a foot in the walk grid as a tutor's. The world
+    has him as `world.orchestrator` from the start (`ORCHESTRATOR_ID` "@orchestrator",
+    which no manifest id can be); drawing, hovering and name tags take him with the
+    tutors (`standing`).
+  - **What he acts out** (`office/orchestrator.ts`, from the snapshot's `runs`): a
+    decision in any run, the `?`; a run not stopped, directing; else standing about.
+    His tooltip is a short line a run (the tooltip cuts long ones): "workbench ·
+    running · 1 to decide".
+  - **The window** (`office/controlRoom.ts`, `#control`):
+    - the picker: this machine's projects (another machine's left out, a tutor's
+      too, any with a run on), the latest committed first; what to do (empty: the
+      unfinished work); "turn off when everything asked is done"; Start. It shows the
+      run's room as soon as the snapshot has it, or says after 20 s that it didn't.
+    - the room, as the desktop's: the header (state, brief, model · effort · spent,
+      Stop / Continue, Turn off with its two choices, "open on the desktop"), the now
+      strip, Decide (the cards: options, the default marked, your own answer, who
+      waits and when the default applies) and the Feed (reply / overrule, earlier
+      pages, unread marks kept as the desktop's) with the composer. A tab each with
+      several runs, the one with decisions first. A run that goes off falls back to
+      another, else the picker, saying so.
+    - Its own Duck socket while open; a run's files are named, not opened (the office
+      sends no files); settings and past runs stay on the desktop.
+  - **Bridge:** `auto.begin { projectId, brief, stopWhenDone }` and `auto.act` with
+    `finish` / `off` are the office's only: a phone gets "a run is started (turned off)
+    from the desktop or the office". `auto.begin` becomes Duck's `auto.start` with
+    `carry`, which runs `startCarried` (`tools/runs.ts`, now shared with
+    `start_autonomous`): refused with a run on, the last run's settings, an empty
+    brief the unfinished work. "Open on the desktop" is the remote action
+    `openControlRoom { projectId }` (`openControlRoom` in `state/remoteActions.ts`:
+    the project made active, its control room shown).
+  - Checked in headless Edge against a fake Workbench with a fake Duck socket: the
+    tooltip with no run, the picker (two projects, the tutors' left out), Start →
+    `auto.begin` → the room with the run's task, a decision and the feed; closed, he
+    held up the `?`, and a click opened the room straight away; the decision
+    answered, a message sent, Stop and Continue, `openControlRoom` sent, Turn off →
+    the picker with "The run on workbench is off"; two runs → two tabs.
+  - Tests: `art/orchestrator.test.ts`, `office/orchestrator.test.ts` (mood, tooltip,
+    the picker's projects, which run opens), `entities.test.ts` (his place, hit as a
+    tutor, kept when tutors change), `remoteBridge.test.ts` (office-only frames),
+    `runs.test.ts` (`startCarried`).
+
 ---
 
 ## Progress
@@ -2534,3 +2618,4 @@ unless changed.
 - [x] AM7.5 The control room, polished (your notes from the first run; live test owed: each on screen in the dev build, a drawing reaching a worker)
 - [ ] AM7.6 Normal autonomy on Workbench, and 3.0.0
 - [x] AM7.7 Logging for diagnosis (added 2026-12-06, built before AM7.6; live test owed: the log in a real run, diagnostics.md at Turn Off and from the button, a problem looked into from it alone)
+- [x] AM7.8 The orchestrator in the office (added 2026-12-07; live test owed: in the real app with a real run, started from the picker)
