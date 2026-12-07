@@ -10,6 +10,13 @@
 // (`remote/spanish.ts`). Then the manifest's drill games (T3.2), each opening on the game
 // overlay from its deck in the tutor's repo (`games/drill/`), its best by it.
 //
+// Beside the menu, the classroom dashboard (`tutorDashboard.ts`, T1.4) from the tutor's
+// `dashboard`, asked each time the window opens and again when one of the tutor's sessions
+// ends; a recent lesson opens in a reader in the window. A tutor with `test` has the
+// Exercise panel over it (`exercise.ts`, T2.1). While the window is open it looks for an
+// answer sheet the lesson wrote (`sheet.ts`, T3.1), offered in the menu and over the
+// session; Hand in sends every answer to the tutor's session.
+//
 // A session started here opens right in the window, on the sidebar's session panel
 // (`panel.ts`): its transcript, a prompt box, interrupt and stop; ← goes back to the menu,
 // and the session goes on. Everything acts through the ordinary actions (`create`, then
@@ -31,6 +38,12 @@ import { createReview, reviewClient, runOn, type RunCommand } from "./review";
 import type { GameDef } from "./games/game";
 import { pageBests, type DrillBests } from "./games/drill/best";
 import { drillGame } from "./games/drill/drill";
+import { createDashboardView, createReader, readDashboard } from "./tutorDashboard";
+import { createExercisePanel } from "./exercise";
+import { createSheetView, draftKey, readSheet, SHEET_PATH, type Sheet } from "./sheet";
+
+/** How often an open window looks for an answer sheet. */
+const SHEET_POLL_MS = 5000;
 
 /** With no word from Workbench this long after asking for a session, say so. */
 const SLOW_MS = 8000;
@@ -203,23 +216,46 @@ function createTutorWindow(root: HTMLElement, link: Link, run: RunCommand, id: s
   const gameList = el("div", "games-list");
   const gamesRoot = el("section", "games");
   gamesRoot.append(el("h3", "", "Games"), gameList);
+  const sheetOpt = el("button", "option sheet-opt");
+  const side = el("div", "side");
+  side.append(options, msg, sections, gamesRoot);
+  const exercise = createExercisePanel({
+    tutor: id,
+    run,
+    open: (path) => {
+      const t = tutor();
+      return !!t && link.send({ type: "openFile", projectId: t.projectId, path });
+    },
+  });
+  const dash = createDashboardView({
+    review: () => openReview(),
+    read: (r) => {
+      showView("reader");
+      void reader.open(id, [r.date, r.title].filter(Boolean).join(" · "), r.path!);
+    },
+  });
+  const board = el("div", "board-side");
+  board.append(exercise.root, dash.root);
   const menu = el("div", "menu");
-  menu.append(options, msg, sections, gamesRoot);
+  menu.append(side, board);
+  const reader = createReader(link);
 
   // A session.
   const status = el("p", "status");
   const lessonRoot = el("section");
   lessonRoot.id = "lesson";
+  const sheetBar = el("button", "sheet-bar");
   const session = el("div", "session");
-  session.append(status, lessonRoot);
+  session.append(status, sheetBar, lessonRoot);
   const panel = createPanel(lessonRoot, link, () => toMenu(), name);
 
   const reviewRoot = el("section");
   const review = createReview(reviewRoot, reviewClient(id, run), () => toMenu());
 
+  const sheetView = createSheetView({ tutor: id, handIn });
   const box = el("div", "window");
-  box.append(head, menu, session, reviewRoot);
-  for (const b of [close, back, resume, carryOn, cards]) b.type = "button";
+  box.append(head, menu, session, reviewRoot, reader.root, sheetView.root);
+  for (const b of [close, back, resume, carryOn, cards, sheetOpt, sheetBar]) b.type = "button";
 
   let isOpen = false;
   let snap: RemoteSnapshot | null = null;
@@ -238,6 +274,13 @@ function createTutorWindow(root: HTMLElement, link: Link, run: RunCommand, id: s
   let pending: { requestId: string; at: number } | null = null;
   /** The session open in the window. */
   let openId: string | null = null;
+  /** The tutor's session going at the last snapshot: when it ends, the dashboard is asked again. */
+  let goingId: string | null = null;
+  /** The answer sheet in the repo, once read; `sheetText` is its file as read. */
+  let sheet: Sheet | null = null;
+  let sheetText = "";
+  let sheetError: string | null = null;
+  let sheetTimer: ReturnType<typeof setInterval> | null = null;
 
   function say(text: string, error = false): void {
     msg.textContent = text;
@@ -263,7 +306,12 @@ function createTutorWindow(root: HTMLElement, link: Link, run: RunCommand, id: s
       return { button, session: s };
     });
     cards.hidden = !(m.commands.due && m.commands.grade);
-    options.replaceChildren(resume, carryOn, ...starts.map((s) => s.button), cards);
+    options.replaceChildren(resume, carryOn, sheetOpt, ...starts.map((s) => s.button), cards);
+    exercise.root.hidden = !m.commands.test;
+    dash.root.hidden = !m.commands.dashboard;
+    board.hidden = !m.commands.test && !m.commands.dashboard;
+    box.classList.toggle("has-board", !board.hidden);
+    dash.canReview(!!(m.commands.due && m.commands.grade));
     extras = m.extras.flatMap((x) => (EXTRAS[x] ? [EXTRAS[x](link, name, (l) => ((level = l), paintHead()))] : []));
     sections.replaceChildren(...extras.map((x) => x.root));
     if (isOpen) for (const x of extras) x.opened();
@@ -315,6 +363,7 @@ function createTutorWindow(root: HTMLElement, link: Link, run: RunCommand, id: s
     if (going) resume.replaceChildren(el("b", "", "↩ Back to your lesson"), el("span", "", `${titleOf(going)} · ${phaseText(going)}`));
     carryOn.hidden = !left || !!going;
     if (left) carryOn.replaceChildren(el("b", "", `↪ Carry on: ${left.session.label}`), el("span", "", left.label));
+    paintSheet();
     for (const s of starts) s.button.disabled = !t || !!pending;
     carryOn.disabled = !t || !!pending;
     cards.disabled = !t;
@@ -322,14 +371,82 @@ function createTutorWindow(root: HTMLElement, link: Link, run: RunCommand, id: s
     if (!t) say(`${name()} isn't in the office any more: their project's .workbench/tutor.json is gone or can't be used.`, true);
   }
 
-  /** Asks the tutor's `dashboard` where you left off, if they have one. */
+  /** Asks the tutor's `dashboard`, if they have one: the classroom dashboard, where you
+   *  left off and the exercise in hand. */
   async function askDashboard(): Promise<void> {
     const t = tutor();
     if (!t?.manifest.commands.dashboard) return;
+    dash.loading();
     const a = await run(id, "dashboard", {});
     const now = tutor();
     left = a.ok && now ? resumeOf(a.value, now.manifest) : null;
+    if (a.ok) {
+      const d = readDashboard(a.value);
+      dash.show(d);
+      exercise.set(d.exercise);
+    } else dash.failed(a.error);
     if (isOpen && !menu.hidden) paintMenu();
+  }
+
+  /** The sheet's line in the menu and its bar over the session. */
+  function paintSheet(): void {
+    sheetOpt.hidden = !sheet && !sheetError;
+    sheetOpt.disabled = !sheet;
+    if (sheet) sheetOpt.replaceChildren(el("b", "", `📝 Answer sheet: ${sheet.title}`), el("span", "", `${sheet.tasks.length} task${sheet.tasks.length === 1 ? "" : "s"} from ${name()}`));
+    else if (sheetError) sheetOpt.replaceChildren(el("b", "", "📝 An answer sheet that can't be shown"), el("span", "", sheetError));
+    sheetBar.hidden = !sheet;
+    if (sheet) sheetBar.textContent = `📝 ${name()} handed you a sheet: ${sheet.title}. Open it`;
+  }
+
+  /** The sheet handed in last, as its file read: kept hidden until the file changes. */
+  const handedKey = `wb-office-sheet-handed:${id}`;
+  const handed = (): string => {
+    try {
+      return localStorage.getItem(handedKey) ?? "";
+    } catch {
+      return "";
+    }
+  };
+
+  /** Reads the answer sheet, if the lesson wrote one. */
+  async function askSheet(): Promise<void> {
+    if (!tutor()) return;
+    const a = await link.tutorFile({ tutor: id, path: SHEET_PATH });
+    if (!a) return;
+    const text = a.status === "ok" ? a.text : "";
+    if (a.status === "ok" && text === sheetText && (sheet || sheetError)) return;
+    sheetText = text;
+    sheet = null;
+    sheetError = null;
+    if (a.status === "error") sheetError = a.message;
+    else if (a.status === "ok" && text !== handed()) {
+      const r = readSheet(text);
+      if (r.ok) sheet = r.sheet;
+      else sheetError = r.error;
+    }
+    if (sheet) sheetView.show(sheet);
+    // Showing a sheet that's gone: back to the menu.
+    if (!sheet && !sheetView.root.hidden) toMenu();
+    paintSheet();
+  }
+
+  /** Hand in: every answer, as one prompt to the tutor's session going, or a new one. */
+  function handIn(s: Sheet, text: string): boolean {
+    const going = hooks.current(id);
+    if (going) {
+      if (!link.send({ type: "prompt", instanceId: going.id, text })) return false;
+      openId = going.id;
+      showView("session");
+    } else if (!startWith(text)) return false;
+    try {
+      localStorage.setItem(handedKey, sheetText);
+      localStorage.removeItem(draftKey(id, s.id));
+    } catch {
+      // Then the sheet shows again until the lesson deletes it.
+    }
+    sheet = null;
+    paintSheet();
+    return true;
   }
 
   function paintSession(): void {
@@ -342,13 +459,15 @@ function createTutorWindow(root: HTMLElement, link: Link, run: RunCommand, id: s
     status.hidden = !status.textContent;
   }
 
-  function showView(which: "menu" | "session" | "review"): void {
+  function showView(which: "menu" | "session" | "review" | "reader" | "sheet"): void {
     menu.hidden = which !== "menu";
     session.hidden = which !== "session";
     reviewRoot.hidden = which !== "review";
+    reader.root.hidden = which !== "reader";
+    sheetView.root.hidden = which !== "sheet";
     back.hidden = which === "menu";
     if (which !== "review") review.stop();
-    root.classList.toggle("in-session", which === "session");
+    root.classList.toggle("in-session", which === "session" || which === "reader" || which === "sheet");
     if (which === "menu") {
       panel.show(null);
       paintMenu();
@@ -364,10 +483,15 @@ function createTutorWindow(root: HTMLElement, link: Link, run: RunCommand, id: s
   }
 
   function start(s: TutorSession): void {
+    startWith(s.prompt);
+  }
+
+  /** Starts a session in the tutor's project with `prompt` (none for null). */
+  function startWith(prompt: string | null): boolean {
     const t = tutor();
-    if (!t) return paintMenu();
+    if (!t) return (paintMenu(), false);
     const requestId = newRequestId();
-    if (!link.send({ type: "create", requestId, projectId: t.projectId, ...(s.prompt !== null && { text: s.prompt }) })) return say("Not connected to Workbench.", true);
+    if (!link.send({ type: "create", requestId, projectId: t.projectId, ...(prompt !== null && { text: prompt }) })) return (say("Not connected to Workbench.", true), false);
     say("");
     pending = { requestId, at: Date.now() };
     openId = null;
@@ -375,6 +499,7 @@ function createTutorWindow(root: HTMLElement, link: Link, run: RunCommand, id: s
     showView("session");
     // Says so if Workbench is slow to answer.
     setTimeout(() => isOpen && pending?.requestId === requestId && paintSession(), SLOW_MS + 100);
+    return true;
   }
 
   /** How the request is getting on: once it has its session, that opens. */
@@ -393,10 +518,11 @@ function createTutorWindow(root: HTMLElement, link: Link, run: RunCommand, id: s
     }
   }
 
-  cards.onclick = () => {
+  function openReview(): void {
     showView("review");
     review.start();
-  };
+  }
+  cards.onclick = openReview;
   resume.onclick = () => {
     const going = hooks.current(id);
     if (!going) return paintMenu();
@@ -404,6 +530,7 @@ function createTutorWindow(root: HTMLElement, link: Link, run: RunCommand, id: s
     showView("session");
   };
   carryOn.onclick = () => left && start(left.session);
+  sheetOpt.onclick = sheetBar.onclick = () => sheet && showView("sheet");
   back.onclick = toMenu;
   close.onclick = closeAll;
 
@@ -417,15 +544,24 @@ function createTutorWindow(root: HTMLElement, link: Link, run: RunCommand, id: s
       showView(pending || openId ? "session" : "menu");
       for (const x of extras) x.opened();
       void askDashboard();
+      void askSheet();
+      if (sheetTimer === null) sheetTimer = setInterval(() => void askSheet(), SHEET_POLL_MS);
     },
     hide() {
       isOpen = false;
       panel.show(null);
       review.stop();
+      if (sheetTimer !== null) clearInterval(sheetTimer);
+      sheetTimer = null;
     },
     update(s) {
       snap = s;
+      // One of the tutor's sessions ended: the dashboard has news.
+      const going = hooks.current(id)?.id ?? null;
+      const ended = goingId !== null && going === null;
+      goingId = going;
       if (!isOpen) return;
+      if (ended) void askDashboard();
       follow();
       if (!session.hidden) paintSession();
       else if (!menu.hidden) paintMenu();

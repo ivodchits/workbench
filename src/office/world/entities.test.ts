@@ -109,7 +109,7 @@ describe("placing tutors", () => {
     expect(placeTutors(world, office, [fernando, otto], 0)).toBe(true);
     expect(world.tutors.map((t) => [t.id, t.spot, t.sprite.key])).toEqual([
       ["fernando", "lounge", "fernando"],
-      ["otto", "kitchen", "tutor"],
+      ["otto", "kitchen", "otto"],
     ]);
     const o = world.tutors[1];
     expect(tutorAt(world, o.x, o.y - 5)?.id).toBe("otto");

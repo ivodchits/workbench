@@ -19,6 +19,13 @@
 //! manifest's, checked by [`deck_path_ok`] and read only from inside the project, at
 //! most [`DECK_MAX`]. The answer is `{status: "ok", deck}` (the deck's JSON, for the
 //! page to check) or `{status: "error", message}`.
+//!
+//! `POST /office/api/tutor/file` `{ tutor, path }` reads a text file from the tutor's
+//! project for the classroom window (tutors plan T1.4, T2.1, T3.1): a Markdown file (a
+//! recent lesson, an exercise's README) or the lesson's answer sheet ([`SHEET`]). The
+//! path is checked by [`file_path_ok`] and read only from inside the project, at most
+//! [`FILE_MAX`]. The answer is `{status: "ok", text}`, `{status: "none"}` when there's
+//! no such file, or `{status: "error", message}`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -56,6 +63,10 @@ const OUTPUT_MAX: usize = 1024 * 1024;
 const STDERR_KEPT: u64 = 2048;
 /// The largest drill deck read.
 const DECK_MAX: u64 = 256 * 1024;
+/// The largest file read for the classroom window.
+const FILE_MAX: u64 = 512 * 1024;
+/// The answer sheet a lesson hands out (tutors plan T3.1).
+const SHEET: &str = ".workbench/sheet.json";
 /// Grades this far apart are separate sittings, each with its own log line.
 const SITTING_GAP: Duration = Duration::from_secs(30 * 60);
 
@@ -120,25 +131,84 @@ fn deck_path_ok(p: &str) -> bool {
         })
 }
 
+/// A file the classroom window may read: a Markdown file anywhere in the project but
+/// `.git` (same parts as a deck's path, at most 200 long), or the answer sheet.
+fn file_path_ok(p: &str) -> bool {
+    if p == SHEET {
+        return true;
+    }
+    (4..=200).contains(&p.len())
+        && p.ends_with(".md")
+        && p.split('/').all(|part| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && !part.eq_ignore_ascii_case(".git")
+                && part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+        })
+}
+
+/// Why a file in a tutor's project couldn't be read.
+#[derive(Debug, PartialEq)]
+enum ReadError {
+    /// There's no such file.
+    None,
+    Other(String),
+}
+
+/// The bytes of `path` in `tutor`'s project, at most `max`. A link out of the project
+/// isn't followed.
+fn read_in_project(tutor: &Tutor, path: &str, max: u64) -> Result<Vec<u8>, ReadError> {
+    let root = std::fs::canonicalize(&tutor.root).map_err(|e| ReadError::Other(format!("can't find {}'s project: {e}", tutor.name)))?;
+    let file = std::fs::canonicalize(root.join(path)).map_err(|_| ReadError::None)?;
+    if !file.starts_with(&root) {
+        return Err(ReadError::Other(format!("{path} isn't in {}'s project", tutor.name)));
+    }
+    let f = std::fs::File::open(&file).map_err(|e| ReadError::Other(format!("can't open {path}: {e}")))?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(f, max + 1), &mut bytes).map_err(|e| ReadError::Other(format!("can't read {path}: {e}")))?;
+    if bytes.len() as u64 > max {
+        return Err(ReadError::Other(format!("{path} is over {} KiB", max / 1024)));
+    }
+    Ok(bytes)
+}
+
 /// Game `game`'s deck from `tutor`'s project: its JSON, or why not.
 fn read_deck(tutor: &Tutor, game: &str) -> Result<Value, String> {
     let path = tutor.games.get(game).ok_or_else(|| format!("{} has no game {game:?}", tutor.name))?;
     if !deck_path_ok(path) {
         return Err(format!("the deck path {path:?} isn't one the office reads"));
     }
-    let root = std::fs::canonicalize(&tutor.root).map_err(|e| format!("can't find {}'s project: {e}", tutor.name))?;
-    let file = std::fs::canonicalize(root.join(path)).map_err(|_| format!("there's no deck at {path}"))?;
-    // A link out of the project isn't followed.
-    if !file.starts_with(&root) {
-        return Err(format!("{path} isn't in {}'s project", tutor.name));
-    }
-    let f = std::fs::File::open(&file).map_err(|e| format!("can't open {path}: {e}"))?;
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(f, DECK_MAX + 1), &mut bytes).map_err(|e| format!("can't read {path}: {e}"))?;
-    if bytes.len() as u64 > DECK_MAX {
-        return Err(format!("{path} is over {} KiB", DECK_MAX / 1024));
-    }
+    let bytes = read_in_project(tutor, path, DECK_MAX).map_err(|e| match e {
+        ReadError::None => format!("there's no deck at {path}"),
+        ReadError::Other(m) => m,
+    })?;
     serde_json::from_slice(&bytes).map_err(|e| format!("{path} isn't JSON ({e})"))
+}
+
+#[derive(Deserialize)]
+struct FileRequest {
+    tutor: String,
+    path: String,
+}
+
+/// The answer to a file request's `body`, the projects being at `roots`.
+fn file_answer(roots: &[PathBuf], body: &[u8]) -> Result<Value, StatusCode> {
+    if body.len() > REQUEST_MAX {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let req = serde_json::from_slice::<FileRequest>(body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let Some(tutor) = find_tutor(roots, &req.tutor) else {
+        return Ok(error(format!("no tutor {:?}", req.tutor)));
+    };
+    if !file_path_ok(&req.path) {
+        return Ok(error(format!("{:?} isn't a file the office reads", req.path)));
+    }
+    Ok(match read_in_project(&tutor, &req.path, FILE_MAX) {
+        Ok(bytes) => json!({ "status": "ok", "text": String::from_utf8_lossy(&bytes) }),
+        Err(ReadError::None) => json!({ "status": "none" }),
+        Err(ReadError::Other(message)) => error(message),
+    })
 }
 
 #[derive(Deserialize)]
@@ -461,6 +531,19 @@ pub(super) async fn deck(State(state): State<Arc<RemoteState>>, headers: HeaderM
     }
 }
 
+/// `POST /office/api/tutor/file`.
+pub(super) async fn file(State(state): State<Arc<RemoteState>>, headers: HeaderMap, body: Bytes) -> Response {
+    if !state.office.valid(bearer(&headers).as_deref()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let roots = local_roots(&state);
+    match tokio::task::spawn_blocking(move || file_answer(&roots, &body)).await {
+        Ok(Ok(answer)) => ([(header::CACHE_CONTROL, "no-store")], Json(answer)).into_response(),
+        Ok(Err(status)) => status.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
 /// The answer to a request's `body`, the projects being at `roots`.
 async fn respond(tutors: &Arc<Tutors>, roots: &[PathBuf], body: &[u8]) -> Response {
     if body.len() > REQUEST_MAX {
@@ -719,6 +802,39 @@ mod tests {
         assert!(why("otto", "gender").contains("no tutor"));
         assert_eq!(deck_answer(&roots, b"not json"), Err(StatusCode::BAD_REQUEST));
         assert_eq!(deck_answer(&roots, "x".repeat(REQUEST_MAX + 1).as_bytes()), Err(StatusCode::PAYLOAD_TOO_LARGE));
+    }
+
+    #[test]
+    fn file_paths_are_markdown_or_the_sheet() {
+        for ok in ["lessons/2026/07-27.md", "exercises/0001-x/README.md", "notes.md", ".workbench/sheet.json"] {
+            assert!(file_path_ok(ok), "{ok}");
+        }
+        for bad in ["../x.md", "lessons/../../x.md", "/etc/x.md", "C:/x.md", "a\\x.md", "x.txt", "state/srs.json", ".git/x.md", "a/.GIT/x.md", "", ".md", ".workbench/other.json"] {
+            assert!(!file_path_ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn files_are_read_from_the_project_only() {
+        let p = project("fernando", "Fernando");
+        let outside = project("otto", "Otto");
+        std::fs::write(outside.root.join("secret.md"), "secret").unwrap();
+        std::fs::create_dir_all(p.root.join("lessons")).unwrap();
+        std::fs::write(p.root.join("lessons/a.md"), "# Lección ñ").unwrap();
+        std::fs::write(p.root.join("lessons/big.md"), "a".repeat(FILE_MAX as usize + 1)).unwrap();
+        std::fs::write(p.root.join(SHEET), r#"{"id":"s1"}"#).unwrap();
+        let roots = vec![p.root.clone()];
+        let ask = |tutor: &str, path: &str| file_answer(&roots, json!({ "tutor": tutor, "path": path }).to_string().as_bytes()).unwrap();
+        let ok = ask("fernando", "lessons/a.md");
+        assert_eq!(ok, json!({ "status": "ok", "text": "# Lección ñ" }));
+        assert_eq!(ask("fernando", SHEET)["text"], r#"{"id":"s1"}"#);
+        assert_eq!(ask("fernando", "lessons/gone.md"), json!({ "status": "none" }));
+        assert!(ask("fernando", "lessons/big.md")["message"].as_str().unwrap().contains("KiB"));
+        let escape = format!("../{}/secret.md", outside.root.file_name().unwrap().to_str().unwrap());
+        assert!(ask("fernando", &escape)["message"].as_str().unwrap().contains("isn't a file the office reads"));
+        assert!(ask("fernando", ".workbench/tutor.json")["message"].as_str().unwrap().contains("isn't a file"));
+        assert!(ask("nope", "lessons/a.md")["message"].as_str().unwrap().contains("no tutor"));
+        assert_eq!(file_answer(&roots, b"{}"), Err(StatusCode::BAD_REQUEST));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

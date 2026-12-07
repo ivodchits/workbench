@@ -865,6 +865,8 @@ body.below #side {
   inset: 0;
   display: grid;
   place-items: center;
+  /* One full-size area, so the window's heights in % are of the overlay. */
+  grid-template: 100% / 100%;
   background: rgb(10 9 14 / 0.72);
   z-index: 3;
 }
@@ -1217,6 +1219,403 @@ body.below #side {
 
 #tutor .review .stop button {
   color: var(--muted);
+}
+
+/* The classroom dashboard (tutorDashboard.ts, T1.4) and the Exercise panel (exercise.ts,
+   T2.1), beside the menu: the window widens for them, and stacks them on a narrow screen. */
+#tutor .window.has-board {
+  width: min(900px, calc(100% - 32px));
+}
+
+#tutor .has-board .menu {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) 1fr;
+  align-items: start;
+  gap: 14px;
+}
+
+@media (max-width: 720px) {
+  #tutor .has-board .menu {
+    grid-template-columns: 1fr;
+  }
+}
+
+#tutor .side,
+#tutor .board-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+#tutor :is(.board, .exercise, .reader, .sheet) h3 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text);
+}
+
+#tutor :is(.board, .exercise) h4 {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: normal;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+#tutor :is(.board, .exercise, .reader, .sheet) .muted {
+  color: var(--muted);
+}
+
+#tutor :is(.board, .exercise, .reader, .sheet) .error {
+  color: var(--needs);
+}
+
+#tutor .board {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+#tutor .board p {
+  margin: 0;
+}
+
+#tutor .board .today {
+  padding: 10px 12px;
+  background: var(--night);
+  border: 1px solid var(--rim);
+  border-left: 3px solid var(--tutor);
+  border-radius: 4px;
+}
+
+#tutor .board .today .when {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#tutor .board .today .when.stale {
+  color: var(--duck);
+}
+
+#tutor .board .today .summary {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+#tutor .board .counters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#tutor .board .counter {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 84px;
+  padding: 6px 10px;
+  border: 1px solid var(--rim);
+  border-radius: 4px;
+  text-align: left;
+}
+
+#tutor .board .counter b {
+  font-size: 18px;
+  color: var(--text);
+}
+
+#tutor .board .counter span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+#tutor .board .counter.action {
+  border-color: var(--tutor);
+}
+
+#tutor .board .counter.action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+#tutor .board .tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* A unit: done is filled, current fills as it goes (`--done`), to do is an outline. */
+#tutor .board .tile {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--rim);
+  border-radius: 3px;
+  font-size: 10px;
+  color: var(--muted);
+  cursor: default;
+}
+
+#tutor .board .tile.done {
+  background: color-mix(in srgb, var(--done) 55%, transparent);
+  border-color: var(--done);
+  color: var(--text);
+}
+
+#tutor .board .tile.current {
+  background: linear-gradient(to top, color-mix(in srgb, var(--tutor) 70%, transparent) var(--done, 0%), transparent var(--done, 0%));
+  border: 2px solid var(--tutor);
+  color: var(--text);
+  font-weight: bold;
+}
+
+#tutor .board .units .now {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+#tutor .board .list ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+}
+
+#tutor .board .forecast .bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 36px;
+}
+
+#tutor .board .forecast .bar {
+  flex: 1;
+  background: color-mix(in srgb, var(--tutor) 60%, transparent);
+  border-radius: 1px 1px 0 0;
+}
+
+#tutor .board .recent {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+#tutor .board .recent .lesson {
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  text-decoration: underline dotted var(--muted);
+  text-underline-offset: 3px;
+}
+
+#tutor .board .recent .lesson:hover {
+  color: color-mix(in srgb, var(--tutor) 75%, #fff);
+}
+
+/* The Exercise panel (T2.1). */
+#tutor .exercise {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--night);
+  border: 1px solid var(--rim);
+  border-left: 3px solid var(--tutor);
+  border-radius: 4px;
+}
+
+#tutor .exercise p {
+  margin: 0;
+}
+
+#tutor .exercise .name {
+  font-family: var(--mono);
+}
+
+#tutor .exercise .buttons {
+  display: flex;
+  gap: 8px;
+}
+
+#tutor .exercise .run {
+  border-color: var(--tutor);
+}
+
+#tutor .exercise button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+#tutor .exercise .summary.pass {
+  color: var(--done);
+}
+
+#tutor .exercise .summary.fail {
+  color: var(--needs);
+}
+
+#tutor .exercise .tests {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+#tutor .exercise .tests li {
+  padding: 2px 0;
+}
+
+#tutor .exercise .tests .mark {
+  display: inline-block;
+  width: 1.4em;
+}
+
+#tutor .exercise .tests .pass .mark {
+  color: var(--done);
+}
+
+#tutor .exercise .tests .fail .mark {
+  color: var(--needs);
+}
+
+#tutor .exercise pre {
+  margin: 4px 0 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 6px 8px;
+  background: #0f0d14;
+  border: 1px solid var(--rim);
+  border-radius: 3px;
+  font: 11px/1.4 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* A recent lesson, read in the window. */
+#tutor .reader {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+#tutor .reader .preview {
+  padding: 4px 2px;
+}
+
+/* An answer sheet (sheet.ts, T3.1): offered in the menu and over the session. */
+#tutor .option.sheet-opt {
+  border-color: var(--duck);
+}
+
+#tutor .sheet-bar {
+  padding: 6px 10px;
+  border-color: var(--duck);
+  color: var(--duck);
+  text-align: left;
+}
+
+#tutor .sheet {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#tutor .sheet .tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+#tutor .sheet .task {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--rim);
+  border-radius: 4px;
+}
+
+#tutor .sheet legend {
+  display: flex;
+  gap: 6px;
+  padding: 0 4px;
+}
+
+#tutor .sheet legend .kind {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+#tutor .sheet .prompt {
+  margin: 0 0 6px;
+  white-space: pre-wrap;
+}
+
+#tutor .sheet .fix .prompt,
+#tutor .sheet .fix textarea {
+  font-family: var(--mono);
+}
+
+#tutor .sheet textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  background: var(--night);
+  color: var(--text);
+  border: 1px solid var(--rim);
+  border-radius: 3px;
+  font: inherit;
+  resize: vertical;
+}
+
+#tutor .sheet textarea:focus {
+  outline: 1px solid var(--tutor);
+}
+
+#tutor .sheet .choice {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  padding: 2px 0;
+  cursor: pointer;
+}
+
+#tutor .sheet .foot {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  background: var(--panel);
+}
+
+#tutor .sheet .count {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#tutor .sheet .hand {
+  border-color: var(--tutor);
+  color: color-mix(in srgb, var(--tutor) 75%, #fff);
+}
+
+#tutor .sheet .msg {
+  margin: 0;
+}
+
+#tutor .sheet .msg:empty {
+  display: none;
 }
 
 /* The session panel's own close: the window's header has ✕ and ←. */

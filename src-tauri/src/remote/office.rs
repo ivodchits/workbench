@@ -251,6 +251,7 @@ fn router(state: Arc<RemoteState>, port: u16) -> Router {
         .route("/office/api/spanish", post(spanish::ask))
         .route("/office/api/tutor/run", post(tutor::run))
         .route("/office/api/tutor/deck", post(tutor::deck))
+        .route("/office/api/tutor/file", post(tutor::file))
         .route("/office/api/notes", get(notes::counts))
         .route("/office/api/notes/list", get(notes::list))
         .route("/office/api/notes/read", get(notes::read))

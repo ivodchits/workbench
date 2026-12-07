@@ -1,5 +1,6 @@
 // The tutors' sprites (tutors plan T1.2): a manifest names its tutor's look by key, and
-// this is where the keys are. `fernando` is Fernando's own art (`fernando.ts`); a key
+// this is where the keys are. `fernando` is Fernando's own art (`fernando.ts`), `otto`
+// Otto's (`otto.ts`, T2.1); a key
 // not here is drawn as the generic tutor: a worker's body (`characters.ts`) in a
 // teacher's clothes, a book in one hand and a pointer in the other.
 //
@@ -8,6 +9,7 @@
 // you (`ask`).
 
 import { FERNANDO_ANIMS, FERNANDO_H, FERNANDO_W, fernandoFrame } from "./fernando";
+import { OTTO_ANIMS, OTTO_COLOR, OTTO_H, OTTO_W, ottoFrame } from "./otto";
 import { FRAME_H, FRAME_W, frame, type Anim, type Look } from "./characters";
 import { CLOTH, HAIR, PANTS, SHOES, SKIN } from "./palette";
 import { bitmap, draw, type Bitmap, type ColorMap, type Part } from "./pixels";
@@ -41,6 +43,20 @@ const fernando: TutorSprite = {
     ask: FERNANDO_ANIMS.ask.map((f) => f.ms),
   },
   frame: (anim, index) => fernandoFrame(FERNANDO_ANIMS[anim][index % FERNANDO_ANIMS[anim].length].pose),
+};
+
+const otto: TutorSprite = {
+  key: "otto",
+  w: OTTO_W,
+  h: OTTO_H,
+  headroom: 1,
+  color: OTTO_COLOR,
+  ms: {
+    idle: OTTO_ANIMS.idle.map((f) => f.ms),
+    teach: OTTO_ANIMS.teach.map((f) => f.ms),
+    ask: OTTO_ANIMS.ask.map((f) => f.ms),
+  },
+  frame: (anim, index) => ottoFrame(OTTO_ANIMS[anim][index % OTTO_ANIMS[anim].length].pose),
 };
 
 // ── The generic tutor ────────────────────────────────────────────────────────
@@ -149,7 +165,7 @@ const generic: TutorSprite = {
   frame: (anim, index) => genericFrame(GENERIC_ANIMS[anim][index % GENERIC_ANIMS[anim].length].pose),
 };
 
-const SPRITES: ReadonlyMap<string, TutorSprite> = new Map([fernando, generic].map((s) => [s.key, s]));
+const SPRITES: ReadonlyMap<string, TutorSprite> = new Map([fernando, otto, generic].map((s) => [s.key, s]));
 
 /** The sprite a manifest's key names; an unknown key is the generic tutor. */
 export const tutorSprite = (key: string): TutorSprite => SPRITES.get(key) ?? generic;

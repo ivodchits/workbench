@@ -242,6 +242,28 @@ Spanish's routine writes it; a stale one is worth showing as such) and a top-lev
 - **Done when:** Fernando's window shows today's directive, 48+ due, Topics 0001–0004 done and 0005
   current, the handwriting list, and opens the 07-27 lesson; a dashboard with missing sections still
   renders.
+- **Built** (2026-12-06, live test owed):
+  - `src/office/tutorDashboard.ts`: `readDashboard` reads the plan's shape leniently (each section
+    optional, a broken entry left out, a `recent` path kept only if it's `.md`); the view beside the
+    menu: the today card (its mode and age; a directive over 3 days old is shown stale, e.g.
+    "written 2026-08-07, 121 days ago"), counters (a `review` one opens card review), the unit tiles
+    (done filled, current filling with its progress, to do outlined; the current one's line under
+    them), the lists, a 14-day forecast of cards due, and the recent lessons, each opening in a
+    reader in the window (rendered as the notes' preview, `renderMarkdown`).
+  - The window widens to two columns when the tutor has `dashboard` or `test` (stacked on a narrow
+    screen); it asks `dashboard` when it opens and again when one of the tutor's sessions ends.
+  - **The file channel** didn't exist for the office, so: `POST /office/api/tutor/file { tutor,
+    path }` (`remote/office/tutor.rs`) reads a `.md` file anywhere in the project but `.git`, or
+    `.workbench/sheet.json` (T3.1), from inside the project only (canonical path), at most 512 KiB;
+    `{status: "ok", text}`, `{status: "none"}` or an error. `link.tutorFile()`.
+  - Fixed on the way: the overlay's grid had auto rows, so the window's `calc(100% - 32px)` height
+    never held; a long lesson made the window 9,555 px tall. It's one full-size area now.
+  - Checked in headless Edge against copies of both real repos through a fake Workbench running their
+    real commands: Fernando's window shows the 08-07 directive as stale, 69 due, Topics 1–4 done and
+    5 current at 0/4 (the 30th tile is `30+`), the handwriting list, the forecast, five recent
+    lessons; the 07-27 lesson opens in the reader and scrolls in the window. Tests:
+    `tutorDashboard.test.ts`; Rust `file_paths_are_markdown_or_the_sheet`,
+    `files_are_read_from_the_project_only`.
 
 ### Step T1.5 — Card review
 - **Depends on:** T1.3.
@@ -288,6 +310,25 @@ Spanish's routine writes it; a stale one is worth showing as such) and a top-lev
   **Open in Workbench** opens the exercise folder's files in the editor.
 - **Key files:** `src/office/art/<tutor>.ts` (+ test), `src/office/exercise.ts`, `src/office/tutor.ts`.
 - **Done when:** in the real app, Run tests on a failing then a passing exercise shows both results.
+- **Built** (2026-12-06, live test owed: in the real app):
+  - **Otto** (`art/otto.ts`, registered as `otto`): 24×27 (a worker is 16×26, not 16×32 as above;
+    the extra width is for the mug and the board). Idle: breathes, blinks, sips his tea, a glint as
+    he pushes his glasses up, his head tilted at the whiteboard. Teaching: a memory diagram drawn on
+    a handheld board, talking. Needs you: the board held up by his head with a `?`, shaken. His
+    accent is the cardigan's moss green.
+  - **The Exercise panel** (`exercise.ts`), over the dashboard for a tutor with `test`: the
+    dashboard's `exercise`, **Run tests** (`test` with `{exercise}`) and the result: "It didn't
+    build." with the log scrolled to its end (the compiler's error), else "N of M tests pass." with
+    ✓/✗ lines and each failure's detail. **Open in Workbench** opens `exercises/<ex>/README.md` in
+    the project's editor (a new `openFile` remote action: `{ projectId, path }`, the path relative and
+    checked on both sides by `openFilePathOk`, local projects only, handled by `openRemoteFile` in
+    `state/remoteActions.ts`).
+  - Checked in headless Edge on a copy of `cpp-lessons` with an exercise in hand: passing (3/3),
+    wrong (0/3, with "got 1, expected 0" and UBSan's signed-overflow report), and not building (the
+    g++ log). Open in Workbench sent `openFile exercises/0000-sample/README.md`.
+  - **Found in cpp-lessons:** `check.py` kept its CMake build folder by exercise name only, so a
+    second checkout (a copy, a worktree) failed with "does not match the source … used to generate
+    cache". It's keyed by the checkout's path now (cpp-lessons).
 
 ## Phase T3 — Doing more in the office than in the chat
 
@@ -301,6 +342,22 @@ Spanish's routine writes it; a stale one is worth showing as such) and a top-lev
   one reply and deletes the file. Nothing is graded by Workbench.
 - **Key files:** `src/office/sheet.ts`, `src/office/tutor.ts`; lesson prompts (S2.1, C1.2).
 - **Done when:** a Spanish practice block runs as a sheet end to end.
+- **Built** (2026-12-06, live test owed: a real practice block):
+  - `src/office/sheet.ts`: `readSheet` (an id, 1–60 tasks with prompts, `choose` with 2+ choices,
+    an unknown kind read as `free`, or why not), the form (choices as radio buttons, `fix`
+    prefilled with its text to edit, boxes for the rest), the count answered, answers kept as you
+    write (`localStorage`, by tutor and sheet), and `handInText`: one prompt, every task numbered
+    with its answer or "(no answer)", asking for one marking reply and the file deleted.
+  - The window reads `.workbench/sheet.json` through `tutorFile` (not the dashboard's `sheet` field
+    as planned: the file is Workbench's own, so the repos' dashboards needn't change) when it
+    opens and every 5 s while open. The sheet is offered in the menu and as a bar over the session.
+    Hand in asks first if tasks are empty, then sends the prompt to the tutor's session going, or
+    starts one with it; the sheet stays hidden until its file changes.
+  - Both lesson prompts hand out batches of six or more as sheets; both repos ignore the file.
+  - Checked in headless Edge: a five-task sheet filled, closed and reopened (answers kept),
+    handed in with three empty (asked first) → a new session with the numbered prompt; a second
+    sheet appeared over that session within the poll and went to it as a `prompt`. Tests:
+    `sheet.test.ts`.
 
 ### Step T3.2 — Data-driven drill games
 - **Depends on:** T1.3, O5.1.
@@ -394,6 +451,13 @@ Spanish's routine writes it; a stale one is worth showing as such) and a top-lev
 ### Step S1.3 — Decks for the drill games (after T3.2)
 - **Build:** `games/decks/*.json` from the existing games' corpora; `checkpoint.md` writes a deck
   instead of (or as well as) a Python game from now on.
+- **Done** (2026-12-06, spanish-lessons): seven decks from the four games: `gender` (Sort, 42 nouns,
+  24 traps, accents restored), `plurals` (Type), `tilde` and `cognates` (Sort, from
+  `acento_detective.py`), `ser-estar` (Sort) and `agreement` (Type, from `character_sheet.py`),
+  `raid` (Type, the rooms and the nosotros boss). All parse with Workbench's `parseDeck`; the
+  manifest lists them; `checkpoint.md` writes a deck from now on (a Python game only for what
+  neither game can do). Two played from Fernando's window in headless Edge. **Live test owed:** in
+  the real app.
 
 ---
 
@@ -501,12 +565,12 @@ exists. Then T2.1, then T3.1, T3.2 and S1.3.
 - [x] T1.1 The manifest and finding tutors (live test owed: with spanish-lessons' S1.1 manifest; 12 clippy errors pre-existing on base)
 - [x] T1.2 Tutors in the office (live test owed: with spanish-lessons' and cpp-lessons' real manifests, S1.1, C1.1)
 - [x] T1.3 Declared commands
-- [ ] T1.4 The classroom dashboard
+- [x] T1.4 The classroom dashboard (live test owed)
 - [x] T1.5 Card review (live test owed)
 - [x] S1.2 Lessons that fit the time (spanish-lessons; a real short + standard lesson owed)
 - [x] C1.1 Repo bootstrap (cpp-lessons; registering it in Workbench owed)
 - [ ] C1.2 Intake and the master plan (cpp-lessons; the learner's first session with Otto)
-- [ ] T2.1 The C++ tutor's look and the test runner
-- [ ] T3.1 Answer sheets
+- [x] T2.1 The C++ tutor's look and the test runner (live test owed: in the real app)
+- [x] T3.1 Answer sheets (live test owed: a real practice block)
 - [x] T3.2 Data-driven drill games (live test owed: decks from the Spanish repo, S1.3)
-- [ ] S1.3 Decks for the drill games (spanish-lessons)
+- [x] S1.3 Decks for the drill games (spanish-lessons; live test owed)

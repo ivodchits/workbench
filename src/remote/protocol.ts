@@ -243,13 +243,27 @@ export interface RemoteOpenMediaAction {
   mediaId: string;
 }
 
+/** Open a file of a local project in Workbench's editor (tutors plan T2.1: an
+ *  exercise's files from the C++ tutor's window). `path` is relative to the project's
+ *  root, `/` between folders, and never leaves it. */
+export interface RemoteOpenFileAction {
+  type: "openFile";
+  projectId: string;
+  path: string;
+}
+
+/** A relative path an `openFile` may name: parts of `[A-Za-z0-9_.-]`, none `.` or `..`. */
+export const openFilePathOk = (p: string): boolean =>
+  p.length > 0 && p.length <= 200 && p.split("/").every((part) => /^[A-Za-z0-9_.-]+$/.test(part) && part !== "." && part !== "..");
+
 /** An action message from a remote client, routed to the frontend handler. */
 export type RemoteAction =
   | RemoteInstanceAction
   | RemoteResumeAction
   | RemoteCreateAction
   | RemoteChooseAction
-  | RemoteOpenMediaAction;
+  | RemoteOpenMediaAction
+  | RemoteOpenFileAction;
 
 /** A text frame on the terminal-mirror socket (`/api/term`); output itself is binary. */
 export type TermControl =

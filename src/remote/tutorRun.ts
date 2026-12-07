@@ -45,3 +45,16 @@ export interface TutorDeckRequest {
 
 /** `deck` is the file's JSON, for the page to check (`office/games/drill/deck.ts`). */
 export type TutorDeckAnswer = { status: "ok"; deck: unknown } | { status: "error"; message: string };
+
+/** A text file from a tutor's project for the classroom window (tutors plan T1.4, T2.1,
+ *  T3.1), asked of `/office/api/tutor/file`: a Markdown file (a recent lesson, an
+ *  exercise's README) or the answer sheet, `.workbench/sheet.json`. Workbench reads it
+ *  from inside the project only. */
+export interface TutorFileRequest {
+  tutor: string;
+  /** From the project's root, `/` between folders. */
+  path: string;
+}
+
+/** `none`: there's no such file. */
+export type TutorFileAnswer = { status: "ok"; text: string } | { status: "none" } | { status: "error"; message: string };

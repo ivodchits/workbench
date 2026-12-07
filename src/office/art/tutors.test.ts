@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { FERNANDO_ANIMS, fernandoFrame } from "./fernando";
+import { OTTO_ANIMS, ottoFrame } from "./otto";
 import { GENERIC_TUTOR, allTutorSprites, tutorSprite, type TutorAnim } from "./tutors";
 
 const ANIMS: TutorAnim[] = ["idle", "teach", "ask"];
@@ -20,11 +21,13 @@ describe("tutor sprites", () => {
     }
   });
 
-  it("knows Fernando by his key, with his own art, and anything else as the generic tutor", () => {
+  it("knows Fernando and Otto by their keys, with their own art, and anything else as the generic tutor", () => {
     const f = tutorSprite("fernando");
     expect(f.key).toBe("fernando");
     expect(f.frame("teach", 2).data).toEqual(fernandoFrame(FERNANDO_ANIMS.teach[2].pose).data);
-    expect(tutorSprite("otto").key).toBe(GENERIC_TUTOR);
+    expect(tutorSprite("otto").key).toBe("otto");
+    expect(tutorSprite("otto").frame("ask", 1).data).toEqual(ottoFrame(OTTO_ANIMS.ask[1].pose).data);
+    expect(tutorSprite("hilda").key).toBe(GENERIC_TUTOR);
     expect(tutorSprite("constructor").key).toBe(GENERIC_TUTOR);
   });
 

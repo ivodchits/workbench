@@ -15,7 +15,7 @@ import { openPath } from "../ipc/os";
 import { ENTER_KEY, INTERRUPT_KEY, ptyWrite } from "../ipc/pty";
 import { onRemoteAction, type RemoteAction } from "../ipc/remote";
 import type { Instance, Project } from "../ipc/registry";
-import type { RemoteChooseAction, RemoteCreateAction } from "../remote/protocol";
+import { openFilePathOk, type RemoteChooseAction, type RemoteCreateAction } from "../remote/protocol";
 import {
   addInstance,
   deleteInstance,
@@ -30,6 +30,7 @@ import { getPendingChoice, markChoiceSent, takeHold } from "./pendingChoice";
 import { closeConsole, openConsole, resumeConsole } from "./consoles";
 import { answerHeadless, interruptHeadless, isHeadless } from "./headless";
 import { setActiveProject } from "./activeProject";
+import { openProjectFile } from "./editors";
 import { activatePanel } from "./dock";
 import { encodePaste } from "./composer";
 import { setQueued } from "./queue";
@@ -57,6 +58,10 @@ export function handleRemoteAction(action: RemoteAction): void {
   }
   if (action.type === "resume") {
     resumeRemote(action.instanceId, action.sessionId);
+    return;
+  }
+  if (action.type === "openFile") {
+    openRemoteFile(action.projectId, action.path);
     return;
   }
   if (action.type === "openMedia") {
@@ -489,6 +494,18 @@ const DOWN_KEY = new Uint8Array([0x1b, 0x5b, 0x42]);
 const UP_KEY = new Uint8Array([0x1b, 0x5b, 0x41]);
 const TRUST_KEYS_MAX = 6;
 const TRUST_KEY_GAP_MS = 400;
+
+/** Opens a local project's file in the editor (T2.1), the project made the active one.
+ *  The path is checked again here: relative, and never out of the project. */
+export function openRemoteFile(projectId: string, path: string): boolean {
+  const p = getRegistry().projects.find((x) => x.id === projectId);
+  if (!p || p.remoteSshDest || !openFilePathOk(path)) return false;
+  const sep = p.rootPath.includes("\\") ? "\\" : "/";
+  const abs = `${p.rootPath.replace(/[\\/]+$/, "")}${sep}${path.split("/").join(sep)}`;
+  setActiveProject(p.id);
+  openProjectFile({ projectId: p.id, rootPath: p.rootPath, label: p.name }, { path: abs, preview: path.endsWith(".md") });
+  return true;
+}
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);

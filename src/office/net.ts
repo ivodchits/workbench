@@ -12,7 +12,7 @@ import type { ChatterAnswer, ChatterRequest, ChatterSettings } from "../remote/c
 import type { PictionaryAnswer, PictionaryRequest } from "../remote/pictionary";
 import type { StandupAnswer, StandupRequest } from "../remote/standup";
 import type { SpanishAnswer, SpanishRequest } from "../remote/spanish";
-import type { TutorDeckAnswer, TutorDeckRequest, TutorRunAnswer, TutorRunLog, TutorRunRequest } from "../remote/tutorRun";
+import type { TutorDeckAnswer, TutorDeckRequest, TutorFileAnswer, TutorFileRequest, TutorRunAnswer, TutorRunLog, TutorRunRequest } from "../remote/tutorRun";
 import type { RemoteAction, RemoteSnapshot } from "../remote/protocol";
 import type { ChatterState } from "./chatter";
 import { mergeFleet, toMachine, transcriptParams, type OfficeFrame } from "./fleet";
@@ -76,6 +76,9 @@ export interface Link {
   /** A drill deck from a tutor's manifest's `games`, by the game's id (T3.2); null when
    *  Workbench can't be reached. */
   tutorDeck(req: TutorDeckRequest): Promise<TutorDeckAnswer | null>;
+  /** A Markdown file or the answer sheet from a tutor's project (T1.4, T3.1); null when
+   *  Workbench can't be reached. */
+  tutorFile(req: TutorFileRequest): Promise<TutorFileAnswer | null>;
   /** A signed-in request to `/office/api/<path>` (the TV's Library, O5.3d): its
    *  response, or null with no session or when Workbench can't be reached. */
   request(path: string, init?: RequestInit): Promise<Response | null>;
@@ -276,6 +279,7 @@ export function connect(
       return answer;
     },
     tutorDeck: (req) => call<TutorDeckAnswer>("POST", "tutor/deck", req),
+    tutorFile: (req) => call<TutorFileAnswer>("POST", "tutor/file", req),
     socket(path, params) {
       return session ? socketTo(path, path === "transcript" ? transcriptParams(params) : params) : null;
     },
