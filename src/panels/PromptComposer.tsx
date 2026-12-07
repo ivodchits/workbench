@@ -43,6 +43,7 @@ import { useTemplates, type PromptTemplate } from "../state/templates";
 import { clock } from "../util/dictation";
 import { flash } from "../util/flash";
 import { sendRemote } from "./remoteSession";
+import { SketchButton } from "./SketchPopover";
 import { cancelNote, dismissNoteError, NOTE_MAX_S, startNote, stopNote, useNoteState } from "./voiceNote";
 
 interface PromptComposerProps {
@@ -315,10 +316,8 @@ function PromptComposer({ instanceId, live, typed, onShowTerminal, onSent, fleet
   /** An image on the clipboard is saved to a temp file and put at the caret as an
    *  `[image …]` token, which becomes an attachment when the prompt is sent
    *  (`terminalPool`). Text pastes are left to the field. */
-  const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/"));
-    if (images.length === 0) return;
-    e.preventDefault();
+  /** Images (pasted, or drawn on the pad: AM7.5) into the prompt as tokens. */
+  const attachImages = (images: File[]) => {
     if (fleet) {
       // Sent there now, into that machine's paste folder; the token names it there,
       // and its own console attaches it when the prompt arrives (as the phone's).
@@ -341,6 +340,13 @@ function PromptComposer({ instanceId, live, typed, onShowTerminal, onSent, fleet
     )
       .then((names) => insertReferences(instanceId, names.map((n) => `${imageToken(n)} `).join("")))
       .catch((err) => flash(`couldn't paste the image: ${String(err)}`));
+  };
+
+  const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/"));
+    if (images.length === 0) return;
+    e.preventDefault();
+    attachImages(images);
   };
 
   /** ↑ in an empty field (or on the first line of a prompt it recalled) puts the
@@ -556,6 +562,7 @@ function PromptComposer({ instanceId, live, typed, onShowTerminal, onSent, fleet
         >
           {noteHere === "recording" ? "■ stop" : noteHere === "transcribing" ? "…" : "🎤"}
         </button>
+        <SketchButton onPicture={(f) => attachImages([f])} />
         <button
           type="button"
           onMouseDown={(e) => e.preventDefault()}

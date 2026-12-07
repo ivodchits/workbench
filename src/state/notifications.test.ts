@@ -108,3 +108,16 @@ describe("done alerts", () => {
     expect(notifyAlert).toHaveBeenCalledWith("○ done · Backend.api", "Stopped on an error.");
   });
 });
+
+describe("a run's workers (AM7.5)", () => {
+  it("alert nothing themselves: the run's orchestrator reports what matters", async () => {
+    const { setRunWorkerCheck } = await import("./notifications");
+    setRunWorkerCheck((id) => id === "i1");
+    stop();
+    expect(notifyAlert).not.toHaveBeenCalled();
+    expect(remotePushSend).not.toHaveBeenCalled();
+    setRunWorkerCheck(() => false);
+    stop();
+    expect(notifyAlert).toHaveBeenCalledWith("○ done · Backend.api", "All done, the tests pass.");
+  });
+});

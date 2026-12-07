@@ -211,7 +211,7 @@ const RAW_BINDINGS: RawBinding[] = [
   // The daily log's window (J2). `U` for "update": Ctrl+Shift+J is the notes'.
   { chord: "Ctrl+Shift+U", command: "openDayLog", scope: "global", title: "Open the daily log" },
   // Autonomous mode (AM1.2): enter it on the active project, or switch views. Unbound.
-  { chord: "", command: "toggleAutonomous", scope: "global", title: "Autonomous mode: enter, or switch views" },
+  { chord: "Alt+Shift+A", command: "toggleAutonomous", scope: "global", title: "Autonomous mode: switch between the sessions and the control room" },
   // Attention navigation (wired to the status engine in Phase 2). Modifiers must
   // be written in `eventToChord`'s canonical order (Ctrl → Alt → Shift) or the
   // string match in `matchCommand` never fires — hence `Alt+Shift`, not `Shift+Alt`.

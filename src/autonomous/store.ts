@@ -136,7 +136,8 @@ export interface RunStore {
   ask(d: NewDecision): Promise<Decision>;
   /** Answer an open decision: recorded in the feed and sent to the inbox. Refused
    *  when it was closed already (another surface answered first). */
-  answer(decisionId: string, answer: string, by?: "you" | "orchestrator"): Promise<Decision>;
+  /** `media`: files you attached to your answer (AM7.5), shown to the orchestrator. */
+  answer(decisionId: string, answer: string, by?: "you" | "orchestrator", media?: unknown[]): Promise<Decision>;
   /** Close a decision without an answer from anyone: its default applied, or it
    *  no longer matters. */
   settle(decisionId: string, how: "defaulted" | "withdrawn", answer?: string | null): Promise<Decision>;
@@ -318,7 +319,7 @@ export function createRunStore(
       return saved;
     },
 
-    async answer(decisionId, answer, by = "you") {
+    async answer(decisionId, answer, by = "you", media = []) {
       const text = answer.trim();
       if (!text) throw new Error("An answer can't be empty.");
       const d = await backend.closeDecision(decisionId, "answered", text, by);
@@ -329,8 +330,9 @@ export function createRunStore(
         kind: by === "you" ? "decision" : "decided",
         author: by,
         body: `${d.question}\n→ ${text}`,
+        ...(media.length && { media }),
       });
-      await tell(d.runId, "answer", { decisionId, answer: text, by, postId: p.id });
+      await tell(d.runId, "answer", { decisionId, answer: text, by, postId: p.id, ...(media.length && { media }) });
       return d;
     },
 

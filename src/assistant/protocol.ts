@@ -414,7 +414,7 @@ export type ClientMessage =
   /** Your message to a run, or your reply to one of its posts. */
   | { type: "auto.say"; runId: string; text: string; replyTo?: number | null; media?: StoredFile[] }
   /** Your answer to a decision: an option's label or your own words. */
-  | { type: "auto.answer"; decisionId: string; answer: string }
+  | { type: "auto.answer"; decisionId: string; answer: string; media?: StoredFile[] }
   /** The machines a run's tasks can go to, and the names of those they're on
    *  (AM6.4); answered with `auto.machines`. */
   | { type: "auto.machines"; runId: string }

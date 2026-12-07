@@ -109,6 +109,14 @@ export function messageText(d: Record<string, unknown>, tasks: readonly Task[], 
 }
 
 /** The brief's files, listed for the first turn. */
+/** The files attached to your answer to a decision (AM7.5), for the orchestrator. */
+export function answerFilesText(media: unknown): string {
+  const files = filesOf(media);
+  return files.length
+    ? `\nAttached to the answer (the worker gets them only through send_to_worker's files; the images are shown to you):\n${files.map((f) => `- ${f.id} "${f.name}"${f.mime ? ` (${f.mime})` : ""}`).join("\n")}`
+    : "";
+}
+
 export function briefFilesText(media: unknown): string {
   const files = filesOf(media);
   return files.length
@@ -116,9 +124,10 @@ export function briefFilesText(media: unknown): string {
     : "";
 }
 
-/** Files to show the orchestrator with an event: your brief's and messages'. */
+/** Files to show the orchestrator with an event: your brief's, messages' and
+ *  answers' (AM7.5). */
 export function eventFiles(kind: string, data: unknown): RunFile[] {
-  if (kind !== "brief" && kind !== "message") return [];
+  if (kind !== "brief" && kind !== "message" && kind !== "answer") return [];
   return filesOf((data as Record<string, unknown> | null)?.media);
 }
 

@@ -806,7 +806,7 @@ export function endpoint(
         await needRuns().say(msg.runId, msg.text, { replyTo: msg.replyTo ?? null, media: msg.media ?? [] });
         return;
       case "auto.answer":
-        await needRuns().answer(msg.decisionId, msg.answer);
+        await needRuns().answer(msg.decisionId, msg.answer, "you", msg.media ?? []);
         return;
       case "auto.history":
         if (!history) throw new Error("A run's history isn't available here.");

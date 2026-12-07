@@ -98,7 +98,7 @@ import {
 } from "../state/pendingChoice";
 import { isHeadless, markHeadless } from "../state/headless";
 import { setPromptHold, shouldTell } from "../state/promptHold";
-import { setDoneSummary } from "../state/notifications";
+import { setDoneSummary, setRunWorkerCheck } from "../state/notifications";
 import { duckTask, setDuckOwned } from "../state/duckOwned";
 import { addProject, deleteInstance, getRegistry, loadRegistry, onSessionYouStarted, renumberInstances } from "../state/registry";
 import {
@@ -312,6 +312,8 @@ const runWorkerSessions = new Set<string>();
 /** How long a resumed worker has to come up. */
 const WORKER_RESUME_MS = 90_000;
 export const isRunWorkerSession = (id: string) => runWorkerSessions.has(id);
+// A run's workers alert nothing themselves: the run's orchestrator reports (AM7.5).
+setRunWorkerCheck(isRunWorkerSession);
 /** A run's worker from before a restart (AM7.4): relaunched in the background. */
 export const markRunWorker = (id: string) => void runWorkerSessions.add(id);
 

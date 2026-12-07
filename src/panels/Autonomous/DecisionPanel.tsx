@@ -24,6 +24,8 @@ import { clock, defaultMark, dueWords, KIND_WORD, minutesWords, whoWaits } from 
 import { ALL_TAB, decisionTabs, RUN_TAB } from "./decisionView";
 import RunMedia from "./RunMedia";
 import MachineChip from "./MachineChip";
+import RunComposer from "./RunComposer";
+import type { StoredFile } from "../../ipc/assistant";
 
 /** Re-render every `ms` (the waiting times and countdowns). */
 function useTick(ms: number): number {
@@ -77,15 +79,14 @@ export default function DecisionPanel({ run, decisions, tasks, readOnly }: { run
 }
 
 function DecisionCard({ d, run, task, now, readOnly }: { d: Decision; run: Run; task: Task | undefined; now: number; readOnly: boolean }) {
-  const [own, setOwn] = useState("");
   const [sent, setSent] = useState(false);
   const registry = useRegistry();
   const worker = task?.session ? registry.instances.find((i) => i.id === task.session) : undefined;
-  const answer = (text: string) => {
+  const answer = (text: string, files: StoredFile[] = []) => {
     const t = text.trim();
-    if (readOnly || sent || !t) return;
+    if (readOnly || sent || !t) return false;
     setSent(true);
-    answerDecision(d.id, t);
+    answerDecision(d.id, t, files);
   };
   // Not answered after all (refused: another surface was first): it's live again.
   useEffect(() => {
@@ -140,22 +141,18 @@ function DecisionCard({ d, run, task, now, readOnly }: { d: Decision; run: Run; 
       )}
       {due && <div style={{ marginTop: 6, color: "var(--wb-textFaint)", fontSize: 11 }}>nobody answering: {due}</div>}
       {!readOnly && (
-        <form
-          style={{ display: "flex", gap: 6, marginTop: 8 }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            answer(own);
-            setOwn("");
-          }}
-        >
-          <input
-            className="wb-auto-input wb-auto-own"
-            value={own}
-            disabled={sent}
-            onChange={(e) => setOwn(e.target.value)}
+        // Your own answer: the feed's composer, with voice, a drawing, pasted and
+        // dropped files (AM7.5). What you attach goes to the orchestrator with it.
+        <div style={{ marginTop: 8 }}>
+          <RunComposer
+            draftKey={`auto-decision:${d.id}`}
             placeholder={d.kind === "worker_question" ? "type your own answer; ↵ sends it to the worker" : "type your own answer; ↵ sends it"}
+            sendLabel="answer"
+            hint="paste, drop or draw to attach"
+            disabled={sent}
+            onSend={(text, files) => answer(text, files)}
           />
-        </form>
+        </div>
       )}
     </div>
   );

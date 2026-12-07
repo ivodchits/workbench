@@ -56,7 +56,9 @@ describe("the inbox (AM4.2)", () => {
     expect(text).not.toContain("Old one");
     expect(text).toContain('send_to_worker\'s files; the images are shown to you with this message):\n- f1 "shot.png" (image/png)');
     expect(eventFiles("message", { media: [shot, { junk: true }] })).toEqual([shot]);
-    expect(eventFiles("answer", { media: [shot] })).toEqual([]);
+    // An answer to a decision carries its files too (AM7.5); news never does.
+    expect(eventFiles("answer", { media: [shot] })).toEqual([shot]);
+    expect(eventFiles("news", { media: [shot] })).toEqual([]);
   });
 
   it("keeps only stored files out of media", () => {

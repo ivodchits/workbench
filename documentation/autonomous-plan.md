@@ -2376,6 +2376,41 @@ unless changed.
   - each is in the dev build;
   - tests cover the switch's visibility, the mute and the attachments;
   - a drawing reaches a worker as a picture.
+- **Built (2026-12-06):**
+  - **The Switch** (`AutoSwitch.tsx`, `switchView.ts`) shows for whichever project
+    is active. For one not in the mode it reads "autonomous" and enters the mode,
+    which opens the control room's start screen. **Alt+Shift+A**
+    (`toggleAutonomous`, unbound before) does the same, and switches views once
+    in the mode.
+  - **`useNoteMic`:** the session composer's 🎤 voice message, for any composer
+    with a draft key. The transcript lands in that draft; Esc drops a recording.
+  - **`SketchPopover`:** the drawer's sketch pad (`src/sketch/`) over any composer.
+    It has pen, highlighter, arrow, text and eraser, colours, sizes, undo and
+    clear. "Attach" turns the drawing into a PNG (`sketch/file.ts`), which goes
+    down the composer's paste path:
+    - the session composer: an image token (and to another machine, uploaded
+      there), through `attachImages`, now shared with paste;
+    - the feed and decisions: a stored file.
+    - Duck's composer already had its sketch pad (G5).
+  - **The feed's composer** (`RunComposer`) gets 🎤 and ✎ draw beside paste and
+    drop. `focusOn` puts the caret in the field when Reply is pressed.
+  - **The decision panel's own answer** is that composer now (voice, drawing,
+    paste, drop), with its own draft per decision.
+    - The files reach the orchestrator: `auto.answer` carries them,
+      `store.answer` posts and tells them, and `eventFiles` and the event's text
+      list them.
+    - It passes them to the worker with `send_to_worker`'s files, as it does
+      for a message.
+  - **No notifications from a run's workers:** the alerts' `quiet` (toast, phone
+    push, escalation, stuck, done) also skips a run's worker sessions. `port.local`
+    registers its `isRunWorkerSession`, which knows the workers started here or
+    marked at startup.
+  - Tests: the Switch's label and action in and out of the mode; a run worker's
+    done alert muted and another's not; an answer's files in its post, its event
+    and the orchestrator's text, with none added without files; an empty
+    drawing gives no file.
+  - **Live test owed:** each in the dev build (not yet looked at on screen), and
+    a drawing reaching a worker as a picture.
 
 ### Step AM7.6 — Normal autonomy on Workbench, and 3.0.0
 - **Goal:** Dogfood it on its own repo, then ship.
@@ -2417,5 +2452,5 @@ unless changed.
 - [x] AM7.2 Duck starts a run (live test owed: "run workbench autonomously" typed and spoken, the run in the control room)
 - [x] AM7.3 Unfinished work first (live test owed: a run with no tasks picking the oldest free item, never one in an open session)
 - [x] AM7.4 Recovery and tidy slots (from the first run; live test owed: a restart mid-task and mid-landing, a reload with workers running, an hour with no leftovers, a contained prompt settled — with AM7.1's longer run)
-- [ ] AM7.5 The control room, polished (your notes from the first run)
+- [x] AM7.5 The control room, polished (your notes from the first run; live test owed: each on screen in the dev build, a drawing reaching a worker)
 - [ ] AM7.6 Normal autonomy on Workbench, and 3.0.0

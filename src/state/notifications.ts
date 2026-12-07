@@ -247,10 +247,18 @@ function watching(id: string): boolean {
   return document.hasFocus() && getActivePanelId() === id;
 }
 
-/** No alert of its own: you're looking at it, or it's Duck's worker (step D1), whose
- *  news Duck hears and reports in its thread. */
-function quiet(id: string): boolean {
-  return watching(id) || duckTask(id) !== null;
+/** Sessions that alert nobody themselves: an autonomous run's workers (AM7.5),
+ *  whose orchestrator reports what matters. Set by Duck's main (`index.ts`). */
+let runWorker: (id: string) => boolean = () => false;
+export function setRunWorkerCheck(check: (id: string) => boolean): void {
+  runWorker = check;
+}
+
+/** No alert of its own: you're looking at it, it's Duck's worker (step D1), whose
+ *  news Duck hears and reports in its thread, or a run's worker (AM7.5), whose
+ *  news its orchestrator posts. */
+export function quiet(id: string): boolean {
+  return watching(id) || duckTask(id) !== null || runWorker(id);
 }
 
 /** A fresh needs-you transition → route to the enabled destinations: the desktop

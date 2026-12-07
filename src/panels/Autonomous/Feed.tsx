@@ -211,6 +211,7 @@ export default function Feed({
           sendLabel="send"
           filesAlone
           above={replyTo && <ReplyBar p={replyTo} task={tasks.find((t) => t.id === replyTo.taskId)} onCancel={() => setReplyTo(null)} />}
+          focusOn={replyTo?.id}
           onSend={(text, files) => {
             sayToRun(run.id, text, replyTo?.id ?? null, files);
             setReplyTo(null);

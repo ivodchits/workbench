@@ -278,8 +278,8 @@ export function sayToRun(runId: string, text: string, replyTo: number | null = n
   send({ type: "auto.say", runId, text, replyTo, ...(media.length && { media }) });
 }
 
-export function answerDecision(decisionId: string, answer: string): void {
-  send({ type: "auto.answer", decisionId, answer });
+export function answerDecision(decisionId: string, answer: string, media: StoredFile[] = []): void {
+  send({ type: "auto.answer", decisionId, answer, ...(media.length && { media }) });
 }
 
 /** The palette's "Autonomous mode": enter it on the active project, or switch views

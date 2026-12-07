@@ -43,7 +43,7 @@ import type { Decision, Run, RunEvent, Task } from "../ipc/autonomous";
 import type { UsageRecord } from "../ipc/assistant";
 import { promptOrigin } from "./decisions";
 import { guideParts, IMPROVEMENT_GUIDE } from "./improve";
-import { briefFilesText, eventFiles, messageText } from "./inbox";
+import { answerFilesText, briefFilesText, eventFiles, messageText } from "./inbox";
 import { briefingText } from "./briefing";
 import { handoffText, rotationDue, runRecord, SIZE_WHY } from "./rotation";
 import type { RunStore } from "./store";
@@ -195,7 +195,7 @@ export function eventText(e: RunEvent, tasks: readonly Task[], decisions: readon
                 ? " Workbench carries out the listed choices itself; act only on an answer in their own words."
                 : "";
       const how = e.kind === "defaulted" ? "took its default, nobody having answered" : `was answered by ${str(d.by) === "you" ? "the user" : str(d.by)}`;
-      return `[${at}] Decision ${str(d.decisionId)}${q} ${how}:\n<user_message>\n${fence(str(d.answer), "user_message")}\n</user_message>${done}`;
+      return `[${at}] Decision ${str(d.decisionId)}${q} ${how}:\n<user_message>\n${fence(str(d.answer), "user_message")}\n</user_message>${done}${answerFilesText(d.media)}`;
     }
     case "worker_paused":
       return `[${at}] ${task}: its shepherd paused on a question it shouldn't settle (${str(d.why)}).\nQuestion: ${cut(str(d.question), 1000)}${report(d.summary)}`;

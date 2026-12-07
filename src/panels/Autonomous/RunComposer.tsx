@@ -3,9 +3,10 @@
 // line) with its own send path. It doesn't type into a terminal: what it sends
 // goes to the run, so a pasted image or a dropped file is stored with Duck's
 // attachments (kept as long as the run refers to it) rather than as a token for
-// the TUI.
+// the TUI. Like the session composer it has the 🎤 voice message, and a sketch pad
+// whose drawing is attached as a picture (AM7.5).
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import "../../theme/transcript.css";
 
@@ -13,6 +14,8 @@ import { attachBytes, attachPaths, type StoredFile } from "../../ipc/assistant";
 import { isOsFileDrag, osDropPaths } from "../../ipc/osDrop";
 import { setDraft, useDraft } from "../../state/composer";
 import { flash } from "../../util/flash";
+import { SketchButton } from "../SketchPopover";
+import { useNoteMic } from "../useNoteMic";
 
 const MAX_FIELD_PX = 220;
 
@@ -33,6 +36,10 @@ interface Props {
   autoFocus?: boolean;
   /** A taller field to start with (the start screen). */
   minRows?: number;
+  /** Focus the field whenever this changes to something (Reply on a post, AM7.5). */
+  focusOn?: unknown;
+  /** The hint after ↵ and ⇧↵. */
+  hint?: string;
 }
 
 function base64(bytes: Uint8Array): string {
@@ -41,8 +48,17 @@ function base64(bytes: Uint8Array): string {
   return btoa(s);
 }
 
-export default function RunComposer({ draftKey, placeholder, sendLabel, onSend, filesAlone, disabled, above, bar, autoFocus, minRows = 1 }: Props) {
+export default function RunComposer({ draftKey, placeholder, sendLabel, onSend, filesAlone, disabled, above, bar, autoFocus, minRows = 1, focusOn, hint }: Props) {
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const mic = useNoteMic(draftKey, fieldRef, disabled);
+  // Reply pressed: the field is ready to type in, the caret at the draft's end.
+  useEffect(() => {
+    if (focusOn === null || focusOn === undefined) return;
+    const f = fieldRef.current;
+    if (!f) return;
+    f.focus();
+    f.setSelectionRange(f.value.length, f.value.length);
+  }, [focusOn]);
   const draft = useDraft(draftKey);
   const [files, setFiles] = useState<StoredFile[]>([]);
   const [busy, setBusy] = useState(0);
@@ -66,10 +82,8 @@ export default function RunComposer({ draftKey, placeholder, sendLabel, onSend, 
       .finally(() => setBusy((n) => n - 1));
   };
 
-  const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/"));
-    if (images.length === 0) return;
-    e.preventDefault();
+  /** Images (pasted, or drawn on the pad) stored with Duck's attachments. */
+  const attachImages = (images: File[]) =>
     store(
       Promise.all(
         images.map(async (f, i) =>
@@ -77,6 +91,12 @@ export default function RunComposer({ draftKey, placeholder, sendLabel, onSend, 
         ),
       ),
     );
+
+  const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/"));
+    if (images.length === 0) return;
+    e.preventDefault();
+    attachImages(images);
   };
 
   const onDrop = (e: React.DragEvent) => {
@@ -103,6 +123,10 @@ export default function RunComposer({ draftKey, placeholder, sendLabel, onSend, 
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Escape" && mic.escape()) {
+      e.preventDefault();
+      return;
+    }
     if (e.key !== "Enter" || e.shiftKey || e.altKey || e.nativeEvent.isComposing) return;
     e.preventDefault();
     send();
@@ -155,9 +179,13 @@ export default function RunComposer({ draftKey, placeholder, sendLabel, onSend, 
       />
       <div className="wb-cmp-bar">
         {bar}
-        <span className="wb-cmp-hint">
-          <b>↵</b> {sendLabel} · <b>⇧↵</b> new line · paste or drop to attach
-        </span>
+        {mic.status ?? (
+          <span className="wb-cmp-hint">
+            <b>↵</b> {sendLabel} · <b>⇧↵</b> new line · {hint ?? "paste or drop to attach"}
+          </span>
+        )}
+        {mic.buttons}
+        <SketchButton onPicture={(f) => attachImages([f])} disabled={disabled} />
         <button type="button" className="wb-cmp-send" disabled={!canSend} onClick={send}>
           {sendLabel}
         </button>
