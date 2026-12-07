@@ -2587,6 +2587,19 @@ pub async fn fleet_view_action(
     view.action(&machine, &action).await
 }
 
+/// Send a file (a pasted image) to session `instance` on another machine: its
+/// `/api/session/upload` answer, `{ kind, name, size, file }`.
+#[tauri::command]
+pub async fn fleet_view_upload(
+    view: State<'_, Arc<view::FleetView>>,
+    machine: String,
+    instance: String,
+    name: String,
+    data: Vec<u8>,
+) -> Result<serde_json::Value, String> {
+    view.upload(&machine, &instance, &name, data).await
+}
+
 /// Instance `instance`'s resumable conversations on another machine (F9.4): its
 /// `/api/sessions` answer, `{ workingDir, lastSessionId, sessions }`.
 #[tauri::command]

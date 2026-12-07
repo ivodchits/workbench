@@ -294,6 +294,44 @@ impl FleetView {
         }
     }
 
+    /// Send a file to session `instance` on machine `id` (its `/api/session/upload`,
+    /// the phone's route): an image lands in that machine's paste folder. Its answer
+    /// (`{ kind, name, size, file }`), or why it was refused.
+    pub async fn upload(&self, id: &str, instance: &str, name: &str, bytes: Vec<u8>) -> Result<serde_json::Value, String> {
+        let target = self.target(id)?;
+        let url = reqwest::Url::parse_with_params(
+            &format!("http://{target}/api/session/upload"),
+            &[("instance", instance), ("name", name)],
+        )
+        .map_err(|e| e.to_string())?;
+        let client = reqwest::Client::new();
+        let mut fresh = false;
+        loop {
+            let session = self.fleet.peer_session(id, fresh).await?;
+            let resp = client
+                .post(url.clone())
+                .header(reqwest::header::AUTHORIZATION, format!("Bearer {session}"))
+                .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                .timeout(MEDIA_TIMEOUT)
+                .body(bytes.clone())
+                .send()
+                .await
+                .map_err(|e| format!("couldn’t reach that machine: {e}"))?;
+            if resp.status() == StatusCode::UNAUTHORIZED && !fresh {
+                fresh = true;
+                continue;
+            }
+            let status = resp.status();
+            let body = resp.bytes().await.map_err(|e| format!("that machine’s answer broke off: {e}"))?;
+            let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+            if status.is_success() {
+                return Ok(v);
+            }
+            let why = v.get("error").and_then(|e| e.as_str()).map(str::to_string);
+            return Err(why.unwrap_or_else(|| format!("that machine refused ({status})")));
+        }
+    }
+
     /// Open a socket to machine `id`'s `path` for a panel: its frames go to `on`, and
     /// the id it returns sends ([`FleetView::send`]) and closes ([`FleetView::close`]).
     pub fn open(self: &Arc<Self>, id: &str, path: &str, on: Box<dyn Fn(SocketMsg) + Send + Sync>) -> Result<u64, String> {

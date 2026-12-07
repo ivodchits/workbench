@@ -13,7 +13,8 @@
 // Bound to another machine's session (`fleet`, fleet plan F9.2) it sends over the
 // fleet instead: the prompt goes to that machine, which pastes it into its console
 // the same way. Its claude queues a prompt typed mid-turn itself, so there is no
-// queue here, and a pasted image (a file on this PC) can't go along.
+// queue here. A pasted image is uploaded to that machine at once (its phone
+// route, `/api/session/upload`), and the token names the file there.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -21,11 +22,11 @@ import { GLYPH } from "../theme";
 import { submitPrompt } from "./terminalPool";
 import { deliverQueued, sendOrQueue, starting as sessionStarting } from "./promptDelivery";
 import { savePastedImage } from "../ipc/os";
+import { fleetViewUpload } from "../ipc/fleet";
 import {
   COMPOSER_ATTR,
   imageToken,
   insertReferences,
-  promptChunks,
   promptHistory,
   rememberSent,
   sentPrompts,
@@ -242,10 +243,6 @@ function PromptComposer({ instanceId, live, typed, onShowTerminal, onSent, fleet
         flash("this session isn't running over there — start it first");
         return;
       }
-      if (promptChunks(draft).some((c) => c.kind === "image")) {
-        flash("a pasted image is a file on this PC — it can't go to the other machine");
-        return;
-      }
       const command = terminalCommand(draft);
       sendRemote(fleet.machine, { type: "prompt", instanceId: fleet.instance, text: draft.trim() });
       rememberSent(instanceId, draft);
@@ -323,7 +320,18 @@ function PromptComposer({ instanceId, live, typed, onShowTerminal, onSent, fleet
     if (images.length === 0) return;
     e.preventDefault();
     if (fleet) {
-      flash("images can't be pasted into another machine's session yet");
+      // Sent there now, into that machine's paste folder; the token names it there,
+      // and its own console attaches it when the prompt arrives (as the phone's).
+      const { machine, instance } = fleet;
+      void Promise.all(
+        images.map(async (f, i) => {
+          const ext = f.type.slice("image/".length).replace("jpeg", "jpg");
+          const up = await fleetViewUpload(machine, instance, f.name || `pasted-${i + 1}.${ext}`, new Uint8Array(await f.arrayBuffer()));
+          return up.kind === "image" ? `${imageToken(up.file)} ` : `${up.file} `;
+        }),
+      )
+        .then((refs) => insertReferences(instanceId, refs.join("")))
+        .catch((err) => flash(`couldn't send the image to the other machine: ${String(err)}`));
       return;
     }
     void Promise.all(

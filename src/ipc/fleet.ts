@@ -247,6 +247,21 @@ export function fleetViewAction(machine: string, action: unknown): Promise<void>
   return invoke("fleet_view_action", { machine, action });
 }
 
+/** What became of a file sent to another machine's session: an `image` is `file`
+ *  in that machine's paste folder (for an `[image …]` token); anything else (an
+ *  image too big to attach) was saved at path `file` there. */
+export interface FleetUpload {
+  kind: "image" | "file";
+  name: string;
+  size: number;
+  file: string;
+}
+
+/** Send a file to session `instance` on another machine, as its phone would. */
+export function fleetViewUpload(machine: string, instance: string, name: string, data: Uint8Array): Promise<FleetUpload> {
+  return invoke("fleet_view_upload", { machine, instance, name, data: Array.from(data) });
+}
+
 /** An instance's resumable conversations on another machine (fleet plan F9.4). */
 export interface FleetSessions {
   workingDir: string;
