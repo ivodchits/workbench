@@ -99,6 +99,28 @@ export interface LandResult {
 /** Fast-forward `target` to a task's `branch` (checked out, clean, in one of the
  *  project's worktrees), never anything but a fast-forward; your checkout follows
  *  when it has `target` checked out. Nothing is pushed. */
+/** A branch whose work hasn't reached a run's target (autonomous plan AM7.3). */
+export interface UnmergedBranch {
+  name: string;
+  /** Its commits not in the target. */
+  ahead: number;
+  /** `<short sha> <subject>` of its tip. */
+  last: string;
+  /** Its tip's commit time, epoch seconds. */
+  date: number;
+}
+
+/** What a project has unfinished in git (AM7.3): branches with commits `target`
+ *  hasn't, and when each of `plans` was first committed (epoch seconds). */
+export interface Unfinished {
+  branches: UnmergedBranch[];
+  plansAdded: Record<string, number>;
+}
+
+export function gitUnfinished(repoRoot: string, target: string, plans: string[]): Promise<Unfinished> {
+  return invoke("git_unfinished", { repoRoot, target, plans });
+}
+
 export function landBranch(repoRoot: string, branch: string, target: string): Promise<LandResult> {
   return invoke("land_branch", { repoRoot, branch, target });
 }

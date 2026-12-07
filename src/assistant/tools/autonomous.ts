@@ -8,7 +8,8 @@
 //   stop_worker, land_task; resume_worker and close_session (AM7.4) to bring a
 //   worker back after a restart and to close what's left of finished ones.
 // - **Reading:** run_state, worker_digest, read_worker_tail, read_project_file,
-//   search_project, git_log.
+//   search_project, git_log; unfinished_work (AM7.3), what's half done and
+//   whether anyone is on it, before the run picks work by itself.
 // - **You:** ask_user, choose_next_task (AM4.1), post, note, keep_instruction and
 //   drop_instruction (AM5.1).
 // - **The record:** search_run (AM5.1), for what a new thread's briefing left out.
@@ -54,6 +55,7 @@ import type { ProjectRef, WorkbenchPort } from "../port";
 import { filesLine, MAX_ATTACHMENTS } from "../attachments";
 import { findRunFiles } from "../../autonomous/inbox";
 import { cantMove, findMachine, machineLabel, machinesFor, NO_MACHINES, runMachines, type MachineRef, type RunMachines } from "../../autonomous/away";
+import { PLAN_PATHS, trackerSteps, unfinishedItems, type PlanStepItem, type UnfinishedItem } from "../../autonomous/unfinished";
 import { defineTool, type ToolDef } from "./registry";
 
 /** What the tools act through; `index.ts` gives the app's, tests give fakes. */
@@ -73,6 +75,8 @@ export interface RunHost {
     | "git"
     | "readProjectFile"
     | "grepProject"
+    | "projectFiles"
+    | "unfinishedGit"
   >;
   autopilot: Pick<AutopilotManager, "get" | "pause" | "resume" | "stop">;
   /** Start a queued task's worker and its shepherd; the task as started. */
@@ -286,11 +290,25 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
         .max(100)
         .optional()
         .describe("The machine the user named for it, by name; never one they didn't name. Omit for home."),
+      continue_branch: z
+        .string()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe("An unfinished branch (unfinished_work lists them) the task carries on: its worker works on that branch, with its commits, instead of a new one."),
     }),
     tier: "reversible",
     async run(i, ctx) {
       const run = runOf(host, ctx.threadId);
       const machine = i.machine ? await machineSaid(host, run, i.machine) : null;
+      // Carrying on a branch nobody is on (AM7.3), never one a session or task has.
+      const branch = i.continue_branch?.trim() || null;
+      if (branch) {
+        const listed = await unfinishedOf(run);
+        const item = listed.items.find((x) => x.kind === "branch" && x.what === branch);
+        if (!item) throw new Error(`${branch} isn't an unfinished branch of the project (unfinished_work lists them)`);
+        if (item.takenBy) throw new Error(`${branch} is being worked on by ${item.takenBy}: leave it to them`);
+      }
       const why = machine && cantMove({ state: "queued", title: i.title, machine: null }, machine, machinesOf(host, run), projectOf(host, run));
       if (why) throw new Error(why);
       const t = await store.putTask({
@@ -301,9 +319,10 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
         planPath: i.plan_path?.trim() || null,
         needs: i.needs ?? [],
         machine: machine?.id ?? null,
+        ...(branch && { branch }),
         state: "queued",
       });
-      return { id: t.id, title: t.title, state: t.state, ...(machine && { machine: machine.name }) };
+      return { id: t.id, title: t.title, state: t.state, ...(machine && { machine: machine.name }), ...(branch && { branch }) };
     },
   });
 
@@ -392,6 +411,45 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
         if (t.ord !== base + n) await store.putTask({ id, runId: run.id, title: t.title, source: t.source, ord: base + n });
       }
       return { order: ids };
+    },
+  });
+
+  /** The project's unfinished work (AM7.3), oldest first, and who's on each. */
+  async function unfinishedOf(run: Run): Promise<{ target: string; items: UnfinishedItem[] }> {
+    const project = projectOf(host, run);
+    const target = store.settings(run.id).target ?? (await host.port.git(project.rootPath, { commits: 0 }).catch(() => null))?.branches.current ?? "main";
+    const plans = (await host.port.projectFiles(project.id, PLAN_PATHS, 100).catch(() => [] as string[])).filter((p) => /-plan\.md$/i.test(p));
+    const steps: PlanStepItem[] = [];
+    for (const plan of plans) {
+      const text = await host.port.readProjectFile(project.id, plan).catch(() => "");
+      steps.push(...trackerSteps(text, plan));
+    }
+    const git = await host.port.unfinishedGit(project.id, target, plans);
+    const runs = store.runs(run.projectId).filter((r) => r.state !== "off");
+    const tasks = (await Promise.all(runs.map((r) => store.tasks(r.id)))).flat();
+    const sessions = host.port.listSessions().filter((s) => s.projectId === run.projectId);
+    return { target, items: unfinishedItems(steps, git, { tasks, sessions }) };
+  }
+
+  const unfinishedWork = defineTool({
+    name: "unfinished_work",
+    description:
+      "The project's unfinished work, oldest first: plan steps not ticked in the plans' Progress trackers (each with its plan), and branches with commits the target hasn't (each with its commits and last one). Each says who's on it now, if anyone (a run's task or an open session, on any machine): those are never yours to take. Call it before you pick work by yourself, and continue the first item nobody is on: a plan step as a task with its plan_path, a branch as a task with continue_branch. Start new work only when nothing unfinished is free.",
+    schema: z.object({ limit: z.number().int().min(1).max(100).optional() }),
+    tier: "read",
+    timeoutMs: 60_000,
+    async run({ limit }, ctx) {
+      const run = runOf(host, ctx.threadId);
+      const { target, items } = await unfinishedOf(run);
+      const free = items.filter((x) => !x.takenBy);
+      const when = (s: number | null) => (s ? new Date(s * 1000).toISOString().slice(0, 10) : null);
+      return {
+        target,
+        free: free.length,
+        taken: items.length - free.length,
+        items: items.slice(0, limit ?? 40).map((x) => ({ ...x, since: when(x.since) })),
+        ...(free.length === 0 && { note: "nothing unfinished is free: new work may start" }),
+      };
     },
   });
 
@@ -1114,6 +1172,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
     updateTask,
     dropTask,
     reorderTasks,
+    unfinishedWork,
     startWorker,
     sendToWorker,
     answerWorker,

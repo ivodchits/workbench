@@ -244,7 +244,7 @@ ${fence(reviews.bar, "improvement_bar")}
     case "worker_started":
       return `[${at}] ${task}: Workbench started its worker, as ${str(d.why)} (the one-minute rule: keep the queue in the order you want).`;
     case "idle":
-      return `[${at}] No worker is busy${Array.isArray(d.waiting) && d.waiting.length ? " but those waiting on the user" : ""}, and nothing queued can start. Queue the next work: the brief's open tasks, then the project's plans in their order, then your proposals (choose_next_task when the choice is the user's). When nothing is clearly next, ask the user what is, offering the day's improvement review as the default (start_improvement if they don't answer).`;
+      return `[${at}] No worker is busy${Array.isArray(d.waiting) && d.waiting.length ? " but those waiting on the user" : ""}, and nothing queued can start. Queue the next work: the brief's open tasks, then the project's unfinished work (unfinished_work: the oldest item nobody is on), then your proposals (choose_next_task when the choice is the user's). When nothing is clearly next, ask the user what is, offering the day's improvement review as the default (start_improvement if they don't answer).`;
     case "brief_done":
       return `[${at}] Every task of the brief is over (landed, dropped or failed) and the run stops when its brief is done: call finish_run with your report now. If you don't, Workbench turns the run off with its own report in 15 minutes.`;
     case "limits":
@@ -269,7 +269,7 @@ export function openingText(run: Run, project: ProjectFacts | null): string {
       ? "It stops when the brief is done: no work beyond it, and finish_run once its tasks have landed."
       : "It goes on past the brief: once the brief's tasks are done, the project's plans and your proposals come next.",
     docs,
-    "First: read what you need of the docs, make the board with add_task, and start workers for what can run now (start_worker). Post your plan for the run in a few lines.",
+    "First: read what you need of the docs, make the board with add_task, and start workers for what can run now (start_worker). When the brief names no tasks, the board comes from unfinished_work: the oldest unfinished items nobody is on. Post your plan for the run in a few lines.",
   ].join("\n\n");
 }
 

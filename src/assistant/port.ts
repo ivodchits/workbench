@@ -11,7 +11,7 @@
 
 import type { Spend, WorkerSpec } from "../ipc/assistant";
 import type { PermissionDecision } from "../ipc/hooks";
-import type { BranchBundle, Branches, Commit, GrepHit, LandResult, SlotClear, SlotResult, StatusEntry } from "../ipc/git";
+import type { BranchBundle, Branches, Commit, GrepHit, LandResult, SlotClear, SlotResult, StatusEntry, Unfinished } from "../ipc/git";
 import type { Note, NoteMeta } from "../ipc/notes";
 import type { PluginsDraft, PluginsText, PluginsView, Problem } from "../ipc/plugins";
 import type { TranscriptPage } from "../ipc/transcript";
@@ -228,6 +228,9 @@ export interface WorkbenchPort {
    *  run's home can be another machine): fast-forward `target` to `branch`, a
    *  slot's (`fetched` false) or one that came as a bundle (true). */
   landBranch(projectId: string, branch: string, target: string, fetched: boolean): Promise<LandResult>;
+  /** What the project has unfinished in git (AM7.3): branches with commits
+   *  `target` hasn't, and when each plan file in `plans` was first committed. */
+  unfinishedGit(projectId: string, target: string, plans: string[]): Promise<Unfinished>;
   /** A text file of the project, by its path relative to the project's folder
    *  (no `..`): a run's orchestrator reads its home's copy (AM6.7). */
   readProjectFile(projectId: string, path: string): Promise<string>;

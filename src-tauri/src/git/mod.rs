@@ -392,6 +392,65 @@ pub fn prepare_slot(
     Ok(SlotResult { path: path_str, branch, base, created: true })
 }
 
+/// A branch whose work hasn't reached a run's target (autonomous plan AM7.3).
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnmergedBranch {
+    pub name: String,
+    /// Its commits not in the target.
+    pub ahead: u32,
+    /// `<short sha> <subject>` of its tip.
+    pub last: String,
+    /// Its tip's commit time, epoch seconds.
+    pub date: i64,
+}
+
+/// What a project has unfinished in git (AM7.3): its branches with commits the
+/// target hasn't (`agent/<run>-home` copies left out), and when each plan file
+/// in `plans` was first committed (epoch seconds; absent when it never was).
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Unfinished {
+    pub branches: Vec<UnmergedBranch>,
+    pub plans_added: std::collections::BTreeMap<String, i64>,
+}
+
+#[tauri::command]
+pub fn git_unfinished(repo_root: String, target: String, plans: Vec<String>) -> Result<Unfinished, String> {
+    let root = Path::new(&repo_root);
+    if git_run(root, &["check-ref-format", "--branch", &target]).is_err() {
+        return Err(format!("'{target}' isn't a valid branch name"));
+    }
+    let out = git_run(
+        root,
+        &["for-each-ref", &format!("--no-merged={target}"), "--format=%(refname:short)%09%(committerdate:unix)%09%(objectname:short) %(subject)", "refs/heads"],
+    )?;
+    let mut branches = Vec::new();
+    for line in out.lines() {
+        let mut f = line.splitn(3, '\t');
+        let (Some(name), Some(date), Some(last)) = (f.next(), f.next(), f.next()) else { continue };
+        if name.ends_with("-home") && name.starts_with("agent/") {
+            continue;
+        }
+        let ahead = git_output(root, &["rev-list", "--count", &format!("{target}..refs/heads/{name}")]).and_then(|n| n.parse().ok()).unwrap_or(0);
+        if ahead == 0 {
+            continue;
+        }
+        branches.push(UnmergedBranch { name: name.to_owned(), ahead, last: last.to_owned(), date: date.parse().unwrap_or(0) });
+    }
+    let mut plans_added = std::collections::BTreeMap::new();
+    for p in plans.iter().take(100) {
+        if p.contains("..") || p.starts_with('-') {
+            continue;
+        }
+        let added = git_output(root, &["log", "--diff-filter=A", "--format=%ct", "--", p]).and_then(|o| o.lines().last().and_then(|l| l.trim().parse().ok()));
+        if let Some(t) = added {
+            plans_added.insert(p.clone(), t);
+        }
+    }
+    Ok(Unfinished { branches, plans_added })
+}
+
 /// What became of a slot at a run's end (autonomous plan AM6.5).
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -3699,6 +3758,35 @@ mod tests {
         assert_eq!(git_output(Path::new(&other.path), &["log", "-1", "--format=%s"]).unwrap(), "task one");
         assert_eq!(git_output(&slot, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap(), "HEAD", "the old slot is detached");
         assert!(prepare_slot(root.clone(), base.clone(), "../x".into(), "agent/x".into(), None).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn unfinished_lists_unmerged_branches_and_when_plans_came() {
+        let dir = temp_dir("unfinished");
+        if !init_repo(&dir) {
+            std::fs::remove_dir_all(&dir).ok();
+            return;
+        }
+        let root = dir.to_string_lossy().into_owned();
+        let main = git_output(&dir, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap();
+        std::fs::create_dir_all(dir.join("documentation")).unwrap();
+        std::fs::write(dir.join("documentation").join("a-plan.md"), "# A\n").unwrap();
+        git_run(&dir, &["add", "."]).unwrap();
+        git_run(&dir, &["commit", "-q", "-m", "plan a"]).unwrap();
+        // One branch with work, one merged, one a run's home copy.
+        git_run(&dir, &["checkout", "-q", "-b", "agent/old"]).unwrap();
+        git_run(&dir, &["commit", "--allow-empty", "-q", "-m", "half done"]).unwrap();
+        git_run(&dir, &["checkout", "-q", &main]).unwrap();
+        git_run(&dir, &["branch", "merged"]).unwrap();
+        git_run(&dir, &["branch", "agent/r1-home", "agent/old"]).unwrap();
+        let u = git_unfinished(root.clone(), main.clone(), vec!["documentation/a-plan.md".into(), "documentation/none-plan.md".into()]).unwrap();
+        assert_eq!(u.branches.len(), 1);
+        assert_eq!((u.branches[0].name.as_str(), u.branches[0].ahead), ("agent/old", 1));
+        assert!(u.branches[0].last.ends_with("half done"));
+        assert!(u.plans_added.contains_key("documentation/a-plan.md"));
+        assert!(!u.plans_added.contains_key("documentation/none-plan.md"));
+        assert!(git_unfinished(root, "bad..name".into(), vec![]).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
 

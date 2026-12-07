@@ -475,6 +475,7 @@ pub fn run() {
             git::provision_worktree,
             git::prepare_slot,
             git::land_branch,
+            git::git_unfinished,
             git::land_fetched,
             git::clear_slot,
             git::git_ref_heads,

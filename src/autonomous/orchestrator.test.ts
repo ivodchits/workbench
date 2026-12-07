@@ -1631,3 +1631,46 @@ describe("recovery and tidy slots (AM7.4)", () => {
     expect(hostsItself("A:\\repos\\workbench", null)).toBe(false);
   });
 });
+
+describe("unfinished work first (AM7.3)", () => {
+  it("lists the oldest free items, never one in an open session, and carries on a free branch", async () => {
+    const s = await setup(
+      [
+        () => calls(call("unfinished_work", {})),
+        () =>
+          calls(
+            call("add_task", { title: "Carry on the old branch", source: "plan", continue_branch: "agent/abandoned" }),
+            call("add_task", { title: "Steal the busy one", source: "plan", continue_branch: "agent/in-use" }),
+          ),
+        say("Queued."),
+      ],
+      { quiet: true, sessions: [session({ id: "s1", projectId: "p1", phase: "working", title: "T2.1 lessons", worktreeBranch: "agent/in-use" })] },
+    );
+    s.data.projectFiles!.p1["documentation/tutors-plan.md"] = "# Tutors\n\n## Progress\n\n- [x] T1.1 Done\n- [ ] T1.4 Sessions\n- [ ] T2.1 Lessons\n";
+    s.data.unfinished = {
+      p1: {
+        branches: [
+          { name: "agent/abandoned", ahead: 3, last: "abc half done", date: 1_000 },
+          { name: "agent/in-use", ahead: 1, last: "def busy", date: 900 },
+        ],
+        plansAdded: { "documentation/tutors-plan.md": 2_000 },
+      },
+    };
+    const runId = s.run!.id;
+    await s.store.say(runId, "keep going");
+    await flush();
+    const listed = results(s.sent[1].params)[0] as { items: { what: string; takenBy?: string }[]; free: number; target: string };
+    expect(listed.target).toBe("main");
+    expect(listed.free).toBe(2);
+    expect(listed.items.map((x) => [x.what, x.takenBy ?? null])).toEqual([
+      ["agent/abandoned", null],
+      ["T1.4 Sessions", null],
+      ["agent/in-use", 'the session "T2.1 lessons"'],
+      ["T2.1 Lessons", 'the session "T2.1 lessons"'],
+    ]);
+    const out = JSON.stringify(lastOf(s.sent[2].params.messages).content);
+    expect(out).toContain("agent/in-use is being worked on by the session");
+    const tasks = await s.store.tasks(runId);
+    expect(tasks.map((t) => [t.title, t.branch])).toEqual([["Carry on the old branch", "agent/abandoned"]]);
+  });
+});

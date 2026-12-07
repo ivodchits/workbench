@@ -67,6 +67,7 @@ import {
   gitGrep,
   gitOriginUrl,
   landBranch,
+  gitUnfinished,
   landFetched,
   gitRefHeads,
   prepareSlot,
@@ -499,6 +500,7 @@ export const localPort: WorkbenchPort = {
   // A run's landing and reads on this machine, for a run here or one whose
   // orchestrator is at another machine (AM6.7).
   landBranch: async (projectId, branch, target, fetched) => (fetched ? landFetched : landBranch)(localProject(projectId).rootPath, branch, target),
+  unfinishedGit: async (projectId, target, plans) => gitUnfinished(localProject(projectId).rootPath, target, plans),
   readProjectFile: async (projectId, path) => readFile(projectPath(localProject(projectId).rootPath, path)),
   grepProject: async (projectId, pattern, paths, max) => gitGrep(localProject(projectId).rootPath, pattern, paths, max),
   projectFiles: async (projectId, paths, max) => gitFiles(localProject(projectId).rootPath, paths, max),

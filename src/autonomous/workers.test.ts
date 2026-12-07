@@ -178,3 +178,15 @@ describe("slots kept tidy (AM7.4)", () => {
     expect(started.map((s) => s.slot)).toEqual(["tiny-game-slot-2"]);
   });
 });
+
+describe("carrying on a branch (AM7.3)", () => {
+  it("starts a task with an unfinished branch on that branch, not a new one", async () => {
+    const { store, port, started } = setup();
+    const { run, ids } = await runWith(store, [{ title: "Carry on the old branch" }]);
+    const t = (await store.tasks(run.id))[0];
+    await store.putTask({ ...t, branch: "agent/abandoned" });
+    const task = await startTaskWorker({ store, port }, run.id, ids[0]);
+    expect(started[0].branch).toBe("agent/abandoned");
+    expect(task.branch).toBe("agent/abandoned");
+  });
+});

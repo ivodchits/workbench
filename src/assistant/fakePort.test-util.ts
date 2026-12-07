@@ -8,6 +8,7 @@ import type { Note, NoteMeta } from "../ipc/notes";
 import type { PluginFile, Problem } from "../ipc/plugins";
 import type { TranscriptPage } from "../ipc/transcript";
 import type { RateLimits } from "../ipc/usageLimits";
+import type { Unfinished } from "../ipc/git";
 import type {
   AutopilotBadgeRef,
   ChoiceAdvice,
@@ -66,6 +67,8 @@ export interface FakePortData {
   drafts?: Record<string, { text: string | null; scripts: { name: string; text: string }[] }>;
   /** What `sessionContext` answers, per session id. */
   contexts?: Record<string, Partial<SessionContext>>;
+  /** What `unfinishedGit` answers, per project id (AM7.3). */
+  unfinished?: Record<string, Partial<Unfinished>>;
   /** What `lastResponse` answers, per session id. */
   replies?: Record<string, string | null>;
   /** Terminal screens per session id (`readScreen`); a session without one has no
@@ -310,6 +313,13 @@ export function fakePort(data: FakePortData = {}): FakePort {
       const sha = heads[branch] ?? `${branch}-head`;
       heads[target] = sha;
       return { outcome: "landed", head: sha, message: "" };
+    },
+    async unfinishedGit(projectId, target, plans) {
+      record("unfinishedGit", projectId, target, plans);
+      const u = data.unfinished?.[projectId];
+      const added: Record<string, number> = {};
+      for (const [p, t] of Object.entries(u?.plansAdded ?? {})) if (plans.includes(p)) added[p] = t;
+      return { branches: u?.branches ?? [], plansAdded: added };
     },
     async readProjectFile(projectId, path) {
       record("readProjectFile", projectId, path);

@@ -101,6 +101,7 @@ export const REMOTE_METHODS = new Set<string>([
   // A run whose home is this machine, its orchestrator elsewhere (AM6.7): its
   // landings and its reads.
   "landBranch",
+  "unfinishedGit",
   "readProjectFile",
   "grepProject",
   "projectFiles",

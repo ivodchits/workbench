@@ -132,7 +132,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     // An improvement review's worker only reads, and reports its findings.
     // On another machine it starts from the home target as sent there (AM6.4).
     const from = before.machine ? `${homeBranch(runId)} (the run's ${target ?? "target"} from its home machine)` : target;
-    const prompt = reviewOf(settings, taskId) ? reviewPrompt(before, await guide()) : workerPrompt(before, taskBranch(runId, taskId), from, !!before.branch);
+    const prompt = reviewOf(settings, taskId) ? reviewPrompt(before, await guide()) : workerPrompt(before, before.branch ?? taskBranch(runId, taskId), from, !!before.branch);
     const task = await startTaskWorker(
       { store, port, now, ...(deps.limits && { limits: deps.limits }), ...(deps.machines && { machines: deps.machines }) },
       runId,

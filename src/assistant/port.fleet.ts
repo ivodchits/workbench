@@ -150,6 +150,7 @@ export function createFleetPort(
     landBranch: (pid, branch, target, fetched) =>
       route(byProject(pid), "landBranch", [pid, branch, target, fetched], () => local.landBranch(pid, branch, target, fetched), REMOTE_BUNDLE_MS) as never,
     readProjectFile: (pid, path) => route(byProject(pid), "readProjectFile", [pid, path], () => local.readProjectFile(pid, path)) as never,
+    unfinishedGit: (pid, target, plans) => route(byProject(pid), "unfinishedGit", [pid, target, plans], () => local.unfinishedGit(pid, target, plans)) as never,
     grepProject: (pid, pattern, paths, max) =>
       route(byProject(pid), "grepProject", [pid, pattern, paths, max], () => local.grepProject(pid, pattern, paths, max)) as never,
     projectFiles: (pid, paths, max) => route(byProject(pid), "projectFiles", [pid, paths, max], () => local.projectFiles(pid, paths, max)) as never,

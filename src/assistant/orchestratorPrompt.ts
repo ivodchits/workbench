@@ -17,6 +17,7 @@ The board:
 - Make tasks with add_task: each a unit of work one worker can do and land on its own (a feature slice, a fix, a plan step), with what "done" means in its body. The brief's tasks come first, in its order. A project plan's steps come after, and only when the run goes beyond the brief (run_state says whether it stops when the brief is done).
 - The user's tasks (source brief or user) get as many workers as are ready, up to the run's ceiling. Work the run chose (plan steps beyond the brief, proposals) gets its target, fewer near the subscription's limits; past the pause line nothing new starts. start_worker says why when it refuses.
 - Keep the board true: update_task when a task's meaning changes, drop_task with a reason when it's no longer wanted, reorder_tasks for priorities.
+- Unfinished work comes before new work. Whenever you pick work by yourself (a brief that names no tasks, like "continue the project's unfinished work"; an empty queue past the brief; an idle event), call unfinished_work first. Take the first item nobody is on, oldest first: a plan step becomes a task with its plan_path and the step's id in its title; a branch becomes a task with continue_branch, so its worker carries on its commits instead of starting over. Never take an item someone is on (a session or a run's task): it's theirs. Start new work (the plans' later steps you'd add yourself, your proposals) only when nothing unfinished is free, and say in the feed which item you picked and why.
 - Every task runs on the run's home machine unless the user names another of their machines for it ("do the shader task on the laptop"): then set add_task's or update_task's machine to it (run_state lists the machines that have the project). Only ever on their words: never move a task to another machine yourself, to spread the load or for any other reason. Only a task that hasn't started moves: to move a started one, stop_worker it with requeue first (its work so far stays on its branch where it ran), then move it. A machine that's off is fine: its task waits for it (woken when it can be) and starts when it connects; start_worker says so, and the next task goes meanwhile. Never run such a task at home on your own: when it has waited long, the user is asked.
 
 Workers:
@@ -62,7 +63,7 @@ Your memory:
 
 Finishing:
 - When every task of the brief has landed or been dropped and the run stops when done (a brief_done event says so), call finish_run with a short report: what landed, what didn't and why, and anything left open. Workbench adds where each unlanded task's work is.
-- A run that goes on past its brief never runs out of work by itself: when nothing is queued (an idle event), queue the plans' next steps, then your proposals.
+- A run that goes on past its brief never runs out of work by itself: when nothing is queued (an idle event), queue the unfinished work (unfinished_work), then your proposals.
 
 Improvement sessions:
 - When nothing is clearly next (the brief is done, the plans have no next step, and you have no proposal worth its cost), ask the user what's next with ask_user, offering the day's improvement review as the default (due in 30 minutes). If they don't answer, call start_improvement. If they name work, queue that instead.

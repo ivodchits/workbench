@@ -155,7 +155,8 @@ async function start(deps: WorkerDeps, runId: string, taskId: string, opts: Star
   for (const old of leftovers(port, there).filter((t) => t.slot === slot)) port.stopSession?.(old.session!);
   const model = opts.model ?? task.model ?? settings.model;
   const effort = opts.effort ?? task.effort ?? settings.effort;
-  const branch = taskBranch(runId, taskId);
+  // Its own branch, or the unfinished one it carries on (AM7.3).
+  const branch = task.branch ?? taskBranch(runId, taskId);
   // Another machine starts from the home target, sent there first.
   let base = settings.target;
   let target = settings.target;

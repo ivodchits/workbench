@@ -2155,6 +2155,44 @@ unless changed.
   step in an open session, a run with no tasks picks the plan step or the branch,
   never the one in the session, and starts nothing new while either is left. Tests
   cover the tracker parsing, the "being worked on" check and the order.
+- **Built (2026-12-06):**
+  - **`unfinished.ts`:**
+    - `trackerSteps` reads the `- [ ]` items of a plan's "Progress" list only,
+      with their ids (`stepId`: "T1.4", "AM7.2", "T3.2b"). A plan's other
+      checkboxes are notes.
+    - `stepTakenBy` and `branchTakenBy`: an open task of any live run on the
+      project, or a live session on any machine the fleet port lists.
+      - A step is taken when its whole id is in the title, or in a live task's
+        body. "T1.4" is not matched by "T1.45" or "T1.4.1".
+      - A branch is taken when it's a session's worktree branch, or a started
+        task's branch.
+    - `unfinishedItems`: free items oldest first. A plan's steps carry the date
+      the plan was first committed and keep their tracker order; a branch carries
+      its tip's date. Taken items come last, listed but never picked.
+  - **Rust `git_unfinished`:** the branches with commits the target hasn't
+    (`for-each-ref --no-merged`, with commits ahead and the last one; a run's
+    `agent/<run>-home` copies left out), and each plan's first commit. It's the
+    port's `unfinishedGit`, routed by project to the machine that has it.
+  - **The orchestrator's `unfinished_work` tool:** the target (the run's, else
+    the checkout's branch), how many items are free and taken, and the items.
+  - **`add_task` takes `continue_branch`:**
+    - it's refused for a branch that isn't unfinished, or that someone is on;
+    - its worker starts on that branch, with its commits (`prepare_slot` keeps a
+      branch's work, AM7.4);
+    - the worker is told to read those commits and carry on.
+  - **The prompt:** whenever the orchestrator picks work by itself (a brief with no
+    tasks, an empty queue, an idle event), it calls `unfinished_work` first and
+    takes the oldest free item: a plan step as a task with its `plan_path` and id,
+    a branch with `continue_branch`. It starts new work only when nothing is free,
+    and says in the feed what it picked and why. The idle event and the first
+    turn's opening say the same.
+  - Tests: the tracker parsing, the ids, the taken checks (whole ids, closed
+    sessions and finished tasks don't count), the order, and the tool end to end
+    (an open session's branch and step are listed as taken; a free branch becomes
+    a task, a taken one is refused). Also starting on a carried-on branch, and
+    Rust's unmerged-branch and plan-date test.
+  - **Live test owed:** a run with no tasks on a project with an unticked step,
+    an abandoned branch and a step in an open session (with AM7.2, from Duck).
 
 ### Step AM7.4 — Recovery and tidy slots (from the first run)
 - **Goal:** A run picks its own work back up after a restart and keeps its slots
@@ -2347,7 +2385,7 @@ unless changed.
 - [x] AM6.7 Runs that live elsewhere (live test owed: a run on the laptop's project landing there, the lease moved mid-run, the home off)
 - [ ] AM7.1 A first run on a small project (first run done 2026-12-06 and recorded; owed: a longer run after AM7.4, with the laptop)
 - [ ] AM7.2 Duck starts a run
-- [ ] AM7.3 Unfinished work first
+- [x] AM7.3 Unfinished work first (live test owed: a run with no tasks picking the oldest free item, never one in an open session)
 - [x] AM7.4 Recovery and tidy slots (from the first run; live test owed: a restart mid-task and mid-landing, a reload with workers running, an hour with no leftovers, a contained prompt settled — with AM7.1's longer run)
 - [ ] AM7.5 The control room, polished (your notes from the first run)
 - [ ] AM7.6 Normal autonomy on Workbench, and 3.0.0
