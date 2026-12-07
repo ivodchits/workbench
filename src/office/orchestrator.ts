@@ -21,10 +21,10 @@ export function orchestratorMood(runs: readonly RemoteRun[]): OrchestratorMood {
   return { anim: "idle", bubble: null };
 }
 
-/** His tooltip: who he is, then each run on in a short line (the tooltip cuts long
+/** His tooltip: his name, then each run on in a short line (the tooltip cuts long
  *  ones): the project, its state, and what waits for you, else how many work. */
 export function orchestratorTip(name: string, runs: readonly RemoteRun[], projectName: (id: string) => string): string[] {
-  const head = `${name}, the orchestrator`;
+  const head = name;
   if (!runs.length) return [head, "no run on · click to start one"];
   const lines = runs.map((r) => {
     const state = r.state === "paused" ? "stopped" : r.state;

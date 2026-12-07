@@ -77,7 +77,7 @@ export const ORCHESTRATOR_SPRITE: TutorSprite = {
 };
 
 /** His name tag. */
-export const ORCHESTRATOR_NAME = "Conrad";
+export const ORCHESTRATOR_NAME = "Orchestrator";
 
 // ── The generic tutor ────────────────────────────────────────────────────────
 

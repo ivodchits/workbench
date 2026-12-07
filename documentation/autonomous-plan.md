@@ -2538,7 +2538,7 @@ unless changed.
   it straight away; a decision makes him hold up the `?`, and it's answered from the
   window.
 - **Built** (2026-12-07; live test owed: in the real app, with a real run):
-  - **Conrad** (`art/orchestrator.ts`, drawn as a tutor: `ORCHESTRATOR_SPRITE` in
+  - **The Orchestrator** (no other name; `art/orchestrator.ts`, drawn as a tutor: `ORCHESTRATOR_SPRITE` in
     `art/tutors.ts`, which no manifest's key names): 24×27 as Otto, a headset and a
     clipboard, a navy waistcoat. Standing about: breathes, blinks, glances either way,
     the clipboard at his side. Directing: the clipboard up, lines ticked off, a word

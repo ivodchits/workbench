@@ -38,9 +38,9 @@ describe("the orchestrator in the office (AM7.8)", () => {
 
   it("says in his tooltip what each run is doing and what waits for you", () => {
     const name = (id: string) => (id === "p1" ? "Workbench" : "Game");
-    expect(orchestratorTip("Conrad", [], name)).toEqual(["Conrad, the orchestrator", "no run on · click to start one"]);
-    expect(orchestratorTip("Conrad", [run({ queued: 3, decisions: 1 }), run({ id: "r2", projectId: "p2", state: "paused", working: 0 })], name)).toEqual([
-      "Conrad, the orchestrator",
+    expect(orchestratorTip("Orchestrator", [], name)).toEqual(["Orchestrator", "no run on · click to start one"]);
+    expect(orchestratorTip("Orchestrator", [run({ queued: 3, decisions: 1 }), run({ id: "r2", projectId: "p2", state: "paused", working: 0 })], name)).toEqual([
+      "Orchestrator",
       "Workbench · running · 1 to decide",
       "Game · stopped",
       "click: the control rooms",
