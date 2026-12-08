@@ -48,6 +48,24 @@ describe("the media strip and viewer", () => {
     expect(shown(host)).toBe(refs[2].src);
   });
 
+  it("offers show in folder for a picture that is only data, too", () => {
+    const host = document.createElement("div");
+    const scope = document.createElement("div");
+    scope.append(mediaStrip([refs[0], { kind: "image", src: "blob:x", label: "no data" }]));
+    host.append(scope);
+    document.body.append(host);
+    const reveal = vi.fn();
+    attachMediaViewer(scope, host, { reveal });
+    scope.querySelector<HTMLElement>(".wb-tx-thumb")!.click();
+    const button = [...host.querySelectorAll<HTMLButtonElement>(".wb-media-bar .wb-media-btn")].find((b) => b.textContent === "show in folder")!;
+    expect(button.hidden).toBe(false);
+    button.click();
+    expect(reveal).toHaveBeenCalledWith(refs[0]);
+    // Nothing to save or show.
+    key(host, "ArrowRight");
+    expect(button.hidden).toBe(true);
+  });
+
   it("closes on Esc, and keeps its keys from the transcript", () => {
     const { host, scope } = setup();
     let heard = 0;

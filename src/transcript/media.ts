@@ -18,6 +18,8 @@ export interface MediaRef {
   label: string;
   /** A registered file's id (S2), for the host's actions. */
   id?: string;
+  /** The file a picture in the transcript was read from (`Read`), when known. */
+  path?: string;
   /** Its size in bytes, when known. */
   size?: number;
   /** Something to say about it: "file gone", "changed since it was shown". */
@@ -64,7 +66,8 @@ export interface ViewerActions {
   openLabel?: string;
   /** More a file card offers. */
   more?(ref: MediaRef): ExtraAction[];
-  /** Show it in its folder. */
+  /** Show it in its folder: a registered file, the file a picture was read from,
+   *  or a picture that is only data, saved somewhere first. */
   reveal?(ref: MediaRef): void;
   /** Move it into a panel of its own. */
   popOut?(ref: MediaRef): void;
@@ -241,6 +244,12 @@ const MAX_SCALE = 20;
 
 const open = new WeakMap<HTMLElement, MediaViewer>();
 
+/** Whether "show in folder" has something to show: a registered file, the file a
+ *  picture was read from, or a picture's own data. */
+function revealable(ref: MediaRef): boolean {
+  return !ref.gone && (!!ref.id || !!ref.path || ref.src.startsWith("data:"));
+}
+
 function button(label: string, title: string, onClick: () => void): HTMLButtonElement {
   const b = el("button", "wb-media-btn", label);
   b.type = "button";
@@ -377,7 +386,7 @@ export function openMediaViewer(
     zoomButtons.hidden = true;
     if (popButton) popButton.hidden = !ref.id || ref.gone === true;
     // A file's card has its own.
-    if (revealButton) revealButton.hidden = !ref.id || ref.gone === true || ref.kind === "file";
+    if (revealButton) revealButton.hidden = !revealable(ref) || ref.kind === "file";
     if (ref.gone || ref.kind === "file") {
       stage.replaceChildren(fileCard(ref));
     } else if (ref.kind === "image") {

@@ -42,6 +42,24 @@ pub fn save_image(data: &[u8], ext: &str) -> Result<String, String> {
     Ok(name)
 }
 
+/// Save a picture the transcript carries only as data (a screenshot, a pasted image
+/// whose file is gone) so "show in folder" has a file to show: under
+/// `<temp>/workbench-pictures`, named by its content, so showing it again reuses the
+/// file. Returns the file's path.
+#[tauri::command]
+pub fn save_shown_picture(data: Vec<u8>, subtype: String) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let ext = image_ext(&subtype).ok_or_else(|| format!("not an image type: {subtype}"))?;
+    let dir = std::env::temp_dir().join("workbench-pictures");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let hash: String = Sha256::digest(&data)[..8].iter().map(|b| format!("{b:02x}")).collect();
+    let path = dir.join(format!("{hash}.{ext}"));
+    if !path.exists() {
+        std::fs::write(&path, &data).map_err(|e| e.to_string())?;
+    }
+    Ok(path.to_string_lossy().into_owned())
+}
+
 /// Delete the named images (a sent prompt's). Names that aren't a bare file name
 /// are skipped, so nothing outside the folder can be reached.
 #[tauri::command]

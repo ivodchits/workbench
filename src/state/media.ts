@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from "react";
 
 import { mediaInfo, mediaList, mediaUrl, onMediaShown, type MediaInfo } from "../ipc/media";
-import { openPath, revealPath } from "../ipc/os";
+import { openPath, revealPath, saveShownPicture } from "../ipc/os";
 import { openPanelBeside } from "./dock";
 import type { MediaRef, ViewerActions } from "../transcript/media";
 import type { MediaSource } from "../transcript/render";
@@ -45,6 +45,36 @@ async function pathOf(ref: MediaRef): Promise<string | null> {
   return info?.path ?? null;
 }
 
+/** A picture that is only data (`data:image/png;base64,…`), saved to a file. */
+async function savedPicture(src: string): Promise<string | null> {
+  const m = /^data:image\/([\w.+-]+);base64,(.*)$/s.exec(src);
+  if (!m) return null;
+  const bin = atob(m[2]);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return saveShownPicture(bytes, m[1]);
+}
+
+/** Show `ref` in its folder: a registered file's, the file a picture was read from
+ *  (if it's still there), or else the picture saved to a temp folder first. */
+async function reveal(ref: MediaRef): Promise<void> {
+  if (ref.id) {
+    const p = await pathOf(ref);
+    if (p) await revealPath(p);
+    return;
+  }
+  if (ref.path) {
+    try {
+      return await revealPath(ref.path);
+    } catch {
+      // Moved or deleted since: the picture's own data still shows.
+    }
+  }
+  const saved = await savedPicture(ref.src);
+  if (!saved) throw new Error("it isn't a file");
+  await revealPath(saved);
+}
+
 function fail(what: string) {
   return (e: unknown) => flash(`couldn't ${what}: ${e instanceof Error ? e.message : String(e)}`);
 }
@@ -53,7 +83,7 @@ function fail(what: string) {
 export function desktopActions(instanceId: string): ViewerActions {
   return {
     open: (ref) => void pathOf(ref).then((p) => (p ? openPath(p) : undefined)).catch(fail("open it")),
-    reveal: (ref) => void pathOf(ref).then((p) => (p ? revealPath(p) : undefined)).catch(fail("show it")),
+    reveal: (ref) => void reveal(ref).catch(fail("show it")),
     popOut: (ref) => ref.id && openMediaPanel(instanceId, ref.id, ref.label),
   };
 }

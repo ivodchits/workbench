@@ -640,6 +640,7 @@ pub fn run() {
             sys::open_url,
             sys::pasted::pasted_image_dir,
             sys::pasted::save_pasted_image,
+            sys::pasted::save_shown_picture,
             sys::pasted::delete_pasted_images,
             sys::pasted::prune_pasted_images,
             attention::notify_needs_you,

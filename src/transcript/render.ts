@@ -343,11 +343,12 @@ function toolBody(item: ToolItem): Child[] {
 
 /** Pictures as the media strip's thumbnails. The media type was checked against an
  *  allow-list by the model. */
-function imageRefs(images: readonly TxImage[], label: string): MediaRef[] {
+function imageRefs(images: readonly TxImage[], label: string, path?: string): MediaRef[] {
   return images.map((image, i) => ({
     kind: "image",
     src: `data:${image.mediaType};base64,${image.data}`,
     label: images.length > 1 ? `${label} ${i + 1}` : label,
+    ...(path && images.length === 1 ? { path } : {}),
   }));
 }
 
@@ -383,7 +384,9 @@ function toolBlock(item: ToolItem, source: MediaSource | undefined): HTMLElement
   }
   if (item.images.length === 0) return details;
   const label = `${toolTitle(item)} ${toolTarget(item)}`.trim();
-  return el("div", "wb-tx-tool-media", details, mediaStrip(imageRefs(item.images, label)));
+  // `Read` on a picture: the file it read, for "show in folder".
+  const path = item.name === "Read" ? inputStr(item, "file_path") || undefined : undefined;
+  return el("div", "wb-tx-tool-media", details, mediaStrip(imageRefs(item.images, label, path)));
 }
 
 function toolCard(item: ToolItem): HTMLElement {

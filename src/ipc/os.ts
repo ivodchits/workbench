@@ -37,6 +37,12 @@ export function savePastedImage(data: Uint8Array, subtype: string): Promise<stri
   return invoke("save_pasted_image", { data: Array.from(data), subtype });
 }
 
+/** Save a picture the transcript carries only as data, so it can be shown in its
+ *  folder; resolves with its path. */
+export function saveShownPicture(data: Uint8Array, subtype: string): Promise<string> {
+  return invoke("save_shown_picture", { data: Array.from(data), subtype });
+}
+
 /** Delete pasted images by file name (a sent prompt's). */
 export function deletePastedImages(names: string[]): Promise<void> {
   return invoke("delete_pasted_images", { names });
