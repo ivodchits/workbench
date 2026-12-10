@@ -28,6 +28,7 @@ import { RUN_TOOLS } from "./tools/runs";
 import { SCREEN_TOOLS } from "./tools/screen";
 import { SCREENSHOT_TOOLS } from "./tools/screenshot";
 import { SHEET_TOOLS } from "./tools/sheets";
+import { SHOW_FILES_TOOLS } from "./tools/showFiles";
 import { SKILL_TOOLS } from "./tools/skills";
 import { SUMMARY_TOOLS } from "./tools/summaries";
 import { TASK_TOOLS } from "./tools/tasks";
@@ -50,6 +51,7 @@ export const TOOLS = [
   ...SCREEN_TOOLS,
   ...READ_ALOUD_TOOLS,
   ...SCREENSHOT_TOOLS,
+  ...SHOW_FILES_TOOLS,
   ...QUIET_TOOLS,
   ...AUTOPILOT_TOOLS,
   ...THREAD_TOOLS,

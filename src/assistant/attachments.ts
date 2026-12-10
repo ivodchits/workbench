@@ -43,6 +43,9 @@ export interface AttachmentHost {
   /** Copy files into a session's working directory (`send_prompt` `files`), in its
    *  git-ignored `.duck-attachments/`; the full paths written. */
   toSession?(dir: string, files: readonly AttachmentRef[]): Promise<string[]>;
+  /** Store files on this machine by path, to show them (`show_files`, a run's
+   *  `post`); what couldn't be stored is named in `failed`. */
+  fromPaths?(paths: readonly string[]): Promise<{ stored: StoredFile[]; failed: string[] }>;
 }
 
 /** No attachment store (the phone's offline brain): every file is referenced. */

@@ -65,7 +65,7 @@ import type { ImageHost } from "./image";
 import type { Surface } from "../protocol";
 import { isRemoteHost, type Host, type HostCaller } from "../hosts";
 import type { FleetTools } from "../fleet";
-import type { AttachmentRef } from "../attachments";
+import type { AttachmentHost, AttachmentRef } from "../attachments";
 import type { DuckRuns } from "./runs";
 
 export type Tier = "read" | "reversible" | "consequential";
@@ -83,6 +83,8 @@ export interface ToolContext {
   attachment?: (id: string) => AttachmentRef | undefined;
   /** Copy files into a session's working directory; the full paths written. */
   toSession?: (dir: string, files: readonly AttachmentRef[]) => Promise<string[]>;
+  /** Store files on this machine by path (`show_files`). */
+  fromPaths?: AttachmentHost["fromPaths"];
   /** Show something in the thread that the model never sees (a note-edit chip). */
   notice(n: Notice): Promise<void>;
   /** Post a follow-up into the thread later, as a Workbench event that starts a

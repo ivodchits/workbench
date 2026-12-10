@@ -1765,6 +1765,7 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
       prepare: attachPrepare,
       data: attachData,
       toSession: (dir, files) => attachToSession(dir, files.map((f) => [f.id, f.name])),
+      fromPaths: (paths) => attachPaths([...paths]),
     },
     tasks,
     drawings,
@@ -2142,6 +2143,7 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
       prepare: attachPrepare,
       data: attachData,
       toSession: (dir, files) => attachToSession(dir, files.map((f) => [f.id, f.name])),
+      fromPaths: (paths) => attachPaths([...paths]),
     },
     settings: settings.get,
     digest: async (id) => {
