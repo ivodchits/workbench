@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { createAppLog, logLine, logValue } from "./appLog";
+import { createAppLog, fileDropEcho, logLine, logValue } from "./appLog";
 
 function harness() {
   const written: string[][] = [];
@@ -74,5 +74,13 @@ describe("the app log (AM7.7)", () => {
     await fire();
     expect(warned).toHaveLength(1);
     expect(warned[0][0]).toBe("app log: lines weren't written");
+  });
+});
+
+describe("a file drop's echo", () => {
+  it("is Tauri reading the drop's message as a command, not an error worth keeping", () => {
+    expect(fileDropEcho(["JSON error: missing field `cmd` at line 1 column 60"])).toBe(true);
+    expect(fileDropEcho(["JSON error: missing field `payload` at line 1 column 60"])).toBe(false);
+    expect(fileDropEcho(["JSON error: missing field `cmd` at line 1 column 60", "more"])).toBe(false);
   });
 });

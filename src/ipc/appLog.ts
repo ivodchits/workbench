@@ -90,6 +90,14 @@ export function createAppLog(sink: Sink, where: string) {
 
 let installed: ReturnType<typeof createAppLog> | null = null;
 
+/** Tauri's IPC reading a file drop's message (`{"workbenchFileDrop": "<token>"}`,
+ *  see `src-tauri/src/filedrop.rs`) as a command it isn't: it reports "JSON error:
+ *  missing field `cmd`" on the console at every drop from Explorer. Expected, so
+ *  not an error for the app log. */
+export function fileDropEcho(values: readonly unknown[]): boolean {
+  return values.length === 1 && /^JSON error: missing field `cmd` at line 1 column \d+$/.test(String(values[0]));
+}
+
 /** A line of the page's own (an event worth having, not a warning). */
 export function appLog(level: LogLevel, ...values: unknown[]): void {
   installed?.add(level, values);
@@ -116,7 +124,7 @@ export function installAppLog(where: string): void {
   };
   console.error = (...a: unknown[]) => {
     original.error(...a);
-    log.add("error", a);
+    if (!fileDropEcho(a)) log.add("error", a);
   };
   window.addEventListener("error", (e) => log.add("error", ["uncaught:", e.error ?? e.message, `(${e.filename}:${e.lineno})`]));
   window.addEventListener("unhandledrejection", (e) => log.add("error", ["unhandled rejection:", e.reason]));
