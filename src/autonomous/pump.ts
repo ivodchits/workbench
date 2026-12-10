@@ -241,6 +241,8 @@ ${fence(reviews.bar, "improvement_bar")}
     }
     case "task_machine":
       return `[${at}] ${task}: the user moved it ${d.machine ? `to ${str(d.machine)}` : "back home"} from its machine menu; it starts there.`;
+    case "worker_revived":
+      return `[${at}] ${task}: its session was closed from the rail while it worked; Workbench ${str(d.how)}. Nothing to do unless it stays queued and you want it started now.`;
     case "worker_started":
       return `[${at}] ${task}: Workbench started its worker, as ${str(d.why)} (the one-minute rule: keep the queue in the order you want).`;
     case "idle":

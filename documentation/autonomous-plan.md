@@ -2354,6 +2354,22 @@ unless changed.
     takes the slot's leftover and the task's own replaced session off too, and
     `close_session` does the same. A failed task's session stays. Branches and
     slots are untouched (the cleanup at Turn Off still owns the slots).
+  - **A live worker closed from the rail; a dirty slot nobody holds (2026-12-10,
+    same run):**
+    - **The closed worker:** a running task's session, closed from the rail with
+      the idle ones, left the task "running" with no worker for an hour. Then
+      `resume_worker` and `stop_worker` both failed with "no session". Now:
+      - the scheduler keeps each live worker's transcript on the run;
+      - a live task whose session is off the rail for 30 s is queued again and
+        started in its own slot, resuming that conversation (`WorkerStart.resume`);
+      - with no transcript, it waits in the queue for a fresh start on its branch;
+      - it's posted, and the orchestrator is told (`worker_revived`);
+      - `resume_worker` does the same, and so does Continue;
+      - `stop_worker` doesn't touch a session that's gone.
+    - **The dirty slot:** every queued task tried slot 1, where the user's own
+      lane left uncommitted import files, and none of them started. Now a start
+      that picked its slot itself passes over a slot with uncommitted changes on
+      another branch, takes the next free one, and posts the dirty slot once.
   - **Live test owed** (the next longer run, with AM7.1's):
     - a restart mid-task and mid-landing with no help from you;
     - a page reload with workers running;

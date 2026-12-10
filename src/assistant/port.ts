@@ -140,6 +140,9 @@ export interface WorkerStart {
   effort: string;
   /** The task, as the worker's first prompt. */
   prompt: string;
+  /** A Claude Code conversation had in this slot, resumed instead of a fresh one
+   *  (a worker whose session was taken off the rail); `prompt` is sent to it. */
+  resume?: string;
 }
 
 export interface WorkbenchPort {

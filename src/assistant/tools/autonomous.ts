@@ -88,6 +88,9 @@ export interface RunHost {
   /** Put a shepherd on a running task's worker again (a requeued task's session
    *  resumed); a failure is posted to the run. Fire and forget. */
   shepherd?(task: Task): void;
+  /** Bring back a live task whose session was taken off the rail: started in its
+   *  slot resuming its recorded conversation, else queued again (`orchestrator.ts`). */
+  revive?(runId: string, taskId: string, text?: string): Promise<{ task: Task | null; how: string }>;
   /** Land a finished task (its outcome comes back as an event); fire and forget. */
   land(runId: string, taskId: string): void;
   /** Whether a task's landing is in progress: one in "landing" that isn't was cut
@@ -610,7 +613,8 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       const t = await taskOf(host, run, task_id);
       const id = sessionOf(t);
       if ((host.autopilot.get(id)?.state ?? "stopped") !== "stopped") host.autopilot.stop(id, why.trim());
-      host.port.stopSession(id);
+      // Taken off the rail already (closed from the rail): nothing to close.
+      if (host.port.listSessions().some((x) => x.id === id)) host.port.stopSession(id);
       await store.putTask({
         id: t.id,
         runId: run.id,
@@ -632,7 +636,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
   const resumeWorker = defineTool({
     name: "resume_worker",
     description:
-      "Bring back a task's worker whose session closed (the app was closed, the page reloaded, or the user closed it): its conversation is resumed in its slot, in the background, so it keeps all its context, and it's sent text (else \"carry on where you were\"). Its shepherd goes on too. Use it instead of stop_worker with requeue whenever the session can come back: a fresh start loses what was only in the session. A requeued task (queued, started before) is brought back the same way, running again in its slot with a new shepherd: use it when its fresh start can't happen (its slot has work in progress) or when its old conversation is worth keeping.",
+      "Bring back a task's worker whose session closed (the app was closed, the page reloaded, or the user closed it): its conversation is resumed in its slot, in the background, so it keeps all its context, and it's sent text (else \"carry on where you were\"). Its shepherd goes on too. Use it instead of stop_worker with requeue whenever the session can come back: a fresh start loses what was only in the session. A requeued task (queued, started before) is brought back the same way, running again in its slot with a new shepherd: use it when its fresh start can't happen (its slot has work in progress) or when its old conversation is worth keeping. A live task whose session was taken off the rail is started again in its slot resuming its recorded conversation (Workbench does this by itself within a minute; else it's queued again).",
     schema: z.object({ task_id: taskId, text: z.string().min(1).max(20_000).optional() }),
     tier: "reversible",
     timeoutMs: 120_000,
@@ -644,6 +648,13 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       const requeued = t.state === "queued";
       if (t.state !== "running" && t.state !== "blocked" && t.state !== "landing" && !requeued) throw new Error(`"${t.title}" is ${t.state}: only a live or requeued task's worker is resumed`);
       const phase = host.port.listSessions().find((x) => x.id === id)?.phase;
+      // Taken off the rail (closed from the rail): there's no session to resume,
+      // so it's started in its slot resuming its recorded conversation.
+      if (!phase && !t.machine && host.revive && (t.state === "running" || t.state === "blocked")) {
+        trace(run.id, "session", { action: "revive", why: "resume_worker: off the rail", taskId: t.id, session: id });
+        const { task, how } = await host.revive(run.id, t.id, text);
+        return { resumed: t.id, was: "off the rail", how, state: task ? "running" : "queued" };
+      }
       const was = !phase || phase === "offline" || phase === "ended" ? "closed" : "running";
       trace(run.id, "session", { action: "resume", why: "resume_worker", taskId: t.id, session: id, phase: phase ?? null });
       await host.port.resumeWorker(id);

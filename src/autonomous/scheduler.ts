@@ -71,6 +71,11 @@ export const THROTTLE: readonly { at: number; max: number }[] = [
 export const CARRY_ON = "Carry on where you were stopped.";
 /** What a worker whose session died (the app closed) is sent once resumed. */
 export const RESUMED = "Workbench was restarted and your session was resumed. Carry on where you were.";
+/** What a worker whose session was taken off the rail is sent, brought back. */
+export const REVIVED = "Your session was closed and has been brought back in your slot. Carry on where you were: check git status first.";
+/** A live task's session off the rail this long is taken as gone, not as the
+ *  rail still loading. */
+export const GONE_MS = 30_000;
 /** A task that didn't start is tried again after this, doubling up to the most (AM7.4). */
 export const START_RETRY_MS = 30_000;
 export const START_RETRY_MAX_MS = 5 * 60_000;
@@ -175,6 +180,9 @@ export interface SchedulerDeps {
   autopilot: Pick<AutopilotManager, "get" | "pause" | "resume" | "stop" | "tune">;
   /** Start a queued task's worker and its shepherd. */
   startWorker(runId: string, taskId: string): Promise<unknown>;
+  /** Bring back a live task whose session was taken off the rail: resumed from its
+   *  conversation in its slot, else queued again (`orchestrator.ts`). */
+  revive?(runId: string, taskId: string): Promise<{ task: unknown; how: string }>;
   /** Whether the run's orchestrator is in a turn: it may be starting work itself. */
   thinking(runId: string): boolean;
   limits(): Promise<RateLimits | null>;
@@ -208,6 +216,8 @@ interface Watch {
   doneTold: number | null;
   /** Past the pause line (posted). */
   paused: { why: string; until: number } | null;
+  /** Live tasks whose session isn't on the rail, since when. */
+  gone: Map<string, number>;
   /** Tasks whose start failed: when they're tried again, and the reason last posted. */
   retries: Map<string, { at: number; n: number; why: string }>;
   /** Finished tasks' sessions closed already. */
@@ -230,7 +240,7 @@ export function startScheduler(deps: SchedulerDeps): () => void {
   const watchOf = (runId: string): Watch => {
     let w = watches.get(runId);
     if (!w) {
-      w = { state: null, ignore: null, blocked: new Map(), covered: new Set(), idleSince: null, idleTold: false, doneTold: null, paused: null, retries: new Map(), closed: new Set(), nothingTraced: null, timer: null, checking: false, again: false };
+      w = { state: null, ignore: null, blocked: new Map(), covered: new Set(), idleSince: null, idleTold: false, doneTold: null, paused: null, retries: new Map(), gone: new Map(), closed: new Set(), nothingTraced: null, timer: null, checking: false, again: false };
       watches.set(runId, w);
     }
     return w;
@@ -274,6 +284,17 @@ export function startScheduler(deps: SchedulerDeps): () => void {
       if (!t.session || !ACTIVE_STATES.includes(t.state)) continue;
       // Its session died with the app (or a reload): resumed in place first (AM7.4).
       let woke = false;
+      // Taken off the rail meanwhile: brought back from its conversation instead.
+      if ((t.state === "running" || t.state === "blocked") && !t.machine && deps.revive && !port.listSessions().some((x) => x.id === t.session)) {
+        try {
+          const { how } = await deps.revive(runId, t.id);
+          trace(runId, "session", { action: "revive", why: "off the rail at Continue", taskId: t.id, session: t.session });
+          await store.post({ runId, taskId: t.id, kind: "problem", author: "system", body: `"${t.title}"'s session had been closed from the rail: ${how}.` });
+        } catch (e) {
+          await store.post({ runId, taskId: t.id, kind: "problem", author: "system", body: `"${t.title}"'s session had been closed from the rail, and it couldn't be brought back: ${why(e)}.` }).catch(() => {});
+        }
+        continue;
+      }
       if (dead(t.session)) {
         if (!port.resumeWorker) continue;
         try {
@@ -459,6 +480,41 @@ export function startScheduler(deps: SchedulerDeps): () => void {
             warn(`"${x.title}"'s session wasn't taken off the rail`, runId)(e);
           }
         }
+    // A live task's session taken off the rail (closed from the rail by hand, so
+    // resume has nothing to bring back): its worker comes back from its recorded
+    // conversation in its slot, else it's queued again. Not while stopped
+    // (Continue brings it), and only for this machine's workers.
+    const listed = port.listSessions();
+    for (const x of tasks) {
+      if (x.state !== "running" && x.state !== "blocked") continue;
+      const s = x.session ? listed.find((y) => y.id === x.session) : null;
+      if (s?.transcript && store.settings(runId).transcripts[x.id] !== s.transcript)
+        await store.setSettings(runId, { transcripts: { ...store.settings(runId).transcripts, [x.id]: s.transcript } }).catch(warn("a worker's transcript wasn't recorded", runId));
+    }
+    for (const id of [...w.gone.keys()]) if (!tasks.some((x) => x.id === id && (x.state === "running" || x.state === "blocked"))) w.gone.delete(id);
+    if (deps.revive && run.state !== "paused" && listed.length)
+      for (const x of tasks) {
+        if ((x.state !== "running" && x.state !== "blocked") || !x.session || x.machine || listed.some((y) => y.id === x.session)) {
+          w.gone.delete(x.id);
+          continue;
+        }
+        const since = w.gone.get(x.id);
+        if (since === undefined) {
+          w.gone.set(x.id, t);
+          continue;
+        }
+        if (t - since < GONE_MS) continue;
+        w.gone.delete(x.id);
+        trace(runId, "session", { action: "revive", why: "a live task's session is off the rail", taskId: x.id, session: x.session });
+        try {
+          const { how } = await deps.revive(runId, x.id);
+          await store.post({ runId, taskId: x.id, kind: "problem", author: "system", body: `"${x.title}"'s session was closed from the rail while it worked: ${how}.` });
+          await store.tell(runId, "worker_revived", { taskId: x.id, how });
+        } catch (e) {
+          await store.post({ runId, taskId: x.id, kind: "problem", author: "system", body: `"${x.title}"'s session was closed from the rail while it worked, and it couldn't be brought back: ${why(e)}.` }).catch(() => {});
+        }
+        tasks = await store.tasks(runId);
+      }
     // Stopped: nothing moves, the minute included.
     if (run.state === "paused") {
       w.timer?.();
@@ -563,6 +619,7 @@ export function startScheduler(deps: SchedulerDeps): () => void {
     // The next look: the next minute that comes due, else the limits' poll.
     const dues = [...w.blocked].filter(([id]) => !w.covered.has(id)).map(([, since]) => since + ONE_MINUTE);
     for (const r of w.retries.values()) dues.push(r.at);
+    for (const since of w.gone.values()) dues.push(since + GONE_MS);
     if (busy === 0 && w.idleSince !== null) dues.push(w.idleSince + ONE_MINUTE);
     const soonest = Math.min(LIMITS_POLL_MS, ...dues.filter((d) => d > t).map((d) => d - t));
     // Due already but the orchestrator is thinking: look again shortly.

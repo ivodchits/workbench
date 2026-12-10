@@ -310,6 +310,9 @@ export async function startNewSession(
     /** With `existingWorktree`: continue the newest conversation Claude Code has
      *  there instead of starting a fresh one (a fresh one when there is none). */
     resume?: boolean;
+    /** With `existingWorktree`: continue this conversation of Claude Code's there
+     *  (a run's worker brought back after its session was taken off the rail). */
+    resumeSession?: string;
     model?: string | null;
     permissionMode?: string | null;
     /** The effort it runs at (`claude --effort`, AM2.1); Claude Code's own when absent. */
@@ -368,7 +371,11 @@ export async function startNewSession(
   }
   // Continue the worktree's newest conversation, when it has one.
   const launch = (i: Instance, o?: { background?: boolean }) =>
-    opts.resume && opts.existingWorktree && i.lastSessionId ? resumeConsole(i, undefined, o) : openConsole(i, o);
+    opts.resumeSession && opts.existingWorktree
+      ? resumeConsole(i, opts.resumeSession, o)
+      : opts.resume && opts.existingWorktree && i.lastSessionId
+        ? resumeConsole(i, undefined, o)
+        : openConsole(i, o);
 
   if (opts.beforeLaunch) {
     try {

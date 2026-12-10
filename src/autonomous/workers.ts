@@ -105,7 +105,17 @@ export interface StartOptions {
   effort?: string;
   /** A slot by name; the lowest free one when absent. */
   slot?: string;
+  /** A conversation of Claude Code's to resume in the slot instead of a fresh one
+   *  (a worker whose session was taken off the rail): give its own `slot` too,
+   *  where that conversation was had. */
+  resume?: string;
 }
+
+/** Slots a start passed over (uncommitted changes there), posted once per run. */
+const passedOver = new WeakMap<RunStore, Set<string>>();
+
+/** The message of a slot that has uncommitted changes on another branch. */
+const DIRTY = /^slot \S+ has uncommitted changes/;
 
 export interface WorkerDeps {
   store: RunStore;
@@ -155,19 +165,6 @@ async function start(deps: WorkerDeps, runId: string, taskId: string, opts: Star
   const there = tasks.filter((t) => sameMachine(t, task));
   // A failed task's session still up keeps its slot: its work is there to look at.
   const kept = there.filter((t) => t.state === "failed" && t.slot && up(port, t.session)).map((t) => t.slot!);
-  let slot = opts.slot;
-  if (slot) {
-    const holder = there.find((t) => t.slot === slot && ACTIVE_STATES.includes(t.state));
-    if (holder) throw new Error(`slot ${slot} is in use by "${holder.title}"`);
-  } else if (task.slot && !there.some((t) => t.id !== task.id && t.slot === task.slot && ACTIVE_STATES.includes(t.state)) && !kept.includes(task.slot)) {
-    // Started before (a requeue): its own slot, where its branch is out (AM7.4).
-    slot = task.slot;
-  } else slot = freeSlot(place.rootPath, there, kept);
-  // A finished task's session still in the slot goes first (AM7.4).
-  for (const old of leftovers(port, there).filter((t) => t.slot === slot)) {
-    trace(runId, "session", { action: "close", why: `leftover in ${slot}, before "${task.title}" starts there`, taskId: old.id, session: old.session });
-    await offRail(port, old.session!);
-  }
   const model = opts.model ?? task.model ?? settings.model;
   const effort = opts.effort ?? task.effort ?? settings.effort;
   // Its own branch, or the unfinished one it carries on (AM7.3).
@@ -181,25 +178,62 @@ async function start(deps: WorkerDeps, runId: string, taskId: string, opts: Star
     target = sent.branch;
   }
 
-  // Held before the session starts, so the next start sees the slot taken.
-  const held = await store.putTask({ ...task, state: "running", slot, branch, model, effort, started: now(), session: null, why: "starting a worker" });
+  // A slot it chose (not one asked for) with uncommitted changes on another
+  // branch, left by hand, is passed over for the next free one.
+  const dirty: string[] = [];
+  let slot: string;
+  let held: Task;
   let made: Awaited<ReturnType<WorkerPort["startWorker"]>>;
-  try {
-    made = await port.startWorker({
-      projectId: place.projectId,
-      runId,
-      taskId,
-      title: task.title.slice(0, 80),
-      slot,
-      branch,
-      base,
-      model,
-      effort,
-      prompt: opts.prompt?.trim() || taskPrompt(task),
-    });
-  } catch (e) {
-    await store.putTask({ ...task, why: `its start failed: ${errorText(e)}` }).catch(failed(runId, "a task whose start failed wasn't put back", { taskId }));
-    throw e;
+  for (;;) {
+    const chosen = !opts.slot;
+    if (opts.slot) {
+      slot = opts.slot;
+      const holder = there.find((t) => t.slot === slot && ACTIVE_STATES.includes(t.state));
+      if (holder) throw new Error(`slot ${slot} is in use by "${holder.title}"`);
+    } else if (task.slot && !dirty.includes(task.slot) && !there.some((t) => t.id !== task.id && t.slot === task.slot && ACTIVE_STATES.includes(t.state)) && !kept.includes(task.slot)) {
+      // Started before (a requeue): its own slot, where its branch is out (AM7.4).
+      slot = task.slot;
+    } else slot = freeSlot(place.rootPath, there, [...kept, ...dirty]);
+    // A finished task's session still in the slot goes first (AM7.4).
+    for (const old of leftovers(port, there).filter((t) => t.slot === slot)) {
+      trace(runId, "session", { action: "close", why: `leftover in ${slot}, before "${task.title}" starts there`, taskId: old.id, session: old.session });
+      await offRail(port, old.session!);
+    }
+    // Held before the session starts, so the next start sees the slot taken.
+    held = await store.putTask({ ...task, state: "running", slot, branch, model, effort, started: now(), session: null, why: "starting a worker" });
+    try {
+      made = await port.startWorker({
+        projectId: place.projectId,
+        runId,
+        taskId,
+        title: task.title.slice(0, 80),
+        slot,
+        branch,
+        base,
+        model,
+        effort,
+        prompt: opts.prompt?.trim() || taskPrompt(task),
+        ...(opts.resume && { resume: opts.resume }),
+      });
+      break;
+    } catch (e) {
+      await store.putTask({ ...task, why: `its start failed: ${errorText(e)}` }).catch(failed(runId, "a task whose start failed wasn't put back", { taskId }));
+      if (chosen && DIRTY.test(errorText(e)) && dirty.length < 8) {
+        dirty.push(slot);
+        trace(runId, "schedule", { action: "slot passed over", slot, taskId, why: errorText(e) });
+        const key = `${runId}:${place.machine?.id ?? ""}:${slot}`;
+        const posted = passedOver.get(store) ?? new Set<string>();
+        passedOver.set(store, posted);
+        if (!posted.has(key)) {
+          posted.add(key);
+          await store
+            .post({ runId, taskId, kind: "problem", author: "system", body: `${slot} has uncommitted changes that aren't a worker's, so new tasks start in other slots until it's clean: ${errorText(e).replace(/^slot \S+ has uncommitted changes:\s*/, "")}` })
+            .catch(() => {});
+        }
+        continue;
+      }
+      throw e;
+    }
   }
   const saved = await store.putTask({ ...held, session: made.id });
   // Its earlier session (a requeue, or a start that failed after its session was

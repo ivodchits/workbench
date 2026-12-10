@@ -8,7 +8,7 @@ import { DEFAULT_SETTINGS } from "./settings";
 
 const PROJECT: ProjectRef = { id: "p1", name: "Game", rootPath: "A:\\repos\\Tiny Game\\", group: null, remote: false };
 
-function setup(opts: { fail?: string; gate?: Promise<void> } = {}) {
+function setup(opts: { fail?: string; gate?: Promise<void>; dirty?: string[] } = {}) {
   const backend = fakeRunBackend();
   const store = createRunStore(backend, () => backend.clock.now);
   const started: WorkerStart[] = [];
@@ -19,6 +19,7 @@ function setup(opts: { fail?: string; gate?: Promise<void> } = {}) {
       started.push(o);
       await opts.gate;
       if (opts.fail) throw new Error(opts.fail);
+      if (opts.dirty?.includes(o.slot)) throw new Error(`slot ${o.slot} has uncommitted changes:  M a.fbx.import`);
       return { id: `w${++n}`, title: o.title, slot: { path: `/s/${o.slot}`, branch: o.branch, base: "main", created: n === 1 }, message: null };
     },
     // Every task here is at home: no branch travels.
@@ -128,6 +129,26 @@ describe("starting a task's worker", () => {
     await expect(startTaskWorker({ store, port }, run.id, ids[0])).rejects.toThrow(/uncommitted/);
     const [t] = await store.tasks(run.id);
     expect(t).toMatchObject({ state: "queued", slot: null, session: null, started: null });
+  });
+
+  it("passes over a slot with someone's uncommitted changes for the next free one, posted once", async () => {
+    const { store, port, started } = setup({ dirty: ["tiny-game-slot-1"] });
+    const { run, ids } = await runWith(store, [{ title: "a" }, { title: "b" }]);
+    const a = await startTaskWorker({ store, port }, run.id, ids[0]);
+    const b = await startTaskWorker({ store, port }, run.id, ids[1]);
+    expect(started.map((s) => s.slot)).toEqual(["tiny-game-slot-1", "tiny-game-slot-2", "tiny-game-slot-1", "tiny-game-slot-3"]);
+    expect([a.slot, b.slot]).toEqual(["tiny-game-slot-2", "tiny-game-slot-3"]);
+    const posts = (await store.posts(run.id, null, 20)).filter((p) => p.kind === "problem");
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toMatch(/tiny-game-slot-1 has uncommitted changes that aren't a worker's.*a\.fbx\.import/);
+  });
+
+  it("doesn't pass over a slot it was asked for", async () => {
+    const { store, port, started } = setup({ dirty: ["tiny-game-slot-1"] });
+    const { run, ids } = await runWith(store, [{ title: "a" }]);
+    await expect(startTaskWorker({ store, port }, run.id, ids[0], { slot: "tiny-game-slot-1", resume: "conv-1" })).rejects.toThrow(/uncommitted/);
+    expect(started).toHaveLength(1);
+    expect(started[0]).toMatchObject({ slot: "tiny-game-slot-1", resume: "conv-1" });
   });
 
   it("refuses a slot another active task holds", async () => {

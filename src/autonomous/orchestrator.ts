@@ -20,7 +20,7 @@ import type { Task } from "../ipc/autonomous";
 import type { UsageRecord } from "../ipc/assistant";
 import type { RateLimits } from "../ipc/usageLimits";
 import { pastPauseLine, shepherdLimits } from "./limits";
-import { startScheduler } from "./scheduler";
+import { REVIVED, startScheduler } from "./scheduler";
 import { startDecisionKeeper } from "./decisions";
 import { IMPROVEMENT_GUIDE, reviewOf, reviewPrompt } from "./improve";
 import { AUTONOMOUS_PURPOSE, createPump, createRunMeter, defaultLater, type ProjectFacts, type Pump } from "./pump";
@@ -148,6 +148,37 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     return { task, message: null };
   }
 
+  /** A live task whose session was taken off the rail (closed from the rail by
+   *  hand): queued again in its slot and, when its conversation was recorded,
+   *  started there resuming it, so it keeps its context. Without one, it waits in
+   *  the queue for a fresh start on its branch. The task, when it started. */
+  async function revive(runId: string, taskId: string, text?: string): Promise<{ task: Task | null; how: string }> {
+    const t = (await store.tasks(runId)).find((x) => x.id === taskId);
+    if (!t) throw new Error(`no task ${taskId}`);
+    if (t.state !== "running" && t.state !== "blocked") throw new Error(`"${t.title}" is ${t.state}: only a live task's worker is brought back`);
+    if (t.session && (autopilot.get(t.session)?.state ?? "stopped") !== "stopped") autopilot.stop(t.session, "its session was taken off the rail");
+    const conversation = store.settings(runId).transcripts[taskId] ?? null;
+    const queued = await store.putTask({ ...t, state: "queued", started: null, why: "its session was taken off the rail" });
+    const fresh = `queued again: a fresh start carries on from ${t.branch ?? "its branch"}'s commits`;
+    if (!conversation || !t.slot) return { task: null, how: `${fresh} (no conversation of it was recorded)` };
+    const prompt = text?.trim() || REVIVED;
+    let task: Task;
+    try {
+      task = await startTaskWorker(
+        { store, port, now, ...(deps.limits && { limits: deps.limits }), ...(deps.machines && { machines: deps.machines }) },
+        runId,
+        taskId,
+        { prompt, slot: t.slot, resume: conversation },
+      );
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      await store.putTask({ ...queued, why: `its session was taken off the rail, and resuming it failed: ${why}` }).catch(() => {});
+      return { task: null, how: `${fresh} (resuming its conversation failed: ${why})` };
+    }
+    shepherd(task, null);
+    return { task, how: `resumed its conversation in ${t.slot}` };
+  }
+
   /** The shepherd comes once the session is up; a failure is the run's to hear. */
   function shepherd(task: Task, steps: PlanStep[] | null) {
     const { runId, id: taskId } = task;
@@ -166,6 +197,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     autopilot,
     startWorker,
     shepherd: (task) => shepherd(task, null),
+    revive,
     land(runId, taskId) {
       void deps.land(runId, taskId).catch(async (e: unknown) => {
         const why = e instanceof Error ? e.message : String(e);
@@ -301,6 +333,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     port,
     autopilot,
     startWorker: (runId, taskId) => startWorker(runId, taskId, null),
+    revive,
     land: deps.land,
     ...(deps.landing && { landing: deps.landing }),
     thinking: (runId) => pump.thinking(runId),

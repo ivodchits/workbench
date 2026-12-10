@@ -17,7 +17,7 @@ import { fakeRunBackend } from "./fakeBackend.test-util";
 import { DISCARD, KEEP_BOTH, KEEP_STARTED } from "./decisions";
 import { createOrchestrator, hostsItself, workerPrompt } from "./orchestrator";
 import { BATCH_MAX, BATCH_MS, createRunMeter, eventText, HEARTBEAT_MS, RETRY_MS } from "./pump";
-import { CARRY_ON, FINISH_GRACE_MS, LIMITS_POLL_MS, RESUMED, START_RETRY_MAX_MS, START_RETRY_MS } from "./scheduler";
+import { CARRY_ON, FINISH_GRACE_MS, GONE_MS, LIMITS_POLL_MS, RESUMED, REVIVED, START_RETRY_MAX_MS, START_RETRY_MS } from "./scheduler";
 import { createRunStore } from "./store";
 import { NO_MACHINES, type RunMachines } from "./away";
 
@@ -1659,6 +1659,46 @@ describe("recovery and tidy slots (AM7.4)", () => {
     expect((await s.store.tasks(runId)).find((t) => t.id === ids.merge)).toMatchObject({ state: "running", session: "w5", slot: "game-slot-1" });
     await flush();
     expect(s.autopilot.started.map((r) => r.instanceId)).toEqual(["w5"]);
+  });
+
+  it("brings back a live task whose session was closed from the rail, resuming its conversation in its slot", async () => {
+    const s = await setup([], { quiet: true, sessions: [session({ id: "w9", projectId: "p1", phase: "idle" })] });
+    const runId = s.run!.id;
+    const t = await s.store.putTask({ runId, title: "Settlement gap", source: "brief", state: "running", session: "gone-1", slot: "game-slot-4", branch: "agent/s" });
+    await s.store.setSettings(runId, { transcripts: { [t.id]: "conv-settle" } });
+    await flush();
+    // Not at once: the rail may still be loading.
+    expect(s.port.calls.some((c) => c.name === "startWorker")).toBe(false);
+    s.backend.clock.now += GONE_MS;
+    await s.fire(GONE_MS);
+    const start = s.port.calls.find((c) => c.name === "startWorker");
+    expect(start?.args[0]).toMatchObject({ slot: "game-slot-4", branch: "agent/s", resume: "conv-settle", prompt: REVIVED });
+    const now = (await s.store.tasks(runId)).find((x) => x.id === t.id)!;
+    expect(now).toMatchObject({ state: "running", slot: "game-slot-4", branch: "agent/s" });
+    expect(now.session).not.toBe("gone-1");
+    const posts = (await s.store.posts(runId, null, 30)).map((p) => p.body);
+    expect(posts).toContain('"Settlement gap"\'s session was closed from the rail while it worked: resumed its conversation in game-slot-4.');
+  });
+
+  it("queues a live task again when its session left the rail with no conversation recorded, and stop_worker doesn't trip on it", async () => {
+    const ids: Record<string, string> = {};
+    const s = await setup([() => calls(call("resume_worker", { task_id: ids.a }), call("stop_worker", { task_id: ids.b, why: "wrong way" })), say("Done.")], {
+      quiet: true,
+      sessions: [session({ id: "w9", projectId: "p1", phase: "idle" })],
+    });
+    const runId = s.run!.id;
+    ids.a = (await s.store.putTask({ runId, title: "A", source: "brief", state: "running", session: "gone-a", slot: "game-slot-1", branch: "agent/a" })).id;
+    ids.b = (await s.store.putTask({ runId, title: "B", source: "brief", state: "running", session: "gone-b", slot: "game-slot-2", branch: "agent/b" })).id;
+    await s.store.say(runId, "bring A back, stop B");
+    await flush();
+    const out = results(s.sent[1].params);
+    expect(out).toContain("off the rail");
+    expect(out).toContain("no conversation of it was recorded");
+    expect(out).not.toContain("no session");
+    expect(s.port.calls.filter((c) => c.name === "stopSession")).toEqual([]);
+    const tasks = await s.store.tasks(runId);
+    expect(tasks.find((x) => x.id === ids.a)).toMatchObject({ state: "queued", slot: "game-slot-1", branch: "agent/a" });
+    expect(tasks.find((x) => x.id === ids.b)).toMatchObject({ state: "failed" });
   });
 
   it("tells a requeued task's new worker to carry on from the commits on its branch", () => {

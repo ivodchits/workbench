@@ -435,7 +435,7 @@ export const localPort: WorkbenchPort = {
     if (mandate?.text.trim()) rememberMandate(i.id, mandate);
     return { id: i.id, title: i.title, message };
   },
-  async startWorker({ projectId, title, slot, branch, base, model, effort, prompt }) {
+  async startWorker({ projectId, title, slot, branch, base, model, effort, prompt, resume }) {
     const project = getRegistry().projects.find((p) => p.id === projectId);
     if (!project) throw new Error(`no project with id ${projectId}`);
     if (project.remoteSshDest) throw new Error("A run's workers work on this machine's projects only.");
@@ -462,6 +462,7 @@ export const localPort: WorkbenchPort = {
       model,
       effort,
       permissionMode: "auto",
+      ...(resume && { resumeSession: resume }),
       beforeLaunch: async (inst) => {
         void deliverPrompt(
           { instanceId: inst.id, running: () => false, launch: () => {}, typedOnly: false },
