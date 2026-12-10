@@ -182,7 +182,7 @@ export async function routeWorkerMedia(
 /** How long a new worker's session gets to come up before its shepherd gives up. */
 export const SESSION_UP_MS = 120_000;
 
-type ShepherdPort = Pick<WorkbenchPort, "listSessions" | "onPhase">;
+type ShepherdPort = Pick<WorkbenchPort, "listSessions" | "onPhase"> & Partial<Pick<WorkbenchPort, "readSessionFile" | "readProjectFile" | "listProjects">>;
 
 /** Resolves once the session is running (any phase but offline or ended); throws
  *  when it doesn't come up in `ms`. */
@@ -206,21 +206,50 @@ export function whenRunning(port: ShepherdPort, instanceId: string, ms = SESSION
   });
 }
 
+/** The task as its shepherd takes it. A plan file that isn't in the worker's
+ *  worktree (uncommitted, or on another branch than the worker's) can't be read
+ *  there, which failed the shepherd outright (the 2026-12-09 run): the task then
+ *  runs on a plan written for it, its body pointing at the plan where it is, in
+ *  the project's main folder. Unchanged when the plan is there, or can't be found
+ *  anywhere (the shepherd's own error says so). */
+export async function planInReach(port: ShepherdPort, task: Task, projectId: string | null): Promise<Task> {
+  if (!task.planPath || !task.session || !port.readSessionFile) return task;
+  try {
+    await port.readSessionFile(task.session, task.planPath);
+    return task;
+  } catch {
+    // Not in the worktree: look in the project's own folder.
+  }
+  if (!projectId || !port.readProjectFile) return task;
+  try {
+    await port.readProjectFile(projectId, task.planPath);
+  } catch {
+    return task;
+  }
+  const root = port.listProjects?.().find((p) => p.id === projectId)?.rootPath;
+  const where = root ? `${root.replace(/[\\/]+$/, "")}/${task.planPath}` : `${task.planPath} in the project's main folder`;
+  const body = `${task.body.trim()}\n\nThis task follows the plan ${task.planPath}, which isn't in your worktree: read it at ${where} (read only; don't edit that copy).`.trim();
+  return { ...task, planPath: null, body };
+}
+
 /** Put a shepherd on a running task's worker: an autopilot reporting to the run,
  *  until its plan is done, on the task's project plan or one written for it. */
 export async function startShepherd(
   deps: { autopilot: Pick<AutopilotManager, "start">; port: ShepherdPort; now?: () => number },
   task: Task,
-  opts: { steps?: PlanStep[] | null; waitMs?: number; ignoreLimits?: IgnoreLimits } = {},
+  opts: { steps?: PlanStep[] | null; waitMs?: number; ignoreLimits?: IgnoreLimits; note?: (text: string) => void } = {},
 ): Promise<Autopilot> {
   if (!task.session) throw new Error(`"${task.title}" has no worker`);
   await whenRunning(deps.port, task.session, opts.waitMs);
-  const title = deps.port.listSessions().find((s) => s.id === task.session)?.title ?? task.title;
+  const session = deps.port.listSessions().find((s) => s.id === task.session);
+  const title = session?.title ?? task.title;
+  const planned = await planInReach(deps.port, task, session?.projectId ?? null);
+  if (planned !== task) opts.note?.(`"${task.title}"'s plan ${task.planPath} isn't in its worker's worktree (not committed on its branch): its shepherd runs on the task instead, and the worker reads the plan in the project's main folder.`);
   return deps.autopilot.start({
     instanceId: task.session,
     threadId: "",
     run: { runId: task.runId, taskId: task.id },
-    ...shepherdPlan(task, opts.steps ?? null, title, (deps.now ?? Date.now)()),
+    ...shepherdPlan(planned, opts.steps ?? null, title, (deps.now ?? Date.now)()),
     untilDone: true,
     notifyDecisions: false,
     // The run's pause line (AM5.2): its shepherds wait there for the reset.

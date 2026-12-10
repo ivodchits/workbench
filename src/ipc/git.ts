@@ -73,6 +73,10 @@ export interface SlotResult {
   base: string;
   /** The worktree was made just now: the project's setup is still owed. */
   created: boolean;
+  /** Uncommitted changes found there and kept (`git status --porcelain` lines, at
+   *  most 5): it was on this very branch, so they're the task's own unfinished
+   *  work, as after a requeue mid-merge. */
+  kept?: string[];
 }
 
 /** Make the slot `name` (a folder under `baseDir`, else the default worktree area)

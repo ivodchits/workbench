@@ -48,6 +48,7 @@ import {
 } from "../../autonomous/improve";
 import { pastPauseLine } from "../../autonomous/limits";
 import type { RateLimits } from "../../ipc/usageLimits";
+import type { StoredFile } from "../../ipc/assistant";
 import { allPosts } from "../../autonomous/rotation";
 import type { RunStore } from "../../autonomous/store";
 import type { PlanStep } from "../generatedPlan";
@@ -83,6 +84,9 @@ export interface RunHost {
   autopilot: Pick<AutopilotManager, "get" | "pause" | "resume" | "stop">;
   /** Start a queued task's worker and its shepherd; the task as started. */
   startWorker(runId: string, taskId: string, steps: PlanStep[] | null): Promise<{ task: Task; message: string | null }>;
+  /** Put a shepherd on a running task's worker again (a requeued task's session
+   *  resumed); a failure is posted to the run. Fire and forget. */
+  shepherd?(task: Task): void;
   /** Land a finished task (its outcome comes back as an event); fire and forget. */
   land(runId: string, taskId: string): void;
   /** Whether a task's landing is in progress: one in "landing" that isn't was cut
@@ -611,8 +615,10 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
         runId: run.id,
         title: t.title,
         source: t.source,
-        // Requeued, it keeps its slot and branch: started again, it carries on there (AM7.4).
-        ...(requeue ? { state: "queued" as const, session: null, started: null } : { state: "failed" as const, ended: now() }),
+        // Requeued, it keeps its slot and branch: started again, it carries on there
+        // (AM7.4). Its session is kept too, closed: resume_worker can bring it back,
+        // and a fresh start takes it off the rail.
+        ...(requeue ? { state: "queued" as const, started: null } : { state: "failed" as const, ended: now() }),
         why: `stop_worker: ${why.trim()}`,
       });
       trace(run.id, "session", { action: "close", why: `stop_worker${requeue ? " (requeue)" : ""}: ${why.trim()}`, taskId: t.id, session: id });
@@ -625,7 +631,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
   const resumeWorker = defineTool({
     name: "resume_worker",
     description:
-      "Bring back a task's worker whose session closed (the app was closed, the page reloaded, or the user closed it): its conversation is resumed in its slot, in the background, so it keeps all its context, and it's sent text (else \"carry on where you were\"). Its shepherd goes on too. Use it instead of stop_worker with requeue whenever the session can come back: a fresh start loses what was only in the session.",
+      "Bring back a task's worker whose session closed (the app was closed, the page reloaded, or the user closed it): its conversation is resumed in its slot, in the background, so it keeps all its context, and it's sent text (else \"carry on where you were\"). Its shepherd goes on too. Use it instead of stop_worker with requeue whenever the session can come back: a fresh start loses what was only in the session. A requeued task (queued, started before) is brought back the same way, running again in its slot with a new shepherd: use it when its fresh start can't happen (its slot has work in progress) or when its old conversation is worth keeping.",
     schema: z.object({ task_id: taskId, text: z.string().min(1).max(20_000).optional() }),
     tier: "reversible",
     timeoutMs: 120_000,
@@ -634,11 +640,18 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       liveFor(run, "the message");
       const t = await taskOf(host, run, task_id);
       const id = sessionOf(t);
-      if (t.state !== "running" && t.state !== "blocked" && t.state !== "landing") throw new Error(`"${t.title}" is ${t.state}: only a live task's worker is resumed`);
+      const requeued = t.state === "queued";
+      if (t.state !== "running" && t.state !== "blocked" && t.state !== "landing" && !requeued) throw new Error(`"${t.title}" is ${t.state}: only a live or requeued task's worker is resumed`);
       const phase = host.port.listSessions().find((x) => x.id === id)?.phase;
       const was = !phase || phase === "offline" || phase === "ended" ? "closed" : "running";
       trace(run.id, "session", { action: "resume", why: "resume_worker", taskId: t.id, session: id, phase: phase ?? null });
       await host.port.resumeWorker(id);
+      if (requeued) {
+        const running = await store.putTask({ ...t, state: "running", started: now(), why: "resume_worker: its earlier session brought back" });
+        await host.port.sendPrompt(id, text?.trim() || "Your session was resumed after a stop. Carry on with your task where you were: check git status first.");
+        host.shepherd?.(running);
+        return { resumed: t.id, was, state: "running" };
+      }
       if (t.state === "landing") return { resumed: t.id, was, note: "it's landing: land_task lands it again if its landing was cut off" };
       const prompt = text?.trim() || "Your session was resumed. Carry on where you were.";
       const shepherd = host.autopilot.get(id);
@@ -872,17 +885,25 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
   const postTool = defineTool({
     name: "post",
     description:
-      "Post to the run's feed for the user: news worth knowing (a design choice, a surprise, a failure, a scope change), a decision you made (kind decided: it reads \"decided — reply to overrule\"), or a reply to their message (reply_to its post id). One or two plain sentences, tagged with the task.",
+      "Post to the run's feed for the user: news worth knowing (a design choice, a surprise, a failure, a scope change), a decision you made (kind decided: it reads \"decided — reply to overrule\"), or a reply to their message (reply_to its post id). One or two plain sentences, tagged with the task. files: absolute paths on this machine of what the user should look at (a worker's renders, screenshots, look-test sheets, a clip, a report): pictures show in the post, other files as cards that open; a worker's are in its slot's folder.",
     schema: z.object({
       text: z.string().min(1).max(4000),
       kind: z.enum(["news", "decided", "reply"]).optional().describe("news (default), decided, or reply."),
       task_id: z.string().optional(),
       reply_to: z.number().int().optional().describe("The post id this answers (the user's message's)."),
+      files: z.array(z.string().trim().min(1)).max(MAX_ATTACHMENTS).optional().describe("Absolute paths of files on this machine to show with the post (each up to 200 MB)."),
     }),
     tier: "reversible",
     async run(i, ctx) {
       const run = runOf(host, ctx.threadId);
       if (i.task_id) await taskOf(host, run, i.task_id);
+      let media: StoredFile[] = [];
+      let failed: string[] = [];
+      if (i.files?.length) {
+        if (!ctx.fromPaths) throw new Error("Files can't be posted here: post without them.");
+        ({ stored: media, failed } = await ctx.fromPaths(i.files));
+        if (!media.length) throw new Error(`None of the files could be posted: ${failed.join("; ")}`);
+      }
       const p: Post = await store.post({
         runId: run.id,
         taskId: i.task_id ?? null,
@@ -890,8 +911,9 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
         author: "orchestrator",
         body: i.text.trim(),
         replyTo: i.reply_to ?? null,
+        ...(media.length && { media }),
       });
-      return { post: p.id };
+      return { post: p.id, ...(media.length && { files: media.map((f) => f.name) }), ...(failed.length && { failed }) };
     },
   });
 

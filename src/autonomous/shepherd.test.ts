@@ -153,6 +153,32 @@ describe("starting a shepherd", () => {
     expect(listeners.size).toBe(0);
   });
 
+  it("runs on the task when its plan isn't in the worker's worktree, pointing the worker at the main folder's copy", async () => {
+    const { store, task: t } = await setup();
+    const task = await store.putTask({ ...t, planPath: "docs/plan.md", body: "Do 11.5c." });
+    const inMain = new Set(["docs/plan.md"]);
+    const inTree = new Set<string>();
+    const port = {
+      listSessions: () => [{ id: "w1", title: "Fix the lobby", phase: "working", projectId: "p1" } as SessionRef],
+      onPhase: () => () => {},
+      listProjects: () => [{ id: "p1", rootPath: "A:\\repos\\game\\" } as never],
+      readSessionFile: async (_id: string, path: string) => (inTree.has(path) ? "plan" : Promise.reject(new Error("no such file"))),
+      readProjectFile: async (_id: string, path: string) => (inMain.has(path) ? "plan" : Promise.reject(new Error("no such file"))),
+    };
+    const started: StartRequest[] = [];
+    const notes: string[] = [];
+    const autopilot = { start: async (r: StartRequest) => (started.push(r), {} as Autopilot) };
+    await startShepherd({ autopilot, port, now: () => 0 }, task, { note: (n) => notes.push(n) });
+    expect(started[0].planPath).toBeUndefined();
+    expect(started[0].generated?.text).toContain("This task follows the plan docs/plan.md, which isn't in your worktree: read it at A:\\repos\\game/docs/plan.md");
+    expect(notes[0]).toContain("isn't in its worker's worktree");
+    // In the worktree: the plan itself, no note.
+    inTree.add("docs/plan.md");
+    await startShepherd({ autopilot, port, now: () => 0 }, task, { note: (n) => notes.push(n) });
+    expect(started[1].planPath).toBe("docs/plan.md");
+    expect(notes).toHaveLength(1);
+  });
+
   it("gives up on a session that doesn't come up", async () => {
     const { task } = await setup();
     const port = { listSessions: () => [], onPhase: () => () => {} };

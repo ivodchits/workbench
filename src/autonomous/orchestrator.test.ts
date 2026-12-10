@@ -923,6 +923,25 @@ describe("the feed and the composer (AM4.2)", () => {
   }
   const prompts = (port: Awaited<ReturnType<typeof setup>>["port"]) => port.calls.filter((c) => c.name === "sendPrompt").map((c) => c.args.slice(0, 2));
 
+  it("posts the files it shows you with the post, and says which couldn't be", async () => {
+    const sheet = { id: "f9", name: "ashfall.png", mime: "image/png", size: 20, path: "C:/att/f9.png", thumb: "data:image/jpeg;base64,x" };
+    const asked: string[][] = [];
+    const withPaths: AttachmentHost = {
+      ...attachments,
+      fromPaths: async (paths) => (asked.push([...paths]), { stored: [sheet], failed: ["C:/slots/game-1/gone.mp4: not found"] }),
+    };
+    const s = await setup(
+      [() => calls(call("post", { text: "The look-test sheets are in.", files: ["C:/slots/game-1/ashfall.png", "C:/slots/game-1/gone.mp4"] })), say("Posted.")],
+      { quiet: true, attachments: withPaths },
+    );
+    await s.store.say(s.run!.id, "show me the sheets");
+    await flush();
+    expect(asked).toEqual([["C:/slots/game-1/ashfall.png", "C:/slots/game-1/gone.mp4"]]);
+    const post = (await s.store.posts(s.run!.id, null, 20)).find((p) => p.author === "orchestrator")!;
+    expect(post.media).toEqual([sheet]);
+    expect(JSON.stringify(lastOf(s.sent[1].params.messages).content)).toContain("gone.mp4: not found");
+  });
+
   it("carries your reply to its decision to that task's worker as a correction", async () => {
     const { store, port, run, lobby, sent } = await twoWorkers([
       (p) => {
@@ -1625,7 +1644,21 @@ describe("recovery and tidy slots (AM7.4)", () => {
     expect(s.port.calls.filter((c) => c.name === "killSession").map((c) => c.args[0])).toEqual(["w2"]);
     expect(s.landed).toEqual([ids.fade]);
     const save = (await s.store.tasks(runId)).find((t) => t.id === ids.save)!;
-    expect(save).toMatchObject({ state: "queued", session: null, slot: "game-slot-4", branch: "agent/d" });
+    expect(save).toMatchObject({ state: "queued", session: "w4", slot: "game-slot-4", branch: "agent/d" });
+  });
+
+  it("brings a requeued task's earlier session back with resume_worker, running again with a new shepherd", async () => {
+    const ids: Record<string, string> = {};
+    const s = await setup([() => calls(call("resume_worker", { task_id: ids.merge })), say("Back on it.")], { quiet: true, sessions: offline("w5") });
+    const runId = s.run!.id;
+    ids.merge = (await s.store.putTask({ runId, title: "Merge main into bosses", source: "brief", state: "queued", session: "w5", slot: "game-slot-1", branch: "bosses" })).id;
+    await s.store.say(runId, "its slot has the half-done merge: bring it back");
+    await flush();
+    expect(s.port.calls.filter((c) => c.name === "resumeWorker").map((c) => c.args[0])).toEqual(["w5"]);
+    expect(s.port.calls.some((c) => c.name === "sendPrompt" && c.args[0] === "w5")).toBe(true);
+    expect((await s.store.tasks(runId)).find((t) => t.id === ids.merge)).toMatchObject({ state: "running", session: "w5", slot: "game-slot-1" });
+    await flush();
+    expect(s.autopilot.started.map((r) => r.instanceId)).toEqual(["w5"]);
   });
 
   it("tells a requeued task's new worker to carry on from the commits on its branch", () => {

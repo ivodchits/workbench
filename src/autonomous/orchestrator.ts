@@ -133,7 +133,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     const before = (await store.tasks(runId)).find((t) => t.id === taskId);
     if (!before) throw new Error(`no task ${taskId}`);
     const settings = store.settings(runId);
-    const { target, ignoreLimits } = settings;
+    const { target } = settings;
     // An improvement review's worker only reads, and reports its findings.
     // On another machine it starts from the home target as sent there (AM6.4).
     const from = before.machine ? `${homeBranch(runId)} (the run's ${target ?? "target"} from its home machine)` : target;
@@ -144,13 +144,20 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       taskId,
       { prompt },
     );
-    // The shepherd comes once the session is up; a failure is the run's to hear.
-    void startShepherd({ autopilot, port, now }, task, { steps, ignoreLimits: shepherdLimits(ignoreLimits) }).catch(async (e: unknown) => {
+    shepherd(task, steps);
+    return { task, message: null };
+  }
+
+  /** The shepherd comes once the session is up; a failure is the run's to hear. */
+  function shepherd(task: Task, steps: PlanStep[] | null) {
+    const { runId, id: taskId } = task;
+    const note = (body: string) => void store.post({ runId, taskId, kind: "news", author: "system", body }).catch(() => {});
+    const ignoreLimits = store.settings(runId).ignoreLimits;
+    void startShepherd({ autopilot, port, now }, task, { steps, ignoreLimits: shepherdLimits(ignoreLimits), note }).catch(async (e: unknown) => {
       const why = e instanceof Error ? e.message : String(e);
       await store.post({ runId, taskId, kind: "problem", author: "system", body: `"${task.title}" has no shepherd: ${why}.` }).catch(() => {});
       await store.tell(runId, "worker_stopped", { taskId, session: task.session, why: `its shepherd didn't start: ${why}`, summary: "" }).catch(() => {});
     });
-    return { task, message: null };
   }
 
   const host: RunHost = {
@@ -158,6 +165,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     port,
     autopilot,
     startWorker,
+    shepherd: (task) => shepherd(task, null),
     land(runId, taskId) {
       void deps.land(runId, taskId).catch(async (e: unknown) => {
         const why = e instanceof Error ? e.message : String(e);

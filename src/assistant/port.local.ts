@@ -443,6 +443,12 @@ export const localPort: WorkbenchPort = {
     const baseDir = (await getPref("worktreeBasePath", "")).trim() || undefined;
     const made = await prepareSlot(project.rootPath, slot, branch, { baseDir, base: base ?? undefined });
     let message: string | null = null;
+    // Its own unfinished work, left uncommitted by an earlier worker: told, so it
+    // looks before doing anything (a merge may be half done).
+    const kept = made.kept?.length
+      ? `\n\nThe folder has uncommitted changes from an earlier worker on this task, kept for you: ${made.kept.join("; ")}${made.kept.length >= 5 ? "; …" : ""}. Run git status first (a merge or rebase may be in progress) and finish or redo that work; don't discard it unless it's clearly wrong.`
+      : "";
+    if (kept) message = `${slot} had uncommitted changes on ${made.branch}; they're the task's own, so they were kept and its worker was told.`;
     // A slot made just now gets the project's setup once; a reused one is warm.
     const command = (project.worktreeSetupCommand ?? "").trim();
     if (made.created && (command || project.worktreeCopyEnv)) {
@@ -459,7 +465,7 @@ export const localPort: WorkbenchPort = {
       beforeLaunch: async (inst) => {
         void deliverPrompt(
           { instanceId: inst.id, running: () => false, launch: () => {}, typedOnly: false },
-          prompt.trim(),
+          prompt.trim() + kept,
         ).done.then((o) => {
           if (!o.ok) console.warn(`autonomous: the task of "${inst.title}" wasn't taken: ${o.why}`);
         });

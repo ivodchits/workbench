@@ -292,6 +292,10 @@ pub struct SlotResult {
     pub base: String,
     /// The worktree was made just now: the project's setup command is still owed.
     pub created: bool,
+    /// Uncommitted changes found there and kept (`git status --porcelain` lines, at
+    /// most 5): the slot was on this very branch, so they're the task's own
+    /// unfinished work (a requeue mid-merge, say). Empty otherwise.
+    pub kept: Vec<String>,
 }
 
 /// Make the slot `name` ready for a task: check `branch` out there, reset to
@@ -369,7 +373,12 @@ pub fn prepare_slot(
         }
         let dirty = git_stdout(&path, &["status", "--porcelain"]).ok_or("couldn't read the slot's status")?;
         if !dirty.trim().is_empty() {
-            let files: Vec<&str> = dirty.lines().take(5).collect();
+            let files: Vec<String> = dirty.lines().take(5).map(str::to_owned).collect();
+            // On this very branch already: the changes are the task's own unfinished
+            // work (a requeued task's half-done merge), so it carries on with them.
+            if git_output(&path, &["rev-parse", "--abbrev-ref", "HEAD"]).as_deref() == Some(branch.as_str()) {
+                return Ok(SlotResult { path: path_str, branch, base, created: false, kept: files });
+            }
             return Err(format!("slot {name} has uncommitted changes: {}", files.join("; ")));
         }
         if has_work {
@@ -377,7 +386,7 @@ pub fn prepare_slot(
         } else {
             git_run(&path, &["checkout", "-q", "-B", &branch, &base])?;
         }
-        return Ok(SlotResult { path: path_str, branch, base, created: false });
+        return Ok(SlotResult { path: path_str, branch, base, created: false, kept: Vec::new() });
     }
 
     // A record of a folder that's gone would make `worktree add` refuse the path.
@@ -389,7 +398,7 @@ pub fn prepare_slot(
         git_run(root, &["worktree", "add", "-B", &branch, &path_str, &base])?;
     }
     ensure_excluded(root, &dir);
-    Ok(SlotResult { path: path_str, branch, base, created: true })
+    Ok(SlotResult { path: path_str, branch, base, created: true, kept: Vec::new() })
 }
 
 /// A branch whose work hasn't reached a run's target (autonomous plan AM7.3).
@@ -3746,6 +3755,10 @@ mod tests {
         assert_eq!(git_output(&slot, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap(), "agent/r1-t2");
         // Main has no .gitignore, so the cache shows as untracked: that's a dirty slot.
         assert!(prep("agent/r1-t3").unwrap_err().contains("uncommitted"));
+        // The same task again (a requeue): its uncommitted work is its own, and kept.
+        let again = prep("agent/r1-t2").unwrap();
+        assert!(again.kept.iter().any(|l| l.contains("target")), "{:?}", again.kept);
+        assert!(slot.join("target").join("cache").exists());
         std::fs::remove_dir_all(slot.join("target")).unwrap();
         // The first task's branch keeps its unlanded commit.
         assert!(git_output(&dir, &["log", "-1", "--format=%s", "agent/r1-t1"]).unwrap().contains("task one"));
