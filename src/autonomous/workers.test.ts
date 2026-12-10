@@ -169,6 +169,26 @@ describe("slots kept tidy (AM7.4)", () => {
     expect(stopped).toEqual(["old"]);
   });
 
+  it("takes a finished worker in the slot off the rail, and a task's own earlier closed session", async () => {
+    const { store, port, started } = setup();
+    const removed: string[] = [];
+    const phases: Record<string, "idle" | "offline"> = { old: "idle", before: "offline" };
+    const tidy: WorkerPort = {
+      ...port,
+      listSessions: () => Object.entries(phases).map(([id, phase]) => ({ id, phase }) as never),
+      stopSession: () => {},
+      killSession: async (id) => void removed.push(id),
+    };
+    const { run, ids } = await runWith(store, [{ title: "Type" }]);
+    const type = (await store.tasks(run.id)).find((t) => t.id === ids[0])!;
+    // Its first start made a session that closed; it was put back in the queue.
+    await store.putTask({ ...type, session: "before" });
+    await store.putTask({ runId: run.id, title: "Old", source: "brief", state: "landed", session: "old", slot: "tiny-game-slot-1" });
+    await startTaskWorker({ store, port: tidy }, run.id, ids[0]);
+    expect(started.map((s) => s.slot)).toEqual(["tiny-game-slot-1"]);
+    expect(removed).toEqual(["old", "before"]);
+  });
+
   it("leaves a failed task's open session its slot: its work is there to look at", async () => {
     const { store, port, started } = setup();
     const tidy: WorkerPort = { ...port, listSessions: () => [{ id: "f", phase: "done" } as never], stopSession: () => {} };

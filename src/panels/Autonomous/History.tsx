@@ -188,8 +188,8 @@ function Decisions({ history, tasks, gone }: { history: RunHistory | undefined; 
               <span style={{ flex: 1 }} />
               <span style={{ whiteSpace: "nowrap" }}>{when(d.created)}</span>
             </div>
-            <div style={{ color: "var(--wb-text)", whiteSpace: "pre-wrap", lineHeight: 1.45 }}>{d.question}</div>
-            {d.context && <div style={{ color: "var(--wb-textDim2)", whiteSpace: "pre-wrap", marginTop: 4, lineHeight: 1.45, maxHeight: 160, overflow: "auto" }}>{d.context}</div>}
+            <div className="wb-auto-text" style={{ color: "var(--wb-text)", whiteSpace: "pre-wrap", lineHeight: 1.45 }}>{d.question}</div>
+            {d.context && <div className="wb-auto-text" style={{ color: "var(--wb-textDim2)", whiteSpace: "pre-wrap", marginTop: 4, lineHeight: 1.45, maxHeight: 160, overflow: "auto" }}>{d.context}</div>}
             <RunMedia media={d.media} gone={gone} />
             <div style={{ marginTop: 6, color: d.state === "answered" ? "var(--wb-accent)" : "var(--wb-textDim2)", whiteSpace: "pre-wrap" }}>
               {decisionOutcome(d)}

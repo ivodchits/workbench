@@ -34,7 +34,7 @@
 //   stays, with its session.
 
 import type { AutopilotManager } from "../assistant/autopilot";
-import type { WorkbenchPort } from "../assistant/port";
+import type { SessionPhase, WorkbenchPort } from "../assistant/port";
 import type { Run, Task, TaskSource, TaskState } from "../ipc/autonomous";
 import type { RateLimits } from "../ipc/usageLimits";
 import { pastPauseLine, shepherdLimits } from "./limits";
@@ -50,6 +50,8 @@ export const REPORT = "report.md";
 /** A task in these states holds its slot and its resources. */
 export const ACTIVE_STATES: readonly TaskState[] = ["running", "blocked", "landing"];
 /** These count toward the numbers: a worker blocked on you counts toward none. */
+/** A session at rest, or already closed: a finished task's may come off the rail. */
+const RESTING: readonly SessionPhase[] = ["idle", "done", "offline", "ended"];
 export const BUSY_STATES: readonly TaskState[] = ["running", "landing"];
 /** Tasks you set: the brief's, and what you add later. */
 export const YOURS: ReadonlySet<TaskSource> = new Set(["brief", "user"]);
@@ -165,7 +167,7 @@ export function finalReport(tasks: readonly Task[], why: string, machineName?: (
 
 export interface SchedulerDeps {
   store: RunStore;
-  port: Pick<WorkbenchPort, "listSessions" | "interruptSession" | "sendPrompt"> & Partial<Pick<WorkbenchPort, "resumeWorker" | "stopSession">>;
+  port: Pick<WorkbenchPort, "listSessions" | "interruptSession" | "sendPrompt"> & Partial<Pick<WorkbenchPort, "resumeWorker" | "stopSession" | "killSession">>;
   /** Land a task again whose landing was cut off (the app closed mid-landing), and
    *  whether a task's landing is in progress (AM7.4). */
   land?(runId: string, taskId: string): Promise<unknown>;
@@ -435,19 +437,26 @@ export function startScheduler(deps: SchedulerDeps): () => void {
         w.covered.delete(id);
       }
     for (const x of tasks) if (x.state === "blocked" && !w.blocked.has(x.id)) w.blocked.set(x.id, t);
-    // A finished task's session still up only holds its slot: it's closed (AM7.4).
-    if (port.stopSession)
+    // A finished task's session only holds its slot and a place on the rail: once
+    // it's at rest it's closed and taken off the rail (AM7.4). One closed already
+    // (by an earlier app, or by hand) is taken off too. Its transcript stays on the
+    // run for the history, and its branch and slot are left as they are.
+    if (port.stopSession || port.killSession)
       for (const x of tasks)
         if ((x.state === "landed" || x.state === "dropped") && x.session && !w.closed.has(x.session) && !tasks.some((y) => y.session === x.session && ACTIVE_STATES.includes(y.state))) {
-          const p = sessionPhase(x.session);
-          if (p === "idle" || p === "done") {
-            w.closed.add(x.session);
-            trace(runId, "session", { action: "close", why: `leftover of a ${x.state} task`, taskId: x.id, session: x.session, phase: p });
-            try {
-              port.stopSession(x.session);
-            } catch (e) {
-              warn(`"${x.title}"'s session wasn't closed`, runId)(e);
-            }
+          const s = port.listSessions().find((y) => y.id === x.session);
+          if (!s || !RESTING.includes(s.phase)) continue;
+          w.closed.add(x.session);
+          trace(runId, "session", { action: port.killSession ? "remove" : "close", why: `leftover of a ${x.state} task`, taskId: x.id, session: x.session, phase: s.phase });
+          if (s.transcript && !store.settings(runId).transcripts[x.id])
+            await store.setSettings(runId, { transcripts: { ...store.settings(runId).transcripts, [x.id]: s.transcript } }).catch(warn("a worker's transcript wasn't recorded", runId));
+          try {
+            if (port.killSession) await port.killSession(x.session);
+            else if (s.phase === "idle" || s.phase === "done") port.stopSession!(x.session);
+          } catch (e) {
+            // Can't come off the rail (a remote tmux session): closed at least.
+            if (s.phase === "idle" || s.phase === "done") port.stopSession?.(x.session);
+            warn(`"${x.title}"'s session wasn't taken off the rail`, runId)(e);
           }
         }
     // Stopped: nothing moves, the minute included.

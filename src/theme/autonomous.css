@@ -167,6 +167,13 @@
   font: 12px var(--wb-mono);
 }
 
+/* The app shell is user-select: none (global.css); what a run says can be
+   selected and copied: post bodies, quotes, decisions' questions and context. */
+.wb-auto-text {
+  user-select: text;
+  cursor: text;
+}
+
 .wb-auto-post-you {
   border-left: 3px solid var(--wb-accent);
 }

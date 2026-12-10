@@ -280,8 +280,8 @@ function PostRow({
           </button>
         )}
       </div>
-      {quoted && <div className="wb-auto-quote">{firstLine(quoted.body)}</div>}
-      {p.body && <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.45, color: p.author === "system" ? "var(--wb-textDim2)" : "var(--wb-text)", marginTop: 2 }}>{p.body}</div>}
+      {quoted && <div className="wb-auto-quote wb-auto-text">{firstLine(quoted.body)}</div>}
+      {p.body && <div className="wb-auto-text" style={{ whiteSpace: "pre-wrap", lineHeight: 1.45, color: p.author === "system" ? "var(--wb-textDim2)" : "var(--wb-text)", marginTop: 2 }}>{p.body}</div>}
       <RunMedia media={p.media} gone={gone} />
     </div>
   );

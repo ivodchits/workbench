@@ -35,7 +35,7 @@ export { ACTIVE_STATES, cantStart, sameMachine };
 
 export type WorkerPort = Pick<WorkbenchPort, "startWorker" | "listProjects"> &
   BranchPort &
-  Partial<Pick<WorkbenchPort, "listSessions" | "stopSession">>;
+  Partial<Pick<WorkbenchPort, "listSessions" | "stopSession" | "killSession">>;
 
 /** A task whose work is over: its session, if still up, only holds its slot. */
 export const OVER_STATES: readonly Task["state"][] = ["landed", "dropped"];
@@ -46,6 +46,17 @@ const up = (port: WorkerPort, id: string | null) => {
   const phase = port.listSessions().find((s) => s.id === id)?.phase;
   return !!phase && phase !== "offline" && phase !== "ended";
 };
+
+/** Close a session and take it off the rail (its slot and branch stay); closed at
+ *  least when it can't come off (a remote tmux session). */
+async function offRail(port: WorkerPort, id: string): Promise<void> {
+  try {
+    if (port.killSession) return await port.killSession(id);
+  } catch {
+    // Closed below instead.
+  }
+  if (up(port, id)) port.stopSession?.(id);
+}
 
 /** The sessions of a machine's tasks that are over but still up, in their slots:
  *  closed before a slot is taken (AM7.4), so a finished worker never holds one. */
@@ -155,7 +166,7 @@ async function start(deps: WorkerDeps, runId: string, taskId: string, opts: Star
   // A finished task's session still in the slot goes first (AM7.4).
   for (const old of leftovers(port, there).filter((t) => t.slot === slot)) {
     trace(runId, "session", { action: "close", why: `leftover in ${slot}, before "${task.title}" starts there`, taskId: old.id, session: old.session });
-    port.stopSession?.(old.session!);
+    await offRail(port, old.session!);
   }
   const model = opts.model ?? task.model ?? settings.model;
   const effort = opts.effort ?? task.effort ?? settings.effort;
@@ -191,6 +202,13 @@ async function start(deps: WorkerDeps, runId: string, taskId: string, opts: Star
     throw e;
   }
   const saved = await store.putTask({ ...held, session: made.id });
+  // Its earlier session (a requeue, or a start that failed after its session was
+  // made), closed and no other task's, comes off the rail: this one replaces it.
+  const before = task.session;
+  if (before && before !== made.id && !up(port, before) && !tasks.some((t) => t.id !== task.id && t.session === before) && port.listSessions?.().some((x) => x.id === before)) {
+    trace(runId, "session", { action: "remove", why: `"${task.title}"'s earlier session, replaced`, taskId, session: before });
+    await offRail(port, before);
+  }
   // The run's slots (home's), and the branch its tasks land on (where the first started).
   const patch: Partial<RunSettings> = {};
   if (!place.machine && !settings.slots.includes(slot)) patch.slots = [...settings.slots, slot];

@@ -2346,6 +2346,14 @@ unless changed.
     tools and the requeue; the requeue prompt; slot choice; permission settling and
     "allow for this task"; containment; stray adoption; status seeding; the guard;
     and Rust's requeued-branch slot test.
+  - **Off the rail, not only closed (2026-12-09, from the demiurge run):** closing
+    left every finished worker on the rail as a dead session (7 landed tasks' and a
+    failed start's in one day). Now the scheduler takes a landed or dropped task's
+    session off the rail (`killSession`) once it's at rest, one closed already
+    included, after pinning its transcript to the run for the history. A start
+    takes the slot's leftover and the task's own replaced session off too, and
+    `close_session` does the same. A failed task's session stays. Branches and
+    slots are untouched (the cleanup at Turn Off still owns the slots).
   - **Live test owed** (the next longer run, with AM7.1's):
     - a restart mid-task and mid-landing with no help from you;
     - a page reload with workers running;

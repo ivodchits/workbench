@@ -110,8 +110,8 @@ function DecisionCard({ d, run, task, now, readOnly }: { d: Decision; run: Run; 
           {who} {minutesWords(waiting)}
         </span>
       </div>
-      <div style={{ color: "var(--wb-text)", whiteSpace: "pre-wrap", lineHeight: 1.45 }}>{d.question}</div>
-      {d.context && <div style={{ color: "var(--wb-textDim2)", whiteSpace: "pre-wrap", marginTop: 4, lineHeight: 1.45, maxHeight: 220, overflow: "auto" }}>{d.context}</div>}
+      <div className="wb-auto-text" style={{ color: "var(--wb-text)", whiteSpace: "pre-wrap", lineHeight: 1.45 }}>{d.question}</div>
+      {d.context && <div className="wb-auto-text" style={{ color: "var(--wb-textDim2)", whiteSpace: "pre-wrap", marginTop: 4, lineHeight: 1.45, maxHeight: 220, overflow: "auto" }}>{d.context}</div>}
       <RunMedia media={d.media} />
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
         {d.options.map((o) => (

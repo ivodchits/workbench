@@ -118,6 +118,14 @@ function rebuildAtlas(): void {
   for (const entry of pool.values()) entry.term.clearTextureAtlas();
 }
 
+
+/** A terminal votes its size as it opens, which can be before its PTY is up (a
+ *  session being resumed) or after it ended: nothing to resize, and no error for
+ *  the app log ("unhandled rejection: no active PTY"). Anything else still is. */
+function notUpYet(e: unknown): void {
+  if (String(e).includes("no active PTY")) return;
+  throw e;
+}
 export interface AcquireOptions {
   instanceId: string;
   kind: SpawnKind;
@@ -423,7 +431,7 @@ export function acquire(container: HTMLDivElement, opts: AcquireOptions): void {
       refit(entry);
       // Vote this terminal's size into the arbitration whether or not the fit
       // changed it (an unchanged size fires no `onResize`).
-      void ptyResize(opts.instanceId, term.cols, term.rows, subId);
+      ptyResize(opts.instanceId, term.cols, term.rows, subId).catch(notUpYet);
     });
   };
 
@@ -456,7 +464,7 @@ export function acquire(container: HTMLDivElement, opts: AcquireOptions): void {
     // arbitration (step 4.1). Before the subscription lands, `subId` is undefined
     // and the resize falls through to a direct PTY resize — harmless, and the seed
     // resize after `ptySubscribe` re-asserts the arbitrated size.
-    void ptyResize(opts.instanceId, cols, rows, subId);
+    ptyResize(opts.instanceId, cols, rows, subId).catch(notUpYet);
   });
 
   // Mirror the agent's terminal title into the task note (live-mirror feature).

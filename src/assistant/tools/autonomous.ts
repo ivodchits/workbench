@@ -70,6 +70,7 @@ export interface RunHost {
     | "sendPrompt"
     | "interruptSession"
     | "stopSession"
+    | "killSession"
     | "resumeWorker"
     | "choiceOf"
     | "answerChoice"
@@ -651,7 +652,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
   const closeSession = defineTool({
     name: "close_session",
     description:
-      "Close the session of a task that's over (landed, dropped or failed) and still open: it frees its slot and keeps the rail tidy. The task's state doesn't change, its branch and its work stay, and its conversation can still be read. For a live task use stop_worker.",
+      "Close the session of a task that's over (landed, dropped or failed) and take it off the rail: it frees its slot and keeps the rail tidy. The task's state doesn't change, its branch, slot and work stay, and its conversation can still be read in the run's history. For a live task use stop_worker.",
     schema: z.object({ task_id: taskId }),
     tier: "reversible",
     async run({ task_id }, ctx) {
@@ -660,10 +661,15 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       const id = sessionOf(t);
       if (!FINISHED.has(t.state) && t.state !== "queued") throw new Error(`"${t.title}" is ${t.state}: stop_worker ends a live task's worker`);
       const phase = host.port.listSessions().find((x) => x.id === id)?.phase;
-      if (!phase || phase === "offline" || phase === "ended") return { closed: t.id, note: "its session was closed already" };
+      if (!phase) return { closed: t.id, note: "its session is off the rail already" };
       if ((host.autopilot.get(id)?.state ?? "stopped") !== "stopped") host.autopilot.stop(id, "its session was closed");
-      trace(run.id, "session", { action: "close", why: "close_session", taskId: t.id, session: id, phase });
-      host.port.stopSession(id);
+      trace(run.id, "session", { action: "remove", why: "close_session", taskId: t.id, session: id, phase });
+      try {
+        await host.port.killSession(id);
+      } catch (e) {
+        if (phase !== "offline" && phase !== "ended") host.port.stopSession(id);
+        return { closed: t.id, note: `closed, but it stays on the rail: ${e instanceof Error ? e.message : String(e)}` };
+      }
       return { closed: t.id };
     },
   });

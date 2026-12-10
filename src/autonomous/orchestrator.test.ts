@@ -1574,17 +1574,24 @@ describe("recovery and tidy slots (AM7.4)", () => {
     expect(problems.map((p) => p.body)).toEqual([`"Type game" didn't start: the slot is in use by another session. It stays queued and is tried again in 30 s, then less often.`]);
   });
 
-  it("closes a finished task's session once it's idle, so it holds no slot", async () => {
-    const s = await setup([], { quiet: true, sessions: [session({ id: "w1", projectId: "p1", phase: "working" })] });
+  it("takes a finished task's session off the rail once it's at rest, so it holds no slot", async () => {
+    const s = await setup([], { quiet: true, sessions: [session({ id: "w1", projectId: "p1", phase: "working" }), { ...offline("w2")[0], transcript: "conv-0002" }, session({ id: "w3", projectId: "p1", phase: "idle" })] });
     const runId = s.run!.id;
     const t = await s.store.putTask({ runId, title: "Sort game", source: "brief", state: "landed", session: "w1", slot: "game-slot-1" });
+    // Closed already (by an earlier app): it still comes off the rail.
+    await s.store.putTask({ runId, title: "Look tests", source: "brief", state: "dropped", session: "w2", slot: "game-slot-2" });
+    // A failed task's session keeps its place: its work is there to look at.
+    await s.store.putTask({ runId, title: "Save format", source: "brief", state: "failed", session: "w3", slot: "game-slot-3" });
     await flush();
     // Still at work (its landing turn ending): left alone.
-    expect(s.port.calls.some((c) => c.name === "stopSession")).toBe(false);
+    expect(s.port.calls.filter((c) => c.name === "killSession").map((c) => c.args[0])).toEqual(["w2"]);
     s.data.sessions!.find((x) => x.id === "w1")!.phase = "done";
     await s.store.putTask({ ...t, body: "touched" });
     await flush();
-    expect(s.port.calls.filter((c) => c.name === "stopSession").map((c) => c.args[0])).toEqual(["w1"]);
+    expect(s.port.calls.filter((c) => c.name === "killSession").map((c) => c.args[0])).toEqual(["w2", "w1"]);
+    expect(s.data.sessions!.map((x) => x.id)).toEqual(["w3"]);
+    // Its conversation stays readable from the run's history.
+    expect(s.store.settings(runId).transcripts).toMatchObject({ [(await s.store.tasks(runId)).find((x) => x.session === "w2")!.id]: "conv-0002" });
   });
 
   it("gives the orchestrator resume_worker, close_session, a cut-off landing again, and a requeue that keeps its slot", async () => {
@@ -1614,7 +1621,8 @@ describe("recovery and tidy slots (AM7.4)", () => {
     expect(out).toContain('\\"resumed\\":\\"' + ids.lobby + '\\",\\"was\\":\\"closed\\"');
     expect(out).toContain("stop_worker ends a live task's worker");
     expect(s.port.calls.filter((c) => c.name === "resumeWorker").map((c) => c.args[0])).toEqual(["w1"]);
-    expect(s.port.calls.filter((c) => c.name === "stopSession").map((c) => c.args[0])).toEqual(["w2", "w4"]);
+    expect(s.port.calls.filter((c) => c.name === "stopSession").map((c) => c.args[0])).toEqual(["w4"]);
+    expect(s.port.calls.filter((c) => c.name === "killSession").map((c) => c.args[0])).toEqual(["w2"]);
     expect(s.landed).toEqual([ids.fade]);
     const save = (await s.store.tasks(runId)).find((t) => t.id === ids.save)!;
     expect(save).toMatchObject({ state: "queued", session: null, slot: "game-slot-4", branch: "agent/d" });

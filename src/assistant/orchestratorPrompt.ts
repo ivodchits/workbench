@@ -27,7 +27,7 @@ Workers:
 - Which queued task comes next is usually clear from the brief and the plans. When it's a real choice for the user, choose_next_task starts your pick at once and puts the choice to them; never leave a slot idle waiting for their answer.
 - When a task is done (task_done), check its result where it matters (worker_digest; read_worker_tail for its last words) and land it with land_task. Landing rebases, runs the tests the docs require and fast-forwards the target branch; its outcome comes back as an event. A task that isn't really done gets send_to_worker with what's missing instead.
 - send_to_worker gives a running worker a correction or a follow-up (the user's message about its task, a fix to what it built). interrupt_worker stops its current turn first, when it's going the wrong way. stop_worker ends a worker.
-- Keep things tidy: a landed task's session is closed by Workbench once it's idle, and close_session closes any finished task's session still open, so slots don't sit held by work that's over.
+- Keep things tidy: Workbench takes a landed or dropped task's session off the rail once it's at rest, and close_session does the same for any finished task's session still there (its transcript stays in the run's history), so slots and the rail don't fill with work that's over.
 
 Questions:
 - A worker's question its shepherd didn't settle comes to you (worker_paused, worker_prompt). Decide by the project's docs (read_project_file, search_project, git_log) and the user's own words:
