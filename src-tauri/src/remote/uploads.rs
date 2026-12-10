@@ -54,6 +54,10 @@ pub(super) struct UploadQuery {
     instance: String,
     #[serde(default)]
     name: String,
+    /// `file`: saved as a file even when it's a picture, so its full path comes
+    /// back (another machine's run handing files to its worker, which reads them).
+    #[serde(default, rename = "as")]
+    as_kind: String,
 }
 
 /// What became of an upload.
@@ -103,7 +107,8 @@ pub(super) async fn session_upload(
         PathBuf::from(instance.working_dir)
     };
     let name = q.name;
-    match tauri::async_runtime::spawn_blocking(move || store(&folder, &name, &body)).await {
+    let as_file = q.as_kind == "file";
+    match tauri::async_runtime::spawn_blocking(move || store(&folder, &name, &body, as_file)).await {
         Ok(Ok(upload)) => Json(upload).into_response(),
         Ok(Err(e)) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e),
         Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
@@ -122,9 +127,9 @@ fn image_ext(bytes: &[u8]) -> Option<&'static str> {
 }
 
 /// Put `bytes`, named `name` by the phone, where the session in `folder` can use it.
-fn store(folder: &Path, name: &str, bytes: &[u8]) -> Result<Upload, String> {
+fn store(folder: &Path, name: &str, bytes: &[u8], as_file: bool) -> Result<Upload, String> {
     let name = clean_name(name);
-    if bytes.len() <= IMAGE_MAX {
+    if !as_file && bytes.len() <= IMAGE_MAX {
         if let Some(ext) = image_ext(bytes) {
             let file = pasted::save_image(bytes, ext)?;
             return Ok(Upload { kind: "image", name, size: bytes.len(), file });
@@ -204,7 +209,7 @@ mod tests {
     #[test]
     fn an_image_goes_to_the_paste_folder_as_a_token_name() {
         let folder = tmp();
-        let up = store(&folder, "photo.png", &png()).unwrap();
+        let up = store(&folder, "photo.png", &png(), false).unwrap();
         assert_eq!(up.kind, "image");
         assert_eq!(up.name, "photo.png");
         // The composer's token takes 8 hex digits and the extension.
@@ -218,9 +223,18 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_asked_for_as_a_file_is_saved_in_the_folder() {
+        let folder = tmp();
+        let up = store(&folder, "sheet.png", &png(), true).unwrap();
+        assert_eq!(up.kind, "file");
+        assert_eq!(PathBuf::from(&up.file), folder.join(UPLOAD_DIR).join("sheet.png"));
+        assert!(Path::new(&up.file).is_file());
+    }
+
+    #[test]
     fn the_bytes_decide_what_is_an_image() {
         let folder = tmp();
-        let up = store(&folder, "fake.png", b"not a picture").unwrap();
+        let up = store(&folder, "fake.png", b"not a picture", false).unwrap();
         assert_eq!(up.kind, "file");
         assert_eq!(std::fs::read(&up.file).unwrap(), b"not a picture");
     }
@@ -228,8 +242,8 @@ mod tests {
     #[test]
     fn a_file_lands_in_the_ignored_upload_folder_without_clobbering() {
         let folder = tmp();
-        let a = store(&folder, "../notes.txt", b"one").unwrap();
-        let b = store(&folder, "notes.txt", b"two").unwrap();
+        let a = store(&folder, "../notes.txt", b"one", false).unwrap();
+        let b = store(&folder, "notes.txt", b"two", false).unwrap();
         let dir = folder.join(UPLOAD_DIR);
         assert_eq!(PathBuf::from(&a.file), dir.join("notes.txt"));
         assert_eq!(PathBuf::from(&b.file), dir.join("notes-2.txt"));
@@ -240,7 +254,7 @@ mod tests {
     #[test]
     fn a_missing_folder_is_refused() {
         let folder = tmp().join("gone");
-        assert!(store(&folder, "a.txt", b"x").is_err());
+        assert!(store(&folder, "a.txt", b"x", false).is_err());
     }
 
     #[test]

@@ -155,8 +155,22 @@ describe("action tools", () => {
         ...ctx,
         port: remote,
       }),
-    ).rejects.toThrow(/another machine/);
+    ).rejects.toThrow(/SSH project/);
     expect(remote.calls).toEqual([]);
+    expect(copied).toHaveLength(1);
+    // A session on another of the user's machines: the files are sent there.
+    const sentTo: [string, string, string[]][] = [];
+    const laptop = fakePort({ ...data(), sessions: [session({ id: "l1", projectId: "p1", title: "laptop work", phase: "idle", machine: "m2" })] });
+    const far = (await sendPrompt.run(sendPrompt.schema.parse({ session: "laptop work", text: "look", files: ["f1"] }), {
+      ...ctx,
+      port: laptop,
+      toMachine: async (machine: string, id: string, files: readonly { name: string }[]) => {
+        sentTo.push([machine, id, files.map((f) => f.name)]);
+        return files.map((f) => `C:/far/.workbench-uploads/${f.name}`);
+      },
+    })) as { files: string[] };
+    expect(sentTo).toEqual([["m2", "l1", ["shot.png"]]]);
+    expect(far.files).toEqual(["C:/far/.workbench-uploads/shot.png"]);
     expect(copied).toHaveLength(1);
   });
 

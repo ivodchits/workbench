@@ -262,6 +262,12 @@ export function fleetViewUpload(machine: string, instance: string, name: string,
   return invoke("fleet_view_upload", { machine, instance, name, data: Array.from(data) });
 }
 
+/** Send a file on this machine to session `instance` on another machine, saved
+ *  there as a file (a picture too): its full path there. */
+export function fleetUploadPath(machine: string, instance: string, path: string, name: string): Promise<string> {
+  return invoke("fleet_upload_path", { machine, instance, path, name });
+}
+
 /** An instance's resumable conversations on another machine (fleet plan F9.4). */
 export interface FleetSessions {
   workingDir: string;

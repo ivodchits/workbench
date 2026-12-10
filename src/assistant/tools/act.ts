@@ -17,7 +17,7 @@
 import { z } from "zod";
 import { isStale } from "../../ipc/notes";
 import { DUCK_PERMISSION_MODES, SESSION_MODELS } from "../../util/models";
-import { filesLine, MAX_ATTACHMENTS } from "../attachments";
+import { filesLine, MAX_ATTACHMENTS, type AttachmentRef } from "../attachments";
 import type { PromptDelivery, SessionPhase, SessionRef, WorkbenchPort, WorktreeLoss, WorktreeRef } from "../port";
 import type { NoteEdit } from "../protocol";
 import { quotes } from "../trust/mandate";
@@ -109,9 +109,9 @@ export const sendPrompt = defineTool({
   trust: (input, port) => ({ ...onSession(input, port), texts: [input.text] }),
   timeoutMs: 20_000,
   async run({ session, project, text, when, files }, ctx) {
-    const { port, later, attachment, toSession } = ctx;
+    const { port, later, attachment } = ctx;
     const s = findSession(port, session, project);
-    const paths = files?.length ? await filesFor(port, s, files, attachment, toSession) : [];
+    const paths = files?.length ? await filesFor(port, s, files, attachment, ctx) : [];
     const delivery = await port.sendPrompt(s.id, paths.length ? `${text}\n\n${filesLine(paths)}` : text, {
       now: when === "now",
       onFailed: (why) => later(`The prompt sent to "${s.title}" didn't go in: ${why}.`),
@@ -135,7 +135,7 @@ async function filesFor(
   s: SessionRef,
   ids: readonly string[],
   attachment: ToolContext["attachment"],
-  toSession: ToolContext["toSession"],
+  ctx: Pick<ToolContext, "toSession" | "toMachine">,
 ): Promise<string[]> {
   const refs = [...new Set(ids)].map((id) => {
     const f = attachment?.(id);
@@ -143,10 +143,25 @@ async function filesFor(
     return f;
   });
   if (port.listProjects().find((p) => p.id === s.projectId)?.remote)
-    throw new Error(`"${s.title}" runs on another machine: files can only go to a session on this computer.`);
-  if (!toSession) throw new Error("Files can't be sent to sessions here.");
+    throw new Error(`"${s.title}" runs in an SSH project: files can only go to a session on one of your Workbench machines.`);
+  return filesToSession(s, refs, ctx);
+}
+
+/** Put files where session `s` can read them: copied into its folder here, or
+ *  sent to its folder on another of the user's machines. Their paths, as it sees
+ *  them. */
+export async function filesToSession(
+  s: Pick<SessionRef, "id" | "title" | "workingDir" | "machine">,
+  refs: readonly AttachmentRef[],
+  ctx: Pick<ToolContext, "toSession" | "toMachine">,
+): Promise<string[]> {
+  if (s.machine) {
+    if (!ctx.toMachine) throw new Error(`"${s.title}" runs on another machine, and files can't be sent there from here.`);
+    return ctx.toMachine(s.machine, s.id, refs);
+  }
+  if (!ctx.toSession) throw new Error("Files can't be sent to sessions here.");
   if (!s.workingDir) throw new Error(`"${s.title}" has no folder to put the files in.`);
-  return toSession(s.workingDir, refs);
+  return ctx.toSession(s.workingDir, refs);
 }
 
 /** An existing worktree a call targets, and the running sessions already in it. */

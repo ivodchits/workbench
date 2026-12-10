@@ -85,6 +85,8 @@ export interface ToolContext {
   toSession?: (dir: string, files: readonly AttachmentRef[]) => Promise<string[]>;
   /** Store files on this machine by path (`show_files`). */
   fromPaths?: AttachmentHost["fromPaths"];
+  /** Send files to a session on another machine (`send_prompt`, `send_to_worker`). */
+  toMachine?: AttachmentHost["toMachine"];
   /** Show something in the thread that the model never sees (a note-edit chip). */
   notice(n: Notice): Promise<void>;
   /** Post a follow-up into the thread later, as a Workbench event that starts a

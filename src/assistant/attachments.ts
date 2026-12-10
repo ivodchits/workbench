@@ -46,6 +46,9 @@ export interface AttachmentHost {
   /** Store files on this machine by path, to show them (`show_files`, a run's
    *  `post`); what couldn't be stored is named in `failed`. */
   fromPaths?(paths: readonly string[]): Promise<{ stored: StoredFile[]; failed: string[] }>;
+  /** Send files to session `instanceId` on another of the user's machines, saved
+   *  in its folder there; their full paths there. */
+  toMachine?(machine: string, instanceId: string, files: readonly AttachmentRef[]): Promise<string[]>;
 }
 
 /** No attachment store (the phone's offline brain): every file is referenced. */

@@ -2597,7 +2597,36 @@ pub async fn fleet_view_upload(
     name: String,
     data: Vec<u8>,
 ) -> Result<serde_json::Value, String> {
-    view.upload(&machine, &instance, &name, data).await
+    view.upload(&machine, &instance, &name, data, false).await
+}
+
+/// Send a file on this machine (one of Duck's stored attachments) to session
+/// `instance` on another machine, saved there as a file: its full path there.
+/// For a run's worker on that machine (`send_to_worker`'s files).
+#[tauri::command]
+pub async fn fleet_upload_path(
+    view: State<'_, Arc<view::FleetView>>,
+    machine: String,
+    instance: String,
+    path: String,
+    name: String,
+) -> Result<String, String> {
+    let max = crate::remote::uploads_max();
+    let len = std::fs::metadata(&path).map_err(|e| format!("{path}: {e}"))?.len();
+    if len > max as u64 {
+        return Err(format!("{name} is over {} MB, more than another machine takes", max / (1024 * 1024)));
+    }
+    let read = path.clone();
+    let bytes = tauri::async_runtime::spawn_blocking(move || std::fs::read(&read))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{path}: {e}"))?;
+    let v = view.upload(&machine, &instance, &name, bytes, true).await?;
+    match (v.get("kind").and_then(|k| k.as_str()), v.get("file").and_then(|f| f.as_str())) {
+        (Some("file"), Some(file)) => Ok(file.to_owned()),
+        // A build from before `as=file` put a picture in its paste folder.
+        _ => Err("that machine's Workbench is too old to take files for its worker: update it".into()),
+    }
 }
 
 /// Instance `instance`'s resumable conversations on another machine (F9.4): its

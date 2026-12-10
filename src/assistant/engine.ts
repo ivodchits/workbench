@@ -1760,6 +1760,7 @@ export function createEngine(deps: EngineDeps): Engine {
           attachment: (id) => findAttachment(store.loaded(threadId), id),
           toSession: deps.attachments?.toSession,
           fromPaths: deps.attachments?.fromPaths,
+          toMachine: deps.attachments?.toMachine,
           startThread: (words, opts) => split(threadId, words, opts),
           threads: threadMoves(threadId),
           prepared,

@@ -58,6 +58,7 @@ import { filesLine, MAX_ATTACHMENTS } from "../attachments";
 import { findRunFiles } from "../../autonomous/inbox";
 import { cantMove, findMachine, machineLabel, machinesFor, NO_MACHINES, runMachines, type MachineRef, type RunMachines } from "../../autonomous/away";
 import { PLAN_PATHS, trackerSteps, unfinishedItems, type PlanStepItem, type UnfinishedItem } from "../../autonomous/unfinished";
+import { filesToSession } from "./act";
 import { defineTool, type ToolDef } from "./registry";
 
 /** What the tools act through; `index.ts` gives the app's, tests give fakes. */
@@ -508,10 +509,10 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       let paths: string[] = [];
       if (files?.length) {
         const refs = await findRunFiles(store, run.id, files);
-        const dir = host.port.listSessions().find((s) => s.id === id)?.workingDir;
-        if (!dir) throw new Error(`"${t.title}"'s worker has no folder to put the files in`);
-        if (!ctx.toSession) throw new Error("files can't be sent to workers here");
-        paths = await ctx.toSession(dir, refs);
+        const s = host.port.listSessions().find((x) => x.id === id);
+        if (!s) throw new Error(`"${t.title}"'s worker isn't on any connected machine`);
+        // Its folder here, or on the machine it runs on (sent there).
+        paths = await filesToSession(s, refs, ctx);
         text = `${words}\n\n${filesLine(paths)}`;
       }
       if (run.state === "paused") {

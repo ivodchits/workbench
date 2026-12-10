@@ -157,6 +157,7 @@ import {
   fleetHostSend,
   fleetSetWorkspace,
   fleetStatus,
+  fleetUploadPath,
   fleetWake,
   onDuckPromoted,
   onFleetChanged,
@@ -1766,6 +1767,7 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
       data: attachData,
       toSession: (dir, files) => attachToSession(dir, files.map((f) => [f.id, f.name])),
       fromPaths: (paths) => attachPaths([...paths]),
+      toMachine: (machine, instance, files) => Promise.all(files.map((f) => fleetUploadPath(machine, instance, f.path ?? "", f.name))),
     },
     tasks,
     drawings,
@@ -2144,6 +2146,7 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
       data: attachData,
       toSession: (dir, files) => attachToSession(dir, files.map((f) => [f.id, f.name])),
       fromPaths: (paths) => attachPaths([...paths]),
+      toMachine: (machine, instance, files) => Promise.all(files.map((f) => fleetUploadPath(machine, instance, f.path ?? "", f.name))),
     },
     settings: settings.get,
     digest: async (id) => {

@@ -297,12 +297,14 @@ impl FleetView {
     /// Send a file to session `instance` on machine `id` (its `/api/session/upload`,
     /// the phone's route): an image lands in that machine's paste folder. Its answer
     /// (`{ kind, name, size, file }`), or why it was refused.
-    pub async fn upload(&self, id: &str, instance: &str, name: &str, bytes: Vec<u8>) -> Result<serde_json::Value, String> {
+    /// With `as_file`, a picture is saved as a file too, and its full path comes back.
+    pub async fn upload(&self, id: &str, instance: &str, name: &str, bytes: Vec<u8>, as_file: bool) -> Result<serde_json::Value, String> {
         let target = self.target(id)?;
-        let url = reqwest::Url::parse_with_params(
-            &format!("http://{target}/api/session/upload"),
-            &[("instance", instance), ("name", name)],
-        )
+        let mut params = vec![("instance", instance), ("name", name)];
+        if as_file {
+            params.push(("as", "file"));
+        }
+        let url = reqwest::Url::parse_with_params(&format!("http://{target}/api/session/upload"), &params)
         .map_err(|e| e.to_string())?;
         let client = reqwest::Client::new();
         let mut fresh = false;

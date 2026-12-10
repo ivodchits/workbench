@@ -68,6 +68,11 @@ mod server;
 mod transcript;
 mod uploads;
 
+/// The biggest file a session takes from the phone or another machine.
+pub fn uploads_max() -> usize {
+    uploads::FILE_MAX
+}
+
 use std::net::Ipv4Addr;
 use std::sync::atomic::AtomicU64;
 use std::sync::{mpsc, Arc, Mutex};
