@@ -16,7 +16,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
-import { capMessage, errorMessage, getClient, purpose } from "../assistant/client";
+import { capMessage, errorMessage, getClient, outputSchema, purpose } from "../assistant/client";
 import { MAIN_MODEL, PRIMITIVE_MODEL } from "../assistant/prompt";
 import { gitLog } from "../ipc/git";
 import { GUESTS, PEOPLE, ROSTER, TEAM_NAMES } from "../office/roster";
@@ -417,7 +417,7 @@ async function writeScene(req: ChatterRequest, model: keyof typeof MODELS): Prom
       ...(model === "haiku" && { thinking: { type: "disabled" as const } }),
       output_config: {
         effort: "low",
-        format: { type: "json_schema", schema: z.toJSONSchema(SceneSchema) as Record<string, unknown> },
+        format: { type: "json_schema", schema: outputSchema(SceneSchema) },
       },
       messages: [{ role: "user", content: input }],
     },

@@ -11,7 +11,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
-import { capMessage, errorMessage, getClient, purpose } from "../assistant/client";
+import { capMessage, errorMessage, getClient, outputSchema, purpose } from "../assistant/client";
 import { MAIN_MODEL } from "../assistant/prompt";
 import { DRAW_H, DRAW_W, MARKERS, type DuckStroke, type PictionaryReply, type PictionaryRequest, type PictionaryResult } from "../remote/pictionary";
 import { cleanText } from "./officeChatter";
@@ -158,7 +158,7 @@ async function play(req: PictionaryRequest): Promise<PictionaryReply> {
       output_config: {
         // A drawing that reads needs some thought about its shapes; a guess, little.
         effort: guess ? "low" : "medium",
-        format: { type: "json_schema", schema: z.toJSONSchema(schema) as Record<string, unknown> },
+        format: { type: "json_schema", schema: outputSchema(schema) },
       },
       messages: [{ role: "user", content: content(req) }],
     },

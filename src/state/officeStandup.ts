@@ -19,7 +19,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
-import { capMessage, errorMessage, getClient, purpose } from "../assistant/client";
+import { capMessage, errorMessage, getClient, outputSchema, purpose } from "../assistant/client";
 import { BACKFILL_DAYS, dayOf, type Entry } from "../assistant/daylog";
 import { projectKey } from "../assistant/daylogSource";
 import { normalizeRemote } from "../assistant/remotes";
@@ -282,7 +282,7 @@ async function report(input: string): Promise<RawReport | null> {
       thinking: { type: "disabled" },
       output_config: {
         effort: "low",
-        format: { type: "json_schema", schema: z.toJSONSchema(ReportSchema) as Record<string, unknown> },
+        format: { type: "json_schema", schema: outputSchema(ReportSchema) },
       },
       messages: [{ role: "user", content: input }],
     },
@@ -304,7 +304,7 @@ async function speak(input: string): Promise<LogTeams | null> {
       thinking: { type: "disabled" },
       output_config: {
         effort: "low",
-        format: { type: "json_schema", schema: z.toJSONSchema(LogTeamsSchema) as Record<string, unknown> },
+        format: { type: "json_schema", schema: outputSchema(LogTeamsSchema) },
       },
       messages: [{ role: "user", content: input }],
     },

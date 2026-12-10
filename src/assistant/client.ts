@@ -57,6 +57,30 @@ export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** Keywords structured outputs refuse with a 400 (numeric bounds, string
+ *  lengths, item counts past 0 or 1). zod 4 gives every `.int()` safe-integer
+ *  bounds, so an `int()` anywhere in a schema failed the whole call. They're
+ *  dropped from what's sent; zod still checks the reply against all of them. */
+const UNSUPPORTED = new Set(["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minLength", "maxLength", "maxItems"]);
+
+function strip(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(strip);
+  if (!node || typeof node !== "object") return node;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node)) {
+    if (UNSUPPORTED.has(k)) continue;
+    if (k === "minItems" && typeof v === "number" && v > 1) continue;
+    // Under `properties`, keys are field names, not keywords.
+    out[k] = k === "properties" && v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([f, x]) => [f, strip(x)])) : strip(v);
+  }
+  return out;
+}
+
+/** A zod schema as a structured-output format the API takes. */
+export function outputSchema(schema: z.ZodType): Record<string, unknown> {
+  return strip(z.toJSONSchema(schema)) as Record<string, unknown>;
+}
+
 /** One call with structured output (or plain text without `schema`). */
 export interface StructuredRequest<S extends z.ZodType> {
   model: string;
@@ -84,7 +108,7 @@ export async function structured<S extends z.ZodType = z.ZodString>(
   const c = await getClient();
   const format = r.schema && {
     type: "json_schema" as const,
-    schema: z.toJSONSchema(r.schema) as Record<string, unknown>,
+    schema: outputSchema(r.schema),
   };
   const msg = await c.messages.create(
     {

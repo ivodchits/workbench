@@ -13,7 +13,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
-import { capMessage, errorMessage, getClient, purpose } from "../assistant/client";
+import { capMessage, errorMessage, getClient, outputSchema, purpose } from "../assistant/client";
 import { PRIMITIVE_MODEL } from "../assistant/prompt";
 import { readFile } from "../ipc/fs";
 import { NO_SPANISH, type SpanishAsk, type SpanishInfo, type SpanishReply, type WordOfDay } from "../remote/spanish";
@@ -166,7 +166,7 @@ async function wordOfDay(l: Learner, recent: readonly string[], today: string): 
       thinking: { type: "disabled" },
       output_config: {
         effort: "low",
-        format: { type: "json_schema", schema: z.toJSONSchema(WordSchema) as Record<string, unknown> },
+        format: { type: "json_schema", schema: outputSchema(WordSchema) },
       },
       messages: [{ role: "user", content: input(l, recent, today, pick(THEMES)) }],
     },
