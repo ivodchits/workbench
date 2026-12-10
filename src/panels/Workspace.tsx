@@ -52,6 +52,7 @@ import {
   getActiveConsoleId,
   getOpenConsoles,
   hydrateDormant,
+  minimizeConsole,
   useConsoles,
   type ConsoleSession,
 } from "../state/consoles";
@@ -406,9 +407,9 @@ function Workspace() {
       inst.find((i) => i.id === instanceId)?.projectId ?? null;
     // A torn-off console (step 4.2) lives in its own OS window, not the main dock —
     // exclude it here so no main-dock panel is added/kept for it (it docks back when
-    // `tornOff` clears).
+    // `tornOff` clears). A minimized one likewise has no panel until it's shown.
     const projConsoles: ConsoleSession[] = openConsoles.filter(
-      (c) => projectOf(c.instanceId) === projId && !c.tornOff,
+      (c) => projectOf(c.instanceId) === projId && !c.tornOff && !c.minimized,
     );
     for (const session of projConsoles) {
       if (a.getPanel(session.instanceId)) continue;
@@ -431,10 +432,15 @@ function Workspace() {
     // Drop panels for closed consoles *and* for ones just torn off (excluded from
     // `openIds`) — the removal is harmless for a torn-off one because the
     // onDidRemovePanel handler skips teardown while `tornOff` is set.
-    const openIds = new Set(openConsoles.filter((c) => !c.tornOff).map((c) => c.instanceId));
+    const openIds = new Set(openConsoles.filter((c) => !c.tornOff && !c.minimized).map((c) => c.instanceId));
     for (const panel of [...a.panels]) {
       const id = consoleInstanceId(panel);
-      if (id && !openIds.has(id)) a.removePanel(panel);
+      if (id && !openIds.has(id)) {
+        a.removePanel(panel);
+        // Forget it as the focused one, so it's activated again when it comes back
+        // (a minimized console shown again).
+        if (consoleFocusRef.current === id) consoleFocusRef.current = null;
+      }
     }
     const aId = getActiveConsoleId();
     if (aId && a.getPanel(aId) && aId !== consoleFocusRef.current) {
@@ -815,7 +821,9 @@ function Workspace() {
           // A console/shell torn off into its own OS window (step 4.2) keeps its PTY
           // and store entry; its main-dock panel was removed by the reconciler, not
           // closed — so don't tear it down here.
-          if (consoleId && getOpenConsoles().find((c) => c.instanceId === consoleId)?.tornOff) return;
+          // A minimized console keeps running the same way, with no panel at all.
+          const held = consoleId ? getOpenConsoles().find((c) => c.instanceId === consoleId) : undefined;
+          if (held?.tornOff || held?.minimized) return;
           if (shellId && getOpenShells().find((s) => s.shellId === shellId)?.tornOff) return;
           if (consoleId) closeConsole(consoleId);
           else if (shellId) closeShell(shellId);
@@ -1006,6 +1014,14 @@ function HeaderActions({ containerApi, activePanel, panels }: IDockviewHeaderAct
           {(tearConsoleId || tearShellId) && (
             <HeaderButton label="tear off into its own window" onClick={tearOffActive}>
               ⇱
+            </HeaderButton>
+          )}
+          {tearConsoleId && (
+            <HeaderButton
+              label="minimize (keeps running; open it from the rail)"
+              onClick={() => minimizeConsole(tearConsoleId)}
+            >
+              ▁
             </HeaderButton>
           )}
           <HeaderButton

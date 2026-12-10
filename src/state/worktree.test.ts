@@ -30,6 +30,7 @@ vi.mock("./consoles", () => ({
   closeConsole: (id: string) => calls.push(`close ${id}`),
   openConsole: (i: Instance) => calls.push(`open ${i.id} ${i.workingDir}`),
   resumeConsole: (i: Instance, sid: string) => calls.push(`resume ${i.id} ${i.workingDir} ${sid}`),
+  relaunchOpts: () => ({}),
 }));
 vi.mock("../panels/terminalPool", () => ({ release: vi.fn() }));
 vi.mock("./registry", () => ({

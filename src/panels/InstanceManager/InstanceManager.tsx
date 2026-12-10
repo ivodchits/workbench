@@ -28,6 +28,7 @@ import {
   closeConsole,
   getActiveConsoleId,
   getOpenConsoles,
+  minimizeConsole,
   openConsole,
   useConsoles,
 } from "../../state/consoles";
@@ -891,6 +892,13 @@ function ProjectNode({
   // A remote project (step 3.12) hides its local-only affordances: shell, editor,
   // Git panel, CLAUDE.md/MCP/skills (no transcript/git/hooks cross the SSH boundary).
   const isRemote = project.remoteSshDest != null;
+  // Consoles that could be minimized: live, in the dock (not torn off, not
+  // minimized already). Their row offers the minimize action.
+  const { open: openConsoles } = useConsoles();
+  const minimizableIds = useMemo(
+    () => new Set(openConsoles.filter((c) => c.status !== "dormant" && !c.minimized && !c.tornOff).map((c) => c.instanceId)),
+    [openConsoles],
+  );
 
   // Live tile summary: how many instances, how many have a running console, and
   // how many need you (the latter from the merged hook-fed status, step 2.2).
@@ -937,6 +945,7 @@ function ProjectNode({
       onToggleWorktree={() => onToggleWorktree(i)}
       onReview={() => onReview(i)}
       onKill={() => onKill(i)}
+      onMinimize={minimizableIds.has(i.id) ? () => minimizeConsole(i.id) : null}
     />
   );
 

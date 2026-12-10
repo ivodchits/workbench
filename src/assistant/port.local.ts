@@ -81,6 +81,7 @@ import {
   closeConsole,
   getOpenConsoles,
   openConsole,
+  relaunchOpts,
   resumeConsole,
 } from "../state/consoles";
 import { closeDiff, diffIdFor, openDiff } from "../state/diffs";
@@ -292,7 +293,8 @@ const isRemote = (i: Instance) =>
  *  time; a session of yours is shown. Any dead console is replaced. */
 function relaunch(i: Instance): void {
   if (duckTask(i.id) || runWorkerSessions.has(i.id)) {
-    resumeConsole(i, undefined, { background: true });
+    // A run's worker comes back minimized, as it started.
+    resumeConsole(i, undefined, { background: true, minimized: runWorkerSessions.has(i.id) || undefined });
     return;
   }
   setActiveProject(i.projectId);
@@ -471,7 +473,9 @@ export const localPort: WorkbenchPort = {
           if (!o.ok) console.warn(`autonomous: the task of "${inst.title}" wasn't taken: ${o.why}`);
         });
       },
+      // Out of the dock: it runs minimized, and opening it in the rail shows it.
       background: true,
+      minimized: true,
     });
     runWorkerSessions.add(i.id);
     return { id: i.id, title: i.title, slot: made, message };
@@ -546,7 +550,7 @@ export const localPort: WorkbenchPort = {
     runWorkerSessions.add(id);
     if (!running(id)) {
       if (!i.lastSessionId) throw new Error(`"${i.title}" has no past session to resume.`);
-      resumeConsole(i, undefined, { background: true });
+      resumeConsole(i, undefined, { background: true, minimized: true });
     }
     // Live once its screen or a hook says so (the status watchdog reads a
     // resumed console's screen within seconds: AM7.4).
@@ -690,13 +694,14 @@ export const localPort: WorkbenchPort = {
     if (i.remoteTmuxSession) throw new Error(`"${i.title}" runs in a tmux session: kill it from the rail.`);
     // A live console holds the folder open, which blocks removal on Windows.
     const live = getOpenConsoles().some((c) => c.instanceId === id && c.status !== "dormant");
+    const again = relaunchOpts(id); // a minimized worker comes back minimized
     closeConsole(id);
     release(id);
     let c;
     try {
       c = await worktreeDispose(project.rootPath, i.workingDir, i.branch, force);
     } catch (e) {
-      if (live) openConsole(i);
+      if (live) openConsole(i, again);
       throw e;
     }
     // Then the rail's kill path, as `killSession`.

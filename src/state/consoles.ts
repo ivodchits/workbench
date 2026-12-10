@@ -60,6 +60,10 @@ export interface ConsoleSession {
    *  isn't on screen, a hidden holder (`BackgroundConsoles`) mounts it so it
    *  spawns; it joins the dock like any console when you open its project. */
   background?: boolean;
+  /** Minimized: it keeps running (its PTY and pooled terminal stay alive) but has
+   *  no panel in the dock; the rail shows it as usual, and opening it there (any
+   *  foreground open or focus) brings it back. A run's workers start this way. */
+  minimized?: boolean;
   /** A headless worker (step D4): `claude -p` over stream-json, no PTY. It shows
    *  the transcript view; `state/headless` runs the process. */
   headless?: boolean;
@@ -106,7 +110,34 @@ const listeners = new Set<() => void>();
 
 function emit(next: ConsolesState): void {
   state = next;
+  rememberMinimized();
   for (const l of listeners) l();
+}
+
+// Which consoles are minimized, kept for the page's lifetime in the session store:
+// after a reload their PTYs still run, and `adoptLive`/`adoptStrays` bring them
+// back minimized rather than into the dock. A restart ends the PTYs, so it's moot.
+const MINIMIZED_KEY = "wb.minimizedConsoles";
+const wasMinimized: Set<string> = (() => {
+  try {
+    const raw = globalThis.sessionStorage?.getItem(MINIMIZED_KEY);
+    return new Set<string>(raw ? (JSON.parse(raw) as string[]) : []);
+  } catch {
+    return new Set<string>();
+  }
+})();
+let minimizedSaved = "";
+
+function rememberMinimized(): void {
+  const ids = state.open.filter((c) => c.minimized).map((c) => c.instanceId);
+  const json = JSON.stringify(ids);
+  if (json === minimizedSaved) return;
+  minimizedSaved = json;
+  try {
+    globalThis.sessionStorage?.setItem(MINIMIZED_KEY, json);
+  } catch {
+    /* no session storage (tests): nothing to keep */
+  }
 }
 
 function subscribe(cb: () => void): () => void {
@@ -149,6 +180,20 @@ function liveWebglCount(): number {
   return state.open.filter((c) => c.webgl && c.status !== "dormant").length;
 }
 
+/** How a console is launched. `background` starts it without focusing it;
+ *  `minimized` starts it out of the dock (see `ConsoleSession.minimized`). */
+export interface LaunchOpts {
+  background?: boolean;
+  minimized?: boolean;
+}
+
+/** Whether a (re)launch comes up minimized: a foreground launch is shown; one in
+ *  the background is minimized when asked, or when the console it replaces was. */
+function launchMinimized(opts: LaunchOpts, existing: ConsoleSession | undefined): boolean {
+  if (!opts.background) return false;
+  return opts.minimized ?? existing?.minimized ?? false;
+}
+
 /**
  * Open the console for `instance`, focusing it if already live, or relaunching
  * it if it was a dormant placeholder. A fresh/relaunched console starts in
@@ -158,7 +203,7 @@ function liveWebglCount(): number {
  * `background` starts it without focusing it (see `ConsoleSession.background`);
  * one already live is left as it is.
  */
-export function openConsole(instance: Instance, opts: { background?: boolean } = {}): void {
+export function openConsole(instance: Instance, opts: LaunchOpts = {}): void {
   const existing = state.open.find((c) => c.instanceId === instance.id);
   if (existing && existing.status !== "dormant") {
     if (!opts.background) focusConsole(instance.id);
@@ -176,6 +221,7 @@ export function openConsole(instance: Instance, opts: { background?: boolean } =
     error: null,
     focusSeq: opts.background ? 0 : ++focusSeq,
     background: opts.background || undefined,
+    minimized: launchMinimized(opts, existing) || undefined,
     headless: isHeadless(instance.id) || undefined,
     launch: ++launchSeq,
   };
@@ -215,9 +261,10 @@ export function openConsole(instance: Instance, opts: { background?: boolean } =
 export function resumeConsole(
   instance: Instance,
   sessionId?: string,
-  opts: { background?: boolean } = {},
+  opts: LaunchOpts = {},
 ): void {
-  if (state.open.some((c) => c.instanceId === instance.id)) {
+  const existing = state.open.find((c) => c.instanceId === instance.id);
+  if (existing) {
     closeConsole(instance.id);
     release(instance.id); // the only path that kills the PTY (see terminalPool)
   }
@@ -233,6 +280,7 @@ export function resumeConsole(
     error: null,
     focusSeq: opts.background ? 0 : ++focusSeq,
     background: opts.background || undefined,
+    minimized: launchMinimized(opts, existing) || undefined,
     headless: isHeadless(instance.id) || undefined,
     launch: ++launchSeq,
   };
@@ -292,6 +340,7 @@ export function adoptLive(live: LivePty[], instanceIds: string[]): void {
       status: "running" as const,
       sessionId: l.sessionId,
       remote: instance ? remoteSpawnFor(instance) : null,
+      minimized: wasMinimized.has(c.instanceId) || undefined,
     };
   });
   if (changed) emit({ ...state, open });
@@ -323,6 +372,7 @@ export function adoptStrays(live: LivePty[]): string[] {
     error: null,
     focusSeq: 0,
     background: true,
+    minimized: wasMinimized.has(l.instanceId) || undefined,
   }));
   emit({ ...state, open: [...state.open, ...added] });
   return added.map((c) => c.instanceId);
@@ -349,14 +399,45 @@ export function registerConsoleTornCloser(fn: ((instanceId: string) => void) | n
   tornCloser = fn;
 }
 
-/** Make `instanceId` the focused console (no-op if not open or already active). */
+/** Make `instanceId` the focused console, bringing it back into the dock when it
+ *  was minimized (no-op if not open, or already active and shown). */
 export function focusConsole(instanceId: string): void {
-  if (state.activeId === instanceId) return;
-  if (!state.open.some((c) => c.instanceId === instanceId)) return;
+  const session = state.open.find((c) => c.instanceId === instanceId);
+  if (!session) return;
+  if (state.activeId === instanceId && !session.minimized) return;
   const open = state.open.map((c) =>
-    c.instanceId === instanceId ? { ...c, focusSeq: ++focusSeq } : c,
+    c.instanceId === instanceId ? { ...c, focusSeq: ++focusSeq, minimized: undefined } : c,
   );
   emit({ open, activeId: instanceId });
+}
+
+/**
+ * Minimize a console: its panel leaves the dock (the Workspace reconciler drops
+ * it without tearing it down) while its session keeps running, and the rail shows
+ * it as usual; `focusConsole` (a click on its rail row) brings it back. Focus
+ * falls to the most recently focused console still shown. No-op for a console
+ * that isn't open or is torn off.
+ */
+export function minimizeConsole(instanceId: string): void {
+  const session = state.open.find((c) => c.instanceId === instanceId);
+  if (!session || session.minimized || session.tornOff) return;
+  const open = state.open.map((c) => (c.instanceId === instanceId ? { ...c, minimized: true } : c));
+  let activeId = state.activeId;
+  if (activeId === instanceId) activeId = lastFocusedShown(open);
+  emit({ open, activeId });
+}
+
+/** The most recently focused of `open` that isn't minimized, or null. */
+function lastFocusedShown(open: ConsoleSession[]): string | null {
+  const shown = open.filter((c) => !c.minimized);
+  return shown.length ? shown.reduce((a, b) => (b.focusSeq > a.focusSeq ? b : a)).instanceId : null;
+}
+
+/** How to launch `instanceId` again after a teardown (a worktree move) so it
+ *  comes back as it was: a minimized console stays out of the dock. */
+export function relaunchOpts(instanceId: string): LaunchOpts {
+  const minimized = state.open.find((c) => c.instanceId === instanceId)?.minimized;
+  return minimized ? { background: true, minimized: true } : {};
 }
 
 /**
@@ -419,12 +500,8 @@ export function closeConsole(instanceId: string): void {
   cancelQueued(instanceId);
   const open = state.open.filter((c) => c.instanceId !== instanceId);
   let activeId = state.activeId;
-  if (activeId === instanceId) {
-    activeId =
-      open.length === 0
-        ? null
-        : open.reduce((a, b) => (b.focusSeq > a.focusSeq ? b : a)).instanceId;
-  }
+  // Focus falls to a console you can see: never to a minimized one.
+  if (activeId === instanceId) activeId = lastFocusedShown(open);
   emit({ open, activeId });
 }
 

@@ -3,7 +3,9 @@
 // mounts the shown project's consoles, so a worker in another project would never
 // start. This mounts each such console off screen until it is running; from then
 // on the pool keeps it alive like any console of a project you aren't looking at,
-// and it docks when you open its project.
+// and it docks when you open its project. A minimized console (a run's worker)
+// is held the same way while it spawns, even in the project on screen, since it
+// has no dock panel to spawn in.
 
 import { useCallback } from "react";
 
@@ -22,11 +24,11 @@ export default function BackgroundConsoles() {
   const shown = useActiveProject();
   const held = open.filter(
     (c) =>
-      c.background &&
+      (c.background || c.minimized) &&
       !c.headless &&
       c.status === "spawning" &&
       !c.tornOff &&
-      instances.find((i) => i.id === c.instanceId)?.projectId !== shown,
+      (c.minimized || instances.find((i) => i.id === c.instanceId)?.projectId !== shown),
   );
   if (held.length === 0) return null;
   return (

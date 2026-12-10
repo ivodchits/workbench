@@ -27,7 +27,7 @@ import {
 import { closeDiff, diffIdFor } from "./diffs";
 import { markInterrupted } from "./status";
 import { getPendingChoice, markChoiceSent, takeHold } from "./pendingChoice";
-import { closeConsole, openConsole, resumeConsole } from "./consoles";
+import { closeConsole, openConsole, resumeConsole, type LaunchOpts } from "./consoles";
 import { answerHeadless, interruptHeadless, isHeadless } from "./headless";
 import { setActiveProject } from "./activeProject";
 import { openProjectFile } from "./editors";
@@ -324,6 +324,8 @@ export async function startNewSession(
     /** Start it without showing it (Duck's workers, D1): no project switch, no
      *  focus; `BackgroundConsoles` launches it. */
     background?: boolean;
+    /** With `background`: keep it out of the dock too, minimized (a run's workers). */
+    minimized?: boolean;
   },
   onCreated?: (instanceId: string) => void,
 ): Promise<{ instance: Instance; message: string | null }> {
@@ -370,7 +372,7 @@ export async function startNewSession(
     instance = getRegistry().instances.find((i) => i.id === id) ?? instance;
   }
   // Continue the worktree's newest conversation, when it has one.
-  const launch = (i: Instance, o?: { background?: boolean }) =>
+  const launch = (i: Instance, o?: LaunchOpts) =>
     opts.resumeSession && opts.existingWorktree
       ? resumeConsole(i, opts.resumeSession, o)
       : opts.resume && opts.existingWorktree && i.lastSessionId
@@ -387,7 +389,7 @@ export async function startNewSession(
   }
 
   if (opts.background) {
-    launch(instance, { background: true });
+    launch(instance, { background: true, minimized: opts.minimized });
     return { instance, message };
   }
   // As the rail does it: show the project, open the console, focus its panel.

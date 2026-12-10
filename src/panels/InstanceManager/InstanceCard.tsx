@@ -65,6 +65,9 @@ interface InstanceCardProps {
   /** Open (or focus) this instance's Diff/Review panel (step 2.7). */
   onReview: () => void;
   onKill: () => void;
+  /** Minimize its console (it keeps running out of the dock; a row click shows
+   *  it again), or null when it has none in the dock. */
+  onMinimize: (() => void) | null;
 }
 
 function InstanceCard({
@@ -80,6 +83,7 @@ function InstanceCard({
   onToggleWorktree,
   onReview,
   onKill,
+  onMinimize,
 }: InstanceCardProps) {
   const [hover, setHover] = useState(false);
   const [editingNote, setEditingNote] = useState(false);
@@ -339,6 +343,11 @@ function InstanceCard({
             {!isRemote && (
               <RowAction label="open working dir" onClick={() => void openPath(instance.workingDir)}>
                 🗀
+              </RowAction>
+            )}
+            {onMinimize && (
+              <RowAction label="minimize (keeps running; click the row to show it)" onClick={onMinimize}>
+                ▁
               </RowAction>
             )}
             <RowAction label="kill instance" onClick={onKill} danger>

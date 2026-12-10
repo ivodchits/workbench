@@ -31,7 +31,7 @@ import {
 import { listProjectSessions } from "../ipc/sessions";
 import { getPref } from "../ipc/prefs";
 import type { Instance, Project } from "../ipc/registry";
-import { closeConsole, getOpenConsoles, openConsole, resumeConsole } from "./consoles";
+import { closeConsole, getOpenConsoles, openConsole, relaunchOpts, resumeConsole } from "./consoles";
 import { getRegistry, updateInstance } from "./registry";
 import { release } from "../panels/terminalPool";
 
@@ -215,10 +215,11 @@ function relaunchLiveConsole(instanceId: string): void {
     (c) => c.instanceId === instanceId && c.status !== "dormant",
   );
   if (!live) return;
+  const again = relaunchOpts(instanceId); // read before the close drops it
   closeConsole(instanceId);
   release(instanceId); // the only path that kills the PTY (see terminalPool)
   const updated = getRegistry().instances.find((i) => i.id === instanceId);
-  if (updated) openConsole(updated);
+  if (updated) openConsole(updated, again);
 }
 
 /**
@@ -307,6 +308,7 @@ export async function teardownWorktree(
   const live = getOpenConsoles().some(
     (c) => c.instanceId === instance.id && c.status !== "dormant",
   );
+  const again = relaunchOpts(instance.id); // a minimized console comes back minimized
   if (live) {
     closeConsole(instance.id);
     release(instance.id); // free the dir so `git worktree remove` can delete it
@@ -331,7 +333,7 @@ export async function teardownWorktree(
     );
   } catch (e) {
     // The worktree is still on disk — reopen its console where it was and rethrow.
-    if (live) openConsole(instance);
+    if (live) openConsole(instance, again);
     throw e;
   }
 
@@ -342,7 +344,7 @@ export async function teardownWorktree(
   });
   if (live) {
     const updated = getRegistry().instances.find((i) => i.id === instance.id);
-    if (updated) openConsole(updated);
+    if (updated) openConsole(updated, again);
   }
 }
 
