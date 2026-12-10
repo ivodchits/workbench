@@ -275,6 +275,18 @@ describe("autopilot", () => {
     expect(u.calls("sendPrompt")).toEqual([["w", "continue the implementation"]]);
   });
 
+  it("compacts past half the context whatever the review said, unless the policy is never", async () => {
+    const t = setup({ reviews: [verdict({ compact: false, compactFocus: "keep the plan path" })], data: { contextUsed: { w: 62 } } });
+    await start(t);
+    await flush();
+    expect(t.calls("compactSession")).toEqual([["w", "keep the plan path"]]);
+
+    const u = setup({ reviews: [verdict({ compact: false })], data: { contextUsed: { w: 62 } } });
+    await start(u, { compactPolicy: "never" });
+    await flush();
+    expect(u.calls("compactSession")).toEqual([]);
+  });
+
   it("pauses with the question, and resumes with the user's answer as the next prompt", async () => {
     const t = setup({
       reviews: [verdict({ verdict: "needs_you", reason: "The agent asks which store to use.", question: "SQLite or Postgres for the cache?" })],

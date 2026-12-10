@@ -59,7 +59,7 @@ export function workerPrompt(task: Pick<Task, "title" | "body">, branch: string,
     ...(body ? [body] : []),
     // Started again after a requeue (AM7.4): the branch keeps the earlier worker's commits.
     ...(again ? [`An earlier worker started this task on ${branch}: read its commits first (git log) and carry on from them rather than starting over.`] : []),
-    `You're a worker in an autonomous run on this project. You work in a worktree of your own, on the branch ${branch}${target ? ` made from ${target}` : ""}. Commit your work there as you go, with clear messages; don't push, and don't switch branches. Follow the project's CLAUDE.md and docs. When the task is done, say so plainly: what you did, and how you checked it.`,
+    `You're a worker in an autonomous run on this project. You work in a worktree of your own, on the branch ${branch}${target ? ` made from ${target}` : ""}. Commit your work there as you go, with clear messages; don't push, and don't switch branches. Follow the project's CLAUDE.md and docs. Do one step of your plan per turn: when a step is done and committed, end your turn saying what you did, and the next step comes as your next prompt (your context may be compacted in between, so keep what matters in commits and files). When the task is done, say so plainly: what you did, and how you checked it.`,
   ].join("\n\n");
 }
 

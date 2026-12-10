@@ -192,6 +192,10 @@ export const AT_REST_REVIEW_MS = 60_000;
 export const BACKGROUND_REVIEW_MS = 15 * 60_000;
 
 export const COMPACT_POLICIES = ["review", "always", "never"] as const;
+/** The context fill (% of the session's window) past which a reviewed turn is
+ *  always followed by /compact under the "review" policy: half of a 1M window
+ *  is 500k tokens, about where a long session's work starts to blur. */
+export const COMPACT_FLOOR_PCT = 50;
 export type CompactPolicy = (typeof COMPACT_POLICIES)[number];
 
 /** How many steps a run takes before it stops, unless told otherwise. */
@@ -395,7 +399,7 @@ Fields:
 - For waiting, the other fields don't matter (decisions stay empty).
 - question: for needs_you, the serious question for the user, complete enough to answer without reading the session; otherwise null.
 - decisions: each small question the turn left open (asked by the agent, or a choice it said it needs), with your decision and one sentence of why. Empty when there are none. A plain "shall I continue?" is not a decision. Every other question the agent puts to the user, above all one at the end of its last message, is either settled here or makes the verdict needs_you: never pass one over.
-- compact: whether to run /compact before the next prompt. Usually true after a finished step. False for a fix-up of the same step or one that wires up what was just built, or when the context used is low (under about 40%). compactReason: one short sentence.
+- compact: whether to run /compact before the next prompt. Usually true after a finished step. False for a fix-up of the same step or one that wires up what was just built, or when the context used is low (under about 40%). Always true at 50% or more, a fix-up included: say in compactFocus what the next prompt needs kept. compactReason: one short sentence.
 - compactFocus: a short line telling /compact what to keep (the plan's path, the step just finished, anything the next step needs), or null.
 - stepDone: when finished is true, one line for the user on what the step delivered ("the lobby tests use fake timers; 14 pass"); otherwise null.
 - news: one line the user may want to know or overrule: a design choice the turn made, a surprise, a scope change, a risk it found. Null for routine progress (most turns).
@@ -901,6 +905,7 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
         return;
       }
       let verdict: Review;
+      let used: number | null = null;
       let turnText = "";
       let planText = "";
       try {
@@ -915,6 +920,7 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
         ]);
         turnText = read.text;
         planText = text;
+        used = contextUsed;
         const s = port.listSessions().find((x) => x.id === id);
         const project = s ? port.listProjects().find((p) => p.id === s.projectId)?.name : null;
         verdict = await deps.call({
@@ -951,6 +957,10 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
         return;
       }
       update(id, { background: null });
+      // Past the line, the context is cleared whatever the review thought: a worker
+      // that did six steps in one turn reached 96% in the 2026-12-09 run.
+      if (!verdict.compact && used !== null && used >= COMPACT_FLOOR_PCT)
+        verdict = { ...verdict, compact: true, compactReason: `the context is ${Math.round(used)}% full (compacted from ${COMPACT_FLOOR_PCT}%)` };
       for (const d of verdict.decisions) decided(id, { ...d, stepId: verdict.stepId, by: "review" });
       // A shepherd's step lines and news go to its run (AM2.2).
       if (a.run && deps.runs) {
