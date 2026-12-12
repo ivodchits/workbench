@@ -209,7 +209,12 @@ export function startPermissionAnswers(store: RunStore, port: AnswerPort): () =>
     if (said === ALLOW_TASK && d.taskId && call) {
       const allowed = store.settings(d.runId).allowed;
       const mine = allowed[d.taskId] ?? [];
-      if (!mine.includes(call)) await store.setSettings(d.runId, { allowed: { ...allowed, [d.taskId]: [...mine, call] } });
+      const taskId = d.taskId;
+      if (!mine.includes(call))
+        await store.setSettings(d.runId, (now) => {
+          const had = now.allowed[taskId] ?? [];
+          return { allowed: { ...now.allowed, [taskId]: had.includes(call) ? had : [...had, call] } };
+        });
     }
     try {
       if (allow) {

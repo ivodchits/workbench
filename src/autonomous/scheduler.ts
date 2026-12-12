@@ -276,7 +276,9 @@ export function startScheduler(deps: SchedulerDeps): () => void {
    *  goes on only with a correction; a dropped task's isn't resumed. */
   async function continueWorkers(runId: string) {
     const corrections = store.settings(runId).corrections;
-    if (Object.keys(corrections).length) await store.setSettings(runId, { corrections: {} });
+    // Only those read here: one drafted meanwhile waits for the next Continue.
+    if (Object.keys(corrections).length)
+      await store.setSettings(runId, (now) => ({ corrections: Object.fromEntries(Object.entries(now.corrections).filter(([k, v]) => corrections[k] !== v)) }));
     let carried = 0;
     const corrected: string[] = [];
     const resumed: string[] = [];
@@ -469,8 +471,9 @@ export function startScheduler(deps: SchedulerDeps): () => void {
           if (!s || !RESTING.includes(s.phase)) continue;
           w.closed.add(x.session);
           trace(runId, "session", { action: port.killSession ? "remove" : "close", why: `leftover of a ${x.state} task`, taskId: x.id, session: x.session, phase: s.phase });
-          if (s.transcript && !store.settings(runId).transcripts[x.id])
-            await store.setSettings(runId, { transcripts: { ...store.settings(runId).transcripts, [x.id]: s.transcript } }).catch(warn("a worker's transcript wasn't recorded", runId));
+          const kept = s.transcript;
+          if (kept && !store.settings(runId).transcripts[x.id])
+            await store.setSettings(runId, (now) => ({ transcripts: { ...now.transcripts, [x.id]: kept } })).catch(warn("a worker's transcript wasn't recorded", runId));
           try {
             if (port.killSession) await port.killSession(x.session);
             else if (s.phase === "idle" || s.phase === "done") port.stopSession!(x.session);
@@ -488,8 +491,9 @@ export function startScheduler(deps: SchedulerDeps): () => void {
     for (const x of tasks) {
       if (x.state !== "running" && x.state !== "blocked") continue;
       const s = x.session ? listed.find((y) => y.id === x.session) : null;
-      if (s?.transcript && store.settings(runId).transcripts[x.id] !== s.transcript)
-        await store.setSettings(runId, { transcripts: { ...store.settings(runId).transcripts, [x.id]: s.transcript } }).catch(warn("a worker's transcript wasn't recorded", runId));
+      const kept = s?.transcript;
+      if (kept && store.settings(runId).transcripts[x.id] !== kept)
+        await store.setSettings(runId, (now) => ({ transcripts: { ...now.transcripts, [x.id]: kept } })).catch(warn("a worker's transcript wasn't recorded", runId));
     }
     for (const id of [...w.gone.keys()]) if (!tasks.some((x) => x.id === id && (x.state === "running" || x.state === "blocked"))) w.gone.delete(id);
     if (deps.revive && run.state !== "paused" && listed.length)

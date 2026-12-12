@@ -32,7 +32,6 @@ import type { LandResult } from "../ipc/git";
 import type { Decision, Task } from "../ipc/autonomous";
 import { homeBranch, machineLabel, NO_MACHINES, placeOf, runMachines, sendBranch, type BranchPort, type Place, type RunMachines } from "./away";
 import { ACTIVE_STATES } from "./workers";
-import { runSettings } from "./settings";
 import type { RunStore } from "./store";
 import { failed, trace } from "./trace";
 
@@ -95,11 +94,25 @@ export function readVerdict(reply: string | null): { ready: true } | { ready: fa
   return { ready: false, why: NO_LINE };
 }
 
+/** The branch a run lands on: its own, else (never recorded, AM7 run 1adae8eee49b)
+ *  the branch the project's folder has checked out, where its workers started
+ *  from, recorded now. Null when there's neither. */
+export async function runTarget(store: RunStore, port: Partial<Pick<WorkbenchPort, "git">>, runId: string, rootPath: string): Promise<string | null> {
+  const own = store.settings(runId).target;
+  if (own || !port.git) return own;
+  const branches = await port.git(rootPath, { commits: 0 }).then((g) => g.branches, () => null);
+  const current = branches && !branches.detached ? branches.current : null;
+  if (!current) return null;
+  trace(runId, "landing", { step: "target", why: "the run had none: the project's checked-out branch", target: current });
+  await store.setSettings(runId, (now) => (now.target ? {} : { target: current }));
+  return store.settings(runId).target;
+}
+
 export interface LanderDeps {
   store: RunStore;
   port: Pick<WorkbenchPort, "sendPrompt" | "onPhase" | "lastResponse" | "listProjects" | "listSessions" | "stopSession"> &
     BranchPort &
-    Partial<Pick<WorkbenchPort, "landBranch">>;
+    Partial<Pick<WorkbenchPort, "landBranch" | "git">>;
   /** Fast-forward the run's project's target to a slot's branch; the port's
    *  `landBranch` on the machine that has the project when absent (AM6.7). */
   land?(projectId: string, branch: string, target: string): Promise<LandResult>;
@@ -285,8 +298,8 @@ export function createLander(deps: LanderDeps): Lander {
     if (run.state !== "running" && run.state !== "finishing") throw new Error(`the run is ${run.state}: nothing lands now`);
     const project = port.listProjects().find((p) => p.id === run.projectId);
     if (!project) throw new Error("the run's project is gone");
-    const target = runSettings(run.settings).target;
-    if (!target) throw new Error("the run has no target branch yet (no worker has started)");
+    const target = await runTarget(store, port, runId, project.rootPath);
+    if (!target) throw new Error("the run has no target branch, and the project's folder isn't on a branch to land on (a detached HEAD?)");
     let t = (await store.tasks(runId)).find((x) => x.id === taskId);
     if (!t) throw new Error(`there is no task ${taskId} in this run`);
     if (!t.session || !t.branch) throw new Error(`"${t.title}" has no worker to land it`);

@@ -151,4 +151,30 @@ describe("the run store", () => {
     await store.setSettings(r.id, { brain: "subscription" });
     expect(store.settings(r.id)).toMatchObject({ ignoreLimits: true, brain: "subscription", workers: 3 });
   });
+
+  it("loses no settings to writes that overlap (run 1adae8eee49b lost its target so)", async () => {
+    const backend = fakeRunBackend();
+    // Each write takes a while, as the IPC does, so they overlap.
+    const write = backend.setSettings;
+    backend.setSettings = async (runId, settings) => {
+      await new Promise((ok) => setTimeout(ok, 5));
+      return write(runId, settings);
+    };
+    const store = createRunStore(backend, () => backend.clock.now);
+    const r = await store.start("p1", "brief", false);
+    // Four workers starting side by side, while usage is counted.
+    await Promise.all([
+      ...["slot-1", "slot-2", "slot-3", "slot-4"].map((slot) =>
+        store.setSettings(r.id, (now) => ({ slots: [...now.slots, slot], ...(!now.target && { target: "main" }) })),
+      ),
+      store.addUsage(r.id, "orchestrator", { calls: 1 }),
+      store.setSettings(r.id, { ignoreLimits: true }),
+    ]);
+    const s = store.settings(r.id);
+    expect(s.target).toBe("main");
+    expect(s.slots).toEqual(["slot-1", "slot-2", "slot-3", "slot-4"]);
+    expect(s.ignoreLimits).toBe(true);
+    expect(s.usage.orchestrator?.calls).toBe(1);
+    expect(runSettings(backend.data.runs.get(r.id)!.settings)).toEqual(s);
+  });
 });

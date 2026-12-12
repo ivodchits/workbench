@@ -12,6 +12,7 @@ import type { WorkbenchPort } from "../assistant/port";
 import type { SlotClear } from "../ipc/git";
 import type { Task } from "../ipc/autonomous";
 import { homeAway, homeBranch, machineLabel, projectOn, runMachines, sendBranch, type BranchPort, type RunMachines } from "./away";
+import { runTarget } from "./landing";
 import { ACTIVE_STATES, REPORT } from "./scheduler";
 import type { RunSettings } from "./settings";
 import type { RunStore } from "./store";
@@ -19,7 +20,7 @@ import type { RunStore } from "./store";
 export interface CleanupDeps {
   store: RunStore;
   machines: RunMachines;
-  port: Pick<WorkbenchPort, "listProjects" | "clearSlot"> & BranchPort;
+  port: Pick<WorkbenchPort, "listProjects" | "clearSlot"> & BranchPort & Partial<Pick<WorkbenchPort, "git">>;
   files: {
     read(runId: string, name: string): Promise<string | null>;
     write(runId: string, name: string, text: string): Promise<string>;
@@ -64,7 +65,7 @@ export async function cleanUpRun(deps: CleanupDeps, runId: string, only?: string
   const owed = only !== undefined ? { [only]: settings.cleanup[only] ?? [] } : runSlots(settings, tasks);
   if (!Object.values(owed).some((l) => l.length)) return null;
   const home = port.listProjects().find((p) => p.id === run.projectId);
-  const target = settings.target;
+  const target = home ? await runTarget(store, port, runId, home.rootPath) : settings.target;
   const workers = tasks.map((t) => t.session).filter((s): s is string => !!s);
   // A slot another run holds now on the same project (a later run, while this
   // one's cleanup waited for a machine) is its own.

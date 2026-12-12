@@ -144,3 +144,9 @@ html[data-wb-crt="on"] body::after {
 .wb-note-row .wb-note-actions { visibility: hidden; }
 .wb-note-row:hover .wb-note-actions,
 .wb-note-row:focus-within .wb-note-actions { visibility: visible; }
+
+/* The dock under the autonomous control room: hidden whole. Dockview shows its
+   active tab's close button with visibility: visible, which would show (and
+   take clicks) through a plain visibility: hidden on the dock. */
+.wb-dock-under,
+.wb-dock-under * { visibility: hidden !important; }

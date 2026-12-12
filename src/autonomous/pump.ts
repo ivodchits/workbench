@@ -396,7 +396,7 @@ export function createPump(deps: PumpDeps): Pump {
       if (was !== choice.backend || store.settings(runId).brainNow === null) await store.setSettings(runId, { brainNow: choice.backend });
       if (moving || rotating) {
         const why = moving ? "brain" : "size";
-        await store.setSettings(runId, { rotateNext: false, rotations: store.settings(runId).rotations + 1 });
+        await store.setSettings(runId, (now) => ({ rotateNext: false, rotations: now.rotations + 1 }));
         await store.log(runId, "rotation", { from: run.threadId, to: threadId, why, ...(moving && { brain: choice.backend }) }).catch(() => {});
       }
       if (moving || (first && choice.backend === "subscription"))

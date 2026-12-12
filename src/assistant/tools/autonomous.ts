@@ -523,7 +523,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
         const drafts = store.settings(run.id).corrections;
         const all = drafts[t.id] ? `${drafts[t.id]}\n\n${text}` : text;
         if (all.length > CORRECTION_MAX) throw new Error("that's more than Continue can send one worker: shorten it");
-        await store.setSettings(run.id, { corrections: { ...drafts, [t.id]: all } });
+        await store.setSettings(run.id, (now) => ({ corrections: { ...now.corrections, [t.id]: now.corrections[t.id] ? `${now.corrections[t.id]}\n\n${text}` : text } }));
         return { drafted: t.id, note: "the run is stopped: Continue sends this to its worker alone, as its next message", ...(paths.length && { files: paths }) };
       }
       const shepherd = host.autopilot.get(id);
@@ -965,7 +965,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       const standing = store.settings(run.id).standing;
       if (standing.includes(post_id)) return { kept: post_id, already: true };
       if (standing.length >= STANDING_MAX) throw new Error(`${STANDING_MAX} instructions are kept already: drop one that no longer holds first`);
-      await store.setSettings(run.id, { standing: [...standing, post_id] });
+      await store.setSettings(run.id, (now) => ({ standing: now.standing.includes(post_id) ? now.standing : [...now.standing, post_id] }));
       return { kept: post_id, standing: standing.length + 1 };
     },
   });
@@ -979,7 +979,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       const run = runOf(host, ctx.threadId);
       const standing = store.settings(run.id).standing;
       if (!standing.includes(post_id)) throw new Error(`post ${post_id} isn't a kept instruction`);
-      await store.setSettings(run.id, { standing: standing.filter((id) => id !== post_id) });
+      await store.setSettings(run.id, (now) => ({ standing: now.standing.filter((id) => id !== post_id) }));
       return { dropped: post_id };
     },
   });
@@ -1127,13 +1127,13 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
         throw new Error(`work is queued (${queued.slice(0, 5).map((t) => `"${t.title}"`).join(", ")}): start it, or drop what isn't wanted, before an improvement session`);
       const t = await store.putTask({ runId: run.id, title: REVIEW_TITLE, body: focus?.trim() ? `Look first at: ${focus.trim()}` : "", source: "improvement", state: "queued" });
       // Recorded before it starts: its worker gets the reviewer's prompt.
-      await store.setSettings(run.id, { reviews: [...store.settings(run.id).reviews, { task: t.id, day, judged: false }] });
+      await store.setSettings(run.id, (now) => ({ reviews: [...now.reviews, { task: t.id, day, judged: false }] }));
       let started: Task;
       try {
         started = (await host.startWorker(run.id, t.id, null)).task;
       } catch (e) {
         // It didn't start: the day's allowance isn't spent.
-        await store.setSettings(run.id, { reviews: store.settings(run.id).reviews.filter((r) => r.task !== t.id) });
+        await store.setSettings(run.id, (now) => ({ reviews: now.reviews.filter((r) => r.task !== t.id) }));
         await store.putTask({ id: t.id, runId: run.id, title: t.title, source: t.source, state: "dropped", ended: now() });
         throw e;
       }
@@ -1185,7 +1185,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
         host.port.stopSession(t.session);
       }
       if (!FINISHED.has(t.state)) await store.putTask({ id: t.id, runId: run.id, title: t.title, source: t.source, state: "landed", ended: now() });
-      await store.setSettings(run.id, { reviews: store.settings(run.id).reviews.map((r) => (r.task === t.id ? { ...r, judged: true } : r)) });
+      await store.setSettings(run.id, (now) => ({ reviews: now.reviews.map((r) => (r.task === t.id ? { ...r, judged: true } : r)) }));
       const name = `improvement-${review.day}.md`;
       const record = await host.files.write(run.id, name, findingsText(review.day, t, findings));
 

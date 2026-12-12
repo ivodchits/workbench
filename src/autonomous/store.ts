@@ -87,6 +87,10 @@ export const ipcRunBackend: RunBackend = {
   handled: autoEventHandled,
 };
 
+/** A change to a run's settings, or one worked out from them as they stand
+ *  when it's written. */
+export type SettingsPatch = Partial<RunSettings> | ((now: RunSettings) => Partial<RunSettings>);
+
 export type RunChange =
   | { kind: "run"; run: Run }
   | { kind: "task"; task: Task }
@@ -146,7 +150,10 @@ export interface RunStore {
   /** Start a run with your brief (and what you attached to it). */
   start(projectId: string, brief: string, stopWhenDone: boolean, settings?: Partial<RunSettings>, media?: unknown[], seed?: readonly SeedTask[]): Promise<Run>;
   act(runId: string, action: RunAction, reason?: string): Promise<Run>;
-  setSettings(runId: string, patch: Partial<RunSettings>): Promise<Run>;
+  /** Change the run's settings. The writes go one after another, each merged
+   *  into the settings as the last one left them, so none is lost to another;
+   *  a function patch is given those settings (a list to add to, a count to raise). */
+  setSettings(runId: string, patch: SettingsPatch): Promise<Run>;
   setThread(runId: string, threadId: string): Promise<Run>;
   addSpend(runId: string, usd: number): Promise<Run>;
   /** Count a call (or turn) of the run's thinking on `layer` (AM7.1). The adds
@@ -207,6 +214,10 @@ export function createRunStore(
   const runs = new Map<string, Run>();
   /** The usage adds, in order (AM7.1). */
   let usageChain: Promise<void> = Promise.resolve();
+  // Settings are written whole: one write at a time, or two at once would each
+  // start from the same settings and the later would undo the earlier (a run's
+  // target and slots were lost so, to usage counted in the same seconds).
+  let settingsChain: Promise<unknown> = Promise.resolve();
   const listeners = new Set<(c: RunChange) => void>();
   const emit = (c: RunChange) => {
     for (const l of listeners) {
@@ -286,9 +297,14 @@ export function createRunStore(
       return r;
     },
 
-    async setSettings(runId, patch) {
-      const merged = runSettings({ ...store.settings(runId), ...patch });
-      return keep(await backend.setSettings(runId, merged));
+    setSettings(runId, patch) {
+      const next = settingsChain.then(async () => {
+        const now = store.settings(runId);
+        const merged = runSettings({ ...now, ...(typeof patch === "function" ? patch(now) : patch) });
+        return keep(await backend.setSettings(runId, merged));
+      });
+      settingsChain = next.catch(() => {});
+      return next;
     },
     setThread: async (runId, threadId) => keep(await backend.setThread(runId, threadId)),
     addSpend: async (runId, usd) => keep(await backend.addSpend(runId, usd)),
@@ -296,7 +312,7 @@ export function createRunStore(
     addUsage(runId, layer, add) {
       const next = usageChain.then(async () => {
         if (!runs.has(runId)) return;
-        await store.setSettings(runId, { usage: addUsage(store.settings(runId).usage, layer, add) });
+        await store.setSettings(runId, (now) => ({ usage: addUsage(now.usage, layer, add) }));
       });
       usageChain = next.catch(() => {});
       return next;

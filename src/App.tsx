@@ -285,7 +285,10 @@ function App() {
           <InstanceManager onCollapse={() => setRailCollapsed(true)} />
         )}
         <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", position: "relative" }}>
-          <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", visibility: controlRoom ? "hidden" : "visible" }}>
+          {/* Hidden, not unmounted, under the control room: its consoles keep their
+              size. The class hides every part of it, dockview's own tab buttons
+              (which set visibility themselves) included. */}
+          <div className={controlRoom ? "wb-dock-under" : undefined} style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex" }}>
             <Workspace />
           </div>
           {controlRoom && activeProject && (

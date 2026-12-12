@@ -15,7 +15,7 @@ const flush = async () => {
 
 /** A worker answers each landing prompt with the next of `replies` (a reply, or a
  *  phase to end on); the git side answers with the next of `lands`. */
-async function setup(opts: { replies?: Record<string, (string | SessionPhase)[]>; lands?: Record<string, LandResult["outcome"][]> } = {}) {
+async function setup(opts: { replies?: Record<string, (string | SessionPhase)[]>; lands?: Record<string, LandResult["outcome"][]>; target?: string | null; checkedOut?: string | null } = {}) {
   const backend = fakeRunBackend();
   const store = createRunStore(backend, () => backend.clock.now);
   const listeners = new Set<(id: string, p: SessionPhase, prev: SessionPhase | null) => void>();
@@ -54,6 +54,9 @@ async function setup(opts: { replies?: Record<string, (string | SessionPhase)[]>
     gitHeads: async () => [],
     bundleBranch: () => Promise.reject(new Error("no branch travels at home")),
     fetchBundle: () => Promise.reject(new Error("no branch travels at home")),
+    ...(opts.checkedOut !== undefined && {
+      git: async () => ({ root: "", status: [], log: [], operation: null, branches: { current: opts.checkedOut ?? null, detached: opts.checkedOut === null, local: [], remote: [], remotes: [] } }),
+    }),
   };
   const lander = createLander({
     store,
@@ -69,7 +72,7 @@ async function setup(opts: { replies?: Record<string, (string | SessionPhase)[]>
       return () => void (t.live = false);
     },
   });
-  const run = await store.start("p1", "ship it", true, { target: "main" });
+  const run = await store.start("p1", "ship it", true, { target: opts.target === undefined ? "main" : opts.target });
   const task = (n: number) =>
     store.putTask({ runId: run.id, title: `task ${n}`, source: "brief", state: "running", session: `w${n}`, slot: `game-slot-${n}`, branch: `agent/t${n}` });
   /** Fire the timers of `ms`. */
@@ -115,6 +118,20 @@ describe("landing", () => {
       'Landed "task 2" on main (abc1234).',
     ]);
     expect((await store.inbox(run.id)).filter((e) => e.kind === "task_landed")).toHaveLength(2);
+  });
+
+  it("lands on the project's checked-out branch when the run never got a target (run 1adae8eee49b)", async () => {
+    const { store, lander, run, task, order } = await setup({ target: null, checkedOut: "main" });
+    const t = await task(1);
+    expect(await lander.land(run.id, t.id)).toBe("landed");
+    expect(order).toEqual(["prompt w1", "land agent/t1"]);
+    expect(store.settings(run.id).target).toBe("main");
+  });
+
+  it("says why it can't land with no target and no branch checked out", async () => {
+    const { lander, run, task } = await setup({ target: null, checkedOut: null });
+    const t = await task(1);
+    await expect(lander.land(run.id, t.id)).rejects.toThrow(/no target branch.*detached HEAD/);
   });
 
   it("sends a branch the target moved past back for another rebase", async () => {

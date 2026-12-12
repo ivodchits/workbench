@@ -135,7 +135,7 @@ export function recordTranscripts(store: RunStore, transcriptOf: (instanceId: st
           const id = t.session ? transcriptOf(t.session) : null;
           if (id && have[t.id] !== id) add[t.id] = id;
         }
-        if (Object.keys(add).length) await store.setSettings(runId, { transcripts: { ...have, ...add } });
+        if (Object.keys(add).length) await store.setSettings(runId, (now) => ({ transcripts: { ...now.transcripts, ...add } }));
       })
       .catch(failed(runId, "a worker's transcript wasn't recorded"));
   };

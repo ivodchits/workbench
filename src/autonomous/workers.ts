@@ -243,14 +243,21 @@ async function start(deps: WorkerDeps, runId: string, taskId: string, opts: Star
     trace(runId, "session", { action: "remove", why: `"${task.title}"'s earlier session, replaced`, taskId, session: before });
     await offRail(port, before);
   }
-  // The run's slots (home's), and the branch its tasks land on (where the first started).
-  const patch: Partial<RunSettings> = {};
-  if (!place.machine && !settings.slots.includes(slot)) patch.slots = [...settings.slots, slot];
-  // Another machine's, for the cleanup there when the run ends (AM6.5).
-  const awaySlots = place.machine ? (settings.slotsAway[place.machine.id] ?? []) : [];
-  if (place.machine && !awaySlots.includes(slot)) patch.slotsAway = { ...settings.slotsAway, [place.machine.id]: [...awaySlots, slot] };
-  if (!settings.target) patch.target = place.machine ? target : made.slot.base;
-  if (Object.keys(patch).length) await store.setSettings(runId, patch);
+  // The run's slots (home's), and the branch its tasks land on (where the first
+  // started). Worked out from the settings as they are when written: workers
+  // start side by side, and each one's settings read above are from before the
+  // others wrote theirs.
+  const machine = place.machine;
+  const landOn = machine ? target : made.slot.base;
+  await store.setSettings(runId, (now) => {
+    const patch: Partial<RunSettings> = {};
+    if (!machine && !now.slots.includes(slot)) patch.slots = [...now.slots, slot];
+    // Another machine's, for the cleanup there when the run ends (AM6.5).
+    const awaySlots = machine ? (now.slotsAway[machine.id] ?? []) : [];
+    if (machine && !awaySlots.includes(slot)) patch.slotsAway = { ...now.slotsAway, [machine.id]: [...awaySlots, slot] };
+    if (!now.target && landOn) patch.target = landOn;
+    return patch;
+  });
   const on = place.machine ? ` on ${place.machine.name}` : "";
   await store.post({ runId, taskId, kind: "started", author: "system", body: `Started "${task.title}"${on} in ${slot} (${model} · ${effort}).` });
   if (made.message) await store.post({ runId, taskId, kind: "problem", author: "system", body: made.message });

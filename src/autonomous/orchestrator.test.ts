@@ -1670,7 +1670,11 @@ describe("recovery and tidy slots (AM7.4)", () => {
     // Not at once: the rail may still be loading.
     expect(s.port.calls.some((c) => c.name === "startWorker")).toBe(false);
     s.backend.clock.now += GONE_MS;
-    await s.fire(GONE_MS);
+    // Armed for when it's due: GONE_MS after it was first missed, less the
+    // fake clock's ticks since (a write ticks it).
+    const gone = s.timers.filter((x) => x.live && x.ms > GONE_MS - 20 && x.ms <= GONE_MS);
+    expect(gone.length).toBeGreaterThan(0);
+    for (const x of gone) await s.fire(x.ms);
     const start = s.port.calls.find((c) => c.name === "startWorker");
     expect(start?.args[0]).toMatchObject({ slot: "game-slot-4", branch: "agent/s", resume: "conv-settle", prompt: REVIVED });
     const now = (await s.store.tasks(runId)).find((x) => x.id === t.id)!;
