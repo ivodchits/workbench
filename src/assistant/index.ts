@@ -126,6 +126,7 @@ import { callCost } from "./apiWorker";
 import { isOwnWorker, routePermission, startPermissionAnswers, startRemotePrompts, workerOf } from "../autonomous/permissions";
 import { createShepherdSink, routeWorkerMedia } from "../autonomous/shepherd";
 import { createLander } from "../autonomous/landing";
+import { createPlanner, type Planner } from "../autonomous/planner";
 import { autoEventList, autoFileAppend, autoFileList, autoFileRead, autoFileWrite } from "../ipc/autonomous";
 import { appLogTail } from "../ipc/appLog";
 import { DIAGNOSTICS, writeDiagnostics } from "../autonomous/diagnostics";
@@ -426,6 +427,7 @@ export function endpoint(
   fleet?: FleetTools,
   runs?: RunStore,
   history?: RunHistoryHost,
+  planner?: Planner,
 ): DuckEndpoint & { dispose(): void } {
   const listeners = new Set<(ev: DuckEvent) => void>();
   /** Its subscriptions, dropped when Duck restarts (F6.3): the spend, the reader
@@ -502,6 +504,12 @@ export function endpoint(
   const needRuns = () => {
     if (!runs) throw new Error("Autonomous mode isn't available here.");
     return runs;
+  };
+  // Plan the Run (AM8.1): every change of a plan, to every surface.
+  own(planner?.subscribe((projectId, plan) => say({ type: "auto.plan", projectId, plan })));
+  const needPlanner = () => {
+    if (!planner) throw new Error("Planning a run isn't available here.");
+    return planner;
   };
   const sendRoutines = async (to = say) => {
     if (!routines) return;
@@ -616,6 +624,7 @@ export function endpoint(
         sendTasks(answer);
         sendAutopilots(answer);
         if (runs) answer({ type: "auto.runs", runs: runs.runs().slice(0, SYNC_RUNS) });
+        if (planner) answer({ type: "auto.plans", plans: planner.all() });
         await sendRoutines(answer);
         await sendSkills(answer).catch(fail);
         if (reader) answer({ type: "reader", reader: reader.reader.view() });
@@ -792,6 +801,38 @@ export function endpoint(
       }
       case "auto.act":
         await needRuns().act(msg.runId, msg.action);
+        return;
+      case "auto.plan.get":
+        answer({ type: "auto.plans", plans: needPlanner().all().filter((p) => msg.projectId === undefined || p.projectId === msg.projectId), ...(msg.projectId !== undefined && { projectId: msg.projectId }) });
+        return;
+      case "auto.plan.begin":
+        // Its turns take minutes: the plan's events say how it goes.
+        void needPlanner().begin(msg.projectId, msg.goal).catch(fail);
+        return;
+      case "auto.plan.say":
+        void needPlanner().say(msg.projectId, msg.text).catch(fail);
+        return;
+      case "auto.plan.ask":
+        void needPlanner().ask(msg.projectId, msg.taskId, msg.text).catch(fail);
+        return;
+      case "auto.plan.replan":
+        void needPlanner().replan(msg.projectId).catch(fail);
+        return;
+      case "auto.plan.edit":
+        needPlanner().edit(msg.projectId, msg.taskId, { picked: msg.picked, note: msg.note });
+        return;
+      case "auto.plan.lane":
+        needPlanner().pickLane(msg.projectId, msg.lane, msg.picked);
+        return;
+      case "auto.plan.start": {
+        const r = needRuns();
+        const last = msg.carry ? r.runs(msg.projectId)[0] : undefined;
+        const over = { ...(last ? settingsPatch(r.settings(last.id)) : {}), ...settingsPatch(msg.settings) };
+        await needPlanner().start(msg.projectId, msg.stopWhenDone, over);
+        return;
+      }
+      case "auto.plan.discard":
+        await needPlanner().discard(msg.projectId);
         return;
       case "auto.settings":
         await needRuns().setSettings(msg.runId, settingsPatch(msg.settings));
@@ -2175,6 +2216,9 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
   };
   scope.after(30_000, tickRoutines);
   scope.every(ROUTINE_CHECK_MS, tickRoutines);
+  // Plan the Run (AM8.1): a planner session per project, before a run starts.
+  const planner = createPlanner({ port: d.fleetPort, runs: runStore });
+  scope.add(() => planner.dispose());
   const ep = endpoint(
     engine,
     s,
@@ -2251,6 +2295,7 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
           machine,
         ),
     },
+    planner,
   );
   scope.add(() => ep.dispose());
   return {

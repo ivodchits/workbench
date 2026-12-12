@@ -17,22 +17,26 @@ import type { StoredFile } from "../../ipc/assistant";
 import type { Run } from "../../ipc/autonomous";
 import {
   actOnRun,
+  beginPlan,
   liveRunOf,
   openRun,
   runsOf,
   setRunSettings,
+  startPlannedRun,
   startRun,
   useAutoState,
   type RunSnapshot,
 } from "../../autonomous/client";
 import { DEFAULT_SETTINGS, runSettings, type RunSettings } from "../../autonomous/settings";
 import { leaveAutoMode } from "../../state/autoMode";
+import { setDraft, useDraft } from "../../state/composer";
 import { flash } from "../../util/flash";
 import BrainChip from "./BrainChip";
 import DecisionPanel from "./DecisionPanel";
 import Feed from "./Feed";
 import History from "./History";
 import NowStrip from "./NowStrip";
+import PlanScreen from "./PlanScreen";
 import RunComposer from "./RunComposer";
 
 interface Props {
@@ -46,16 +50,56 @@ export default function AutonomousView({ projectId, projectName }: Props) {
   /** A past run opened from the list (read-only). */
   const [viewing, setViewing] = useState<string | null>(null);
   const past = viewing ? auto.runs.find((r) => r.id === viewing) : undefined;
-  useEffect(() => setViewing(null), [projectId]);
+  // The start screen's choices, shared with the plan's (AM8.1).
+  const [stopWhenDone, setStopWhenDone] = useState(true);
+  const [settings, setSettings] = useState<RunSettings>(DEFAULT_SETTINGS);
+  /** The plan put aside for the start screen. */
+  const [planAside, setPlanAside] = useState(false);
+  const plan = auto.plans[projectId];
+  useEffect(() => {
+    setViewing(null);
+    setPlanAside(false);
+  }, [projectId]);
+  useEffect(() => {
+    if (!plan) setPlanAside(false);
+  }, [plan]);
 
   const run = live ?? past;
   if (run) {
     return <RunRoom run={run} snapshot={auto.snapshots[run.id]} onBack={past && !live ? () => setViewing(null) : undefined} />;
   }
+  if (plan && !planAside) {
+    return (
+      <PlanScreen
+        plan={plan}
+        projectName={projectName}
+        onBack={() => setPlanAside(true)}
+        onStart={() => {
+          if (!auto.ready) {
+            flash("autonomous mode isn't connected to Duck yet");
+            return;
+          }
+          startPlannedRun(projectId, stopWhenDone, settings);
+        }}
+        settings={
+          <>
+            <SettingsLine settings={settings} onChange={setSettings} compact />
+            <StopBox checked={stopWhenDone} onChange={setStopWhenDone} />
+          </>
+        }
+      />
+    );
+  }
   return (
     <StartScreen
       projectId={projectId}
       projectName={projectName}
+      stopWhenDone={stopWhenDone}
+      setStopWhenDone={setStopWhenDone}
+      settings={settings}
+      setSettings={setSettings}
+      planOpen={Boolean(plan)}
+      onPlan={() => setPlanAside(false)}
       ready={auto.ready}
       past={runsOf(auto, projectId)}
       onOpen={(id) => {
@@ -68,21 +112,58 @@ export default function AutonomousView({ projectId, projectName }: Props) {
 
 // ── the start screen ──
 
+function StopBox({ checked, onChange }: { checked: boolean; onChange(v: boolean): void }) {
+  return (
+    <label style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--wb-textDim2)", cursor: "pointer", whiteSpace: "nowrap" }}>
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      turn off when everything asked is done
+    </label>
+  );
+}
+
 function StartScreen({
   projectId,
   projectName,
   ready,
   past,
   onOpen,
+  stopWhenDone,
+  setStopWhenDone,
+  settings,
+  setSettings,
+  planOpen,
+  onPlan,
 }: {
   projectId: string;
   projectName: string;
   ready: boolean;
   past: Run[];
   onOpen(id: string): void;
+  stopWhenDone: boolean;
+  setStopWhenDone(v: boolean): void;
+  settings: RunSettings;
+  setSettings(s: RunSettings): void;
+  /** A plan is open, put aside. */
+  planOpen: boolean;
+  /** Back to the plan (open, or just begun). */
+  onPlan(): void;
 }) {
-  const [stopWhenDone, setStopWhenDone] = useState(true);
-  const [settings, setSettings] = useState<RunSettings>(DEFAULT_SETTINGS);
+  const draftKey = `auto:${projectId}`;
+  const goal = useDraft(draftKey);
+  const plan = () => {
+    if (!ready) {
+      flash("autonomous mode isn't connected to Duck yet");
+      return;
+    }
+    if (planOpen) {
+      onPlan();
+      return;
+    }
+    // What you typed is the planner's goal.
+    beginPlan(projectId, goal.trim());
+    setDraft(draftKey, "");
+    onPlan();
+  };
 
   const start = (text: string, files: StoredFile[]) => {
     if (!ready) {
@@ -107,19 +188,30 @@ function StartScreen({
 
         <div style={{ border: "1px solid var(--wb-border)" }}>
           <RunComposer
-            draftKey={`auto:${projectId}`}
+            draftKey={draftKey}
             placeholder="what should the run do?"
             sendLabel="start"
             onSend={start}
             autoFocus
             minRows={5}
-            bar={
-              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--wb-textDim2)", cursor: "pointer", whiteSpace: "nowrap" }}>
-                <input type="checkbox" checked={stopWhenDone} onChange={(e) => setStopWhenDone(e.target.checked)} />
-                turn off when everything asked is done
-              </label>
-            }
+            bar={<StopBox checked={stopWhenDone} onChange={setStopWhenDone} />}
           />
+        </div>
+
+        <div className="wb-plan-offer">
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 4 }}>
+            <span style={{ color: "var(--wb-text)", fontSize: 13 }}>
+              {planOpen ? "A plan for this project is open." : "Not sure what fits beside your open sessions?"}
+            </span>
+            <span style={{ color: "var(--wb-textDim2)", lineHeight: 1.5 }}>
+              {planOpen
+                ? "Its planner keeps your picks, notes and talk until you start the run or discard it."
+                : "A planner reads the git log, your open sessions and the last run, then proposes tasks that won't collide with them. What you typed above goes to it as the goal."}
+            </span>
+          </div>
+          <button type="button" className="wb-auto-btn" style={{ padding: "8px 16px", color: "var(--wb-text)", borderColor: "var(--wb-borderActive)" }} onClick={plan}>
+            {planOpen ? "back to the plan ▸" : "plan the run ▸"}
+          </button>
         </div>
 
         <SettingsLine settings={settings} onChange={setSettings} />
@@ -142,8 +234,25 @@ function StartScreen({
   );
 }
 
-function SettingsLine({ settings, onChange }: { settings: RunSettings; onChange(s: RunSettings): void }) {
+function SettingsLine({ settings, onChange, compact }: { settings: RunSettings; onChange(s: RunSettings): void; compact?: boolean }) {
   const patch = (p: Partial<RunSettings>) => onChange(runSettings({ ...settings, ...p }));
+  if (compact)
+    return (
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 12, color: "var(--wb-textDim2)" }}>
+        <span>
+          workers <Stepper value={settings.workers} onChange={(n) => patch({ workers: n })} title="workers for the work the run chooses" />
+        </span>
+        <span>
+          ceiling <Stepper value={settings.ceiling} onChange={(n) => patch({ ceiling: n })} title="the most workers at once" />
+        </span>
+        <span>
+          {settings.model} ·{" "}
+          <button type="button" className="wb-auto-chip" onClick={() => patch({ effort: settings.effort === "medium" ? "high" : "medium" })} title="the workers' effort">
+            {settings.effort}
+          </button>
+        </span>
+      </span>
+    );
   return (
     <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 14, color: "var(--wb-textDim2)" }}>
       <span>

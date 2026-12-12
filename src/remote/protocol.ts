@@ -391,7 +391,18 @@ export type RemoteDuckMessage =
    *  answered with `auto.machines`. */
   | { type: "auto.machines"; runId: string }
   /** Put a task that hasn't started on another of your machines (null: home). */
-  | { type: "auto.move"; runId: string; taskId: string; machine: string | null };
+  | { type: "auto.move"; runId: string; taskId: string; machine: string | null }
+  // Plan the Run (AM8.1), from the office only: as the desktop's, but the start
+  // carries the project's last run's settings.
+  | { type: "auto.plan.get"; projectId?: string }
+  | { type: "auto.plan.begin"; projectId: string; goal: string }
+  | { type: "auto.plan.say"; projectId: string; text: string }
+  | { type: "auto.plan.ask"; projectId: string; taskId: string; text: string }
+  | { type: "auto.plan.replan"; projectId: string }
+  | { type: "auto.plan.edit"; projectId: string; taskId: string; picked?: boolean; note?: string }
+  | { type: "auto.plan.lane"; projectId: string; lane: "now" | "after" | "ask"; picked: boolean }
+  | { type: "auto.plan.start"; projectId: string; stopWhenDone: boolean }
+  | { type: "auto.plan.discard"; projectId: string };
 
 /** What a phone host sends besides Duck messages (steps H1, H5): its `hello` and
  *  results, and Done or Snooze tapped on a reminder its app rang; H7: what its

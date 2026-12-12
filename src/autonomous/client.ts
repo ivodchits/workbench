@@ -22,6 +22,7 @@ import { notifyAlert } from "../ipc/attention";
 import { flash } from "../util/flash";
 import type { MachinesView } from "./away";
 import type { RunHistory } from "./history";
+import type { Plan, PlanLane } from "./plan";
 import type { RunSettings } from "./settings";
 
 export interface RunSnapshot {
@@ -46,6 +47,8 @@ export interface AutoState {
   /** Each run's machines (AM6.4): its tasks' machine names and the chip menu's
    *  choices, asked for when a run is opened and when a menu opens. */
   machines: Readonly<Record<string, MachinesView>>;
+  /** The open plans (Plan the Run, AM8.1), by project. */
+  plans: Readonly<Record<string, Plan>>;
 }
 
 /** Posts a snapshot holds; older ones are paged in this many at a time. */
@@ -54,7 +57,7 @@ export const POSTS_PAGE = 100;
 /** An `error` this soon after one of our messages is taken as its refusal. */
 const ERROR_WINDOW_MS = 4000;
 
-const EMPTY: AutoState = { ready: false, runs: [], snapshots: {}, histories: {}, files: {}, machines: {} };
+const EMPTY: AutoState = { ready: false, runs: [], snapshots: {}, histories: {}, files: {}, machines: {}, plans: {} };
 let state: AutoState = EMPTY;
 const listeners = new Set<() => void>();
 let lastSent = 0;
@@ -180,6 +183,21 @@ function onEvent(e: DuckEvent): void {
     case "auto.machines":
       set({ machines: { ...state.machines, [e.runId]: e.machines } });
       return;
+    case "auto.plans": {
+      const plans = { ...state.plans };
+      if (e.projectId !== undefined) delete plans[e.projectId];
+      else for (const k of Object.keys(plans)) delete plans[k];
+      for (const p of e.plans) plans[p.projectId] = p;
+      set({ plans });
+      return;
+    }
+    case "auto.plan": {
+      const plans = { ...state.plans };
+      if (e.plan) plans[e.projectId] = e.plan;
+      else delete plans[e.projectId];
+      set({ plans });
+      return;
+    }
     case "error":
       if (Date.now() - lastSent < ERROR_WINDOW_MS) {
         lastSent = 0;
@@ -207,8 +225,10 @@ export function connectAuto(): Promise<void> {
       told.clear();
       set(EMPTY);
       duck.send({ type: "auto.runs" });
+      duck.send({ type: "auto.plan.get" });
     });
     duck.send({ type: "auto.runs" });
+    duck.send({ type: "auto.plan.get" });
   })();
   return connecting;
 }
@@ -264,6 +284,33 @@ export function runsOf(s: AutoState, projectId: string): Run[] {
 
 export function startRun(projectId: string, brief: string, stopWhenDone: boolean, settings?: Partial<RunSettings>, media: StoredFile[] = []): void {
   send({ type: "auto.start", projectId, brief, stopWhenDone, ...(settings && { settings }), ...(media.length && { media }) });
+}
+
+// ── Plan the Run (AM8.1) ──
+
+export function beginPlan(projectId: string, goal: string): void {
+  send({ type: "auto.plan.begin", projectId, goal });
+}
+export function sayToPlanner(projectId: string, text: string): void {
+  send({ type: "auto.plan.say", projectId, text });
+}
+export function askAboutTask(projectId: string, taskId: string, text: string): void {
+  send({ type: "auto.plan.ask", projectId, taskId, text });
+}
+export function replan(projectId: string): void {
+  send({ type: "auto.plan.replan", projectId });
+}
+export function editPlanTask(projectId: string, taskId: string, patch: { picked?: boolean; note?: string }): void {
+  send({ type: "auto.plan.edit", projectId, taskId, ...patch });
+}
+export function pickLane(projectId: string, lane: PlanLane, picked: boolean): void {
+  send({ type: "auto.plan.lane", projectId, lane, picked });
+}
+export function startPlannedRun(projectId: string, stopWhenDone: boolean, settings?: Partial<RunSettings>): void {
+  send({ type: "auto.plan.start", projectId, stopWhenDone, ...(settings && { settings }) });
+}
+export function discardPlan(projectId: string): void {
+  send({ type: "auto.plan.discard", projectId });
 }
 
 export function actOnRun(runId: string, action: RunAction): void {

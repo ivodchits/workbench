@@ -2266,3 +2266,389 @@ body.below #side {
   flex: 1;
   min-width: 0;
 }
+
+/* Plan the Run (AM8.1): the plan pane (`planPane.ts`), the picker's "Plan it first". */
+#control .pick .btns {
+  display: flex;
+  gap: 8px;
+}
+
+#control .planit:not(:disabled) {
+  color: var(--text);
+}
+
+#control .plan {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+}
+
+#control .ptop,
+#control .pbar,
+#control .plane {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+#control .ptitle {
+  font-size: 14px;
+}
+
+#control .pstate {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#control .pstate.thinking,
+#control .pstate.starting {
+  color: var(--duck);
+}
+
+#control .pstate.failed {
+  color: var(--needs);
+}
+
+#control .pcols {
+  display: flex;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+
+#control .plist {
+  flex: 1.6 1 0;
+  min-width: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+}
+
+#control .plead {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+#control .perror {
+  padding: 8px 10px;
+  border: 1px solid var(--needs);
+  border-radius: 4px;
+}
+
+#control .lanes,
+#control .pgroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#control .lanes {
+  gap: 14px;
+}
+
+#control .plane {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+#control .plane .lsub {
+  text-transform: none;
+  letter-spacing: 0;
+  opacity: 0.8;
+}
+
+#control .plane.now .glyph,
+#control .pcard.now .lane {
+  color: var(--done);
+}
+
+#control .plane.after .glyph,
+#control .pcard.after .lane {
+  color: var(--duck);
+}
+
+#control .plane.ask .glyph,
+#control .pcard.ask .lane {
+  color: var(--needs);
+}
+
+#control .grow {
+  flex: 1;
+}
+
+#control button.link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--muted);
+  text-decoration: underline dotted;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+#control .pcard {
+  border: 1px solid var(--rim);
+  border-radius: 4px;
+  background: var(--night);
+}
+
+#control .pcard.picked {
+  border-color: color-mix(in srgb, var(--orch) 45%, var(--rim));
+  background: color-mix(in srgb, var(--orch) 8%, var(--night));
+}
+
+#control .pcard.open {
+  border-color: var(--orch);
+}
+
+#control .prow {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+}
+
+#control .prow input[type="checkbox"] {
+  margin-top: 3px;
+  accent-color: var(--orch);
+}
+
+#control button.phead {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0;
+  background: none;
+  border: none;
+  text-align: left;
+  color: var(--text);
+}
+
+#control .ptl {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#control .tag {
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--rim);
+  border-radius: 3px;
+  padding: 0 5px;
+}
+
+#control .tag.yours,
+#control .mark {
+  color: color-mix(in srgb, var(--orch) 60%, #fff);
+  font-size: 11px;
+}
+
+#control .why,
+#control .touch,
+#control .caret {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#control .pfit {
+  font-size: 12px;
+}
+
+#control .pbody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 10px 10px 34px;
+  border-top: 1px solid var(--rim);
+}
+
+#control .ptext {
+  color: var(--muted);
+  white-space: pre-wrap;
+  line-height: 1.5;
+  user-select: text;
+}
+
+#control .pnote {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#control .msg {
+  display: flex;
+  gap: 8px;
+  line-height: 1.45;
+}
+
+#control .msg .you {
+  color: color-mix(in srgb, var(--orch) 60%, #fff);
+  flex: 0 0 auto;
+}
+
+#control .msg .planner {
+  color: var(--done);
+  flex: 0 0 auto;
+}
+
+#control .msg .words {
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+#control .busy {
+  color: var(--duck);
+}
+
+#control .quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#control button.chip {
+  font-size: 12px;
+  padding: 2px 8px;
+  color: var(--muted);
+}
+
+#control .pside {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--rim);
+  border-radius: 4px;
+  min-height: 0;
+}
+
+#control .ptabs {
+  display: flex;
+  border-bottom: 1px solid var(--rim);
+}
+
+#control .ptabs button {
+  flex: 1;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 8px 6px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+#control .ptabs button.on {
+  color: var(--text);
+  border-bottom-color: var(--orch);
+}
+
+#control .pside-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+#control .talk {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+
+#control .talklog {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#control .talklog .msg {
+  flex-direction: column;
+  gap: 2px;
+}
+
+#control .read {
+  padding: 10px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  user-select: text;
+}
+
+#control .rtitle {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+#control .rrow {
+  line-height: 1.5;
+}
+
+#control .rsub {
+  color: var(--muted);
+}
+
+#control .pbrief {
+  margin: 10px;
+  padding: 10px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--night);
+  border: 1px solid var(--rim);
+  border-radius: 4px;
+  font: 12px/1.5 var(--mono);
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+#control .pbar {
+  padding-top: 8px;
+  border-top: 1px solid var(--rim);
+}
+
+#control .pcount {
+  font-size: 14px;
+}
+
+#control .psplit {
+  color: var(--muted);
+}
+
+@media (max-width: 760px) {
+  #control .pcols {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  #control .pside {
+    min-height: 320px;
+  }
+}

@@ -109,6 +109,22 @@ describe("parseRemote", () => {
       expect(parseRemote({ type: "auto.act", runId: "r1", action }, fix, undefined, true)).toEqual({ type: "auto.act", runId: "r1", action });
     expect(parseRemote({ type: "auto.begin", projectId: "p1", stopWhenDone: false }, fix, undefined, true)).toMatch(/can't be sent/);
   });
+
+  it("lets the office plan a run, and not the phone (AM8.1)", () => {
+    expect(parseRemote({ type: "auto.plan.begin", projectId: "p1", goal: "x" }, fix)).toMatch(/started from the desktop or the office/);
+    expect(parseRemote({ type: "auto.plan.say", projectId: "p1", text: "x" }, fix)).toMatch(/started from the desktop or the office/);
+    expect(parseRemote({ type: "auto.plan.begin", projectId: "p1", goal: " polish " }, fix, undefined, true)).toEqual({ type: "auto.plan.begin", projectId: "p1", goal: "polish" });
+    expect(parseRemote({ type: "auto.plan.edit", projectId: "p1", taskId: "a", picked: true }, fix, undefined, true)).toMatchObject({ type: "auto.plan.edit", picked: true });
+    // The start carries the last run's settings; none come from the office.
+    expect(parseRemote({ type: "auto.plan.start", projectId: "p1", stopWhenDone: true, settings: { brain: "api" } }, fix, undefined, true)).toEqual({
+      type: "auto.plan.start",
+      projectId: "p1",
+      stopWhenDone: true,
+      carry: true,
+    });
+    expect(parseRemote({ type: "auto.plan.lane", projectId: "p1", lane: "later", picked: true }, fix, undefined, true)).toMatch(/can't be sent/);
+    expect(parseRemote({ type: "auto.plan.say", projectId: "p1", text: "  " }, fix, undefined, true)).toMatch(/can't be sent/);
+  });
 });
 
 function harness(over: Partial<BridgeDeps> = {}) {

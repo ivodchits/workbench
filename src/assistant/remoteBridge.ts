@@ -146,12 +146,22 @@ const Message = z.discriminatedUnion("type", [
   // A task's machine (AM6.6).
   z.object({ type: z.literal("auto.machines"), runId: id }),
   z.object({ type: z.literal("auto.move"), runId: id, taskId: id, machine: id.nullable() }),
+  // Plan the Run (AM8.1): the office's.
+  z.object({ type: z.literal("auto.plan.get"), projectId: id.optional() }),
+  z.object({ type: z.literal("auto.plan.begin"), projectId: id, goal: z.string().trim().max(TEXT_MAX) }),
+  z.object({ type: z.literal("auto.plan.say"), projectId: id, text: z.string().trim().min(1).max(TEXT_MAX) }),
+  z.object({ type: z.literal("auto.plan.ask"), projectId: id, taskId: id, text: z.string().trim().min(1).max(TEXT_MAX) }),
+  z.object({ type: z.literal("auto.plan.replan"), projectId: id }),
+  z.object({ type: z.literal("auto.plan.edit"), projectId: id, taskId: id, picked: z.boolean().optional(), note: z.string().max(4000).optional() }),
+  z.object({ type: z.literal("auto.plan.lane"), projectId: id, lane: z.enum(["now", "after", "ask"]), picked: z.boolean() }),
+  z.object({ type: z.literal("auto.plan.start"), projectId: id, stopWhenDone: z.boolean() }),
+  z.object({ type: z.literal("auto.plan.discard"), projectId: id }),
 ]);
 
 /** What only the office may send, a page on this PC (AM7.8): starting a run and
  *  turning one off stay off the phone, whose address may be public. */
 function officeOnly(m: RemoteDuckMessage): boolean {
-  return m.type === "auto.begin" || (m.type === "auto.act" && (m.action === "finish" || m.action === "off"));
+  return m.type === "auto.begin" || m.type.startsWith("auto.plan.") || (m.type === "auto.act" && (m.action === "finish" || m.action === "off"));
 }
 
 /** What the office may not send: it's no host, and it uploads nothing. */
@@ -196,7 +206,8 @@ export function parseRemote(
   const r = Message.safeParse(raw);
   if (!r.success) return typeof type === "string" ? `"${type}" can't be sent from the phone` : "not a Duck message";
   const m: RemoteDuckMessage = r.data;
-  if (officeOnly(m) && !office) return m.type === "auto.begin" ? "a run is started from the desktop or the office" : "a run is turned off from the desktop or the office";
+  if (officeOnly(m) && !office)
+    return m.type === "auto.begin" || m.type.startsWith("auto.plan.") ? "a run is started from the desktop or the office" : "a run is turned off from the desktop or the office";
   switch (m.type) {
     case "send": {
       const files = (m.attachments ?? []).map(file);
@@ -237,6 +248,8 @@ export function parseRemote(
     }
     case "auto.begin":
       return { type: "auto.start", projectId: m.projectId, brief: m.brief, stopWhenDone: m.stopWhenDone, carry: true };
+    case "auto.plan.start":
+      return { type: "auto.plan.start", projectId: m.projectId, stopWhenDone: m.stopWhenDone, carry: true };
     default:
       return m;
   }

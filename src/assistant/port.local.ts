@@ -408,6 +408,7 @@ export const localPort: WorkbenchPort = {
     worker,
     trustFolder,
     headless,
+    background,
   }) {
     const project = getRegistry().projects.find((p) => p.id === projectId);
     if (!project) throw new Error(`no project with id ${projectId}`);
@@ -432,7 +433,7 @@ export const localPort: WorkbenchPort = {
           });
       },
       // A worker starts out of your way; you open it from its card or Duck's.
-      background: !!worker,
+      background: !!worker || !!background,
     });
     if (mandate?.text.trim()) rememberMandate(i.id, mandate);
     return { id: i.id, title: i.title, message };

@@ -2610,6 +2610,46 @@ unless changed.
     tutor, kept when tutors change), `remoteBridge.test.ts` (office-only frames),
     `runs.test.ts` (`startCarried`).
 
+### Step AM8.1 — Plan the Run (added 2026-12-11)
+- **Goal:** Before a run starts, plan it with a planner that knows the project: what
+  can be done now in parallel with your open sessions, given the recent git history
+  and the last run. You pick from what it proposes, with a note and a follow-up for
+  each, and the run starts from the picks. On the desktop and in the office alike.
+  Design approved 2026-12-11 (the canvas "Plan the Run — design"; the bottom bar's
+  "preview the brief" removed: the brief tab shows it).
+- **Build:**
+  - **The plan** (`autonomous/plan.ts`, pure): one per project. Tasks by lane: runs
+    alongside you now (touches nothing an open session is in), waits for an open
+    session, needs your word. Each: title, body, why, size, what it touches, yours or
+    the planner's, picked, your note for its worker, a thread with the planner. The
+    talk; what the planner was shown (open sessions, 40 commits, uncommitted files,
+    the last run). The planner's replies end with a json block of the whole list,
+    merged by id so your picks, notes and threads stay. `planBrief` is the brief, the
+    same text the brief tab shows; `seedTasks` the picked "now" tasks.
+  - **The planner** (`autonomous/planner.ts`, in Duck): a session in the project's
+    root ("planning the run" on the rail) started with what's open and your goal;
+    told to read and not change. Each thing you say, in the talk or about one task,
+    is a turn of that session, one at a time; an answer without the block is asked
+    for it once, then the plan says it stopped. Re-plan looks at the sessions again.
+    Start or discard closes the session. Plans are in memory: a restart forgets them.
+  - **Your own tasks:** said in the talk ("also: …"); the planner adds them as yours,
+    in the lane that fits, picked.
+  - **The start:** `runs.start` takes the seed: the picked tasks that can run now go
+    on the board as yours (source user), in order, before the brief wakes the
+    orchestrator. Picked tasks that wait, or that need your word, go in the brief
+    (add them once what they wait for has landed; ask first); the ones not picked are
+    named as not to start. The opening and the system prompt say the board is made.
+  - **Protocol:** `auto.plan.get/begin/say/ask/replan/edit/lane/start/discard`; the
+    `auto.plan` and `auto.plans` events (on `sync` too). The office may send them, the
+    phone may not; the office's start carries the last run's settings.
+  - **Desktop** (`PlanScreen.tsx`): "plan the run" on the start screen, what you typed
+    its goal; the plan screen as designed. "← start screen" keeps the plan open.
+  - **Office** (`office/planPane.ts`): "Plan it first" beside Start in the picker; the
+    window's plan pane, the same parts; a plan open when the window opens shows.
+  - Tests: `plan.test.ts`, `planner.test.ts` (a fake port: plan, your task, a
+    follow-up, the start's board and brief; no block; a run on; a late answer),
+    `remoteBridge.test.ts` (office-only plan frames).
+
 ---
 
 ## Progress
@@ -2643,3 +2683,4 @@ unless changed.
 - [ ] AM7.6 Normal autonomy on Workbench, and 3.0.0
 - [x] AM7.7 Logging for diagnosis (added 2026-12-06, built before AM7.6; live test owed: the log in a real run, diagnostics.md at Turn Off and from the button, a problem looked into from it alone)
 - [x] AM7.8 The orchestrator in the office (added 2026-12-07; live test owed: in the real app with a real run, started from the picker)
+- [x] AM8.1 Plan the Run (added 2026-12-11; live test owed: a real planner session's proposals, a follow-up and a task of yours, started from the desktop and from the office)

@@ -38,6 +38,7 @@ import {
 } from "../ipc/autonomous";
 import { messageData, overrules } from "./inbox";
 import { runSettings, type RunSettings } from "./settings";
+import type { SeedTask } from "./plan";
 import { traceError, trace } from "./trace";
 import { addUsage, type Layer, type LayerUsage } from "./usage";
 
@@ -143,7 +144,7 @@ export interface RunStore {
   liveThreads(): Set<string>;
   settings(runId: string): RunSettings;
   /** Start a run with your brief (and what you attached to it). */
-  start(projectId: string, brief: string, stopWhenDone: boolean, settings?: Partial<RunSettings>, media?: unknown[]): Promise<Run>;
+  start(projectId: string, brief: string, stopWhenDone: boolean, settings?: Partial<RunSettings>, media?: unknown[], seed?: readonly SeedTask[]): Promise<Run>;
   act(runId: string, action: RunAction, reason?: string): Promise<Run>;
   setSettings(runId: string, patch: Partial<RunSettings>): Promise<Run>;
   setThread(runId: string, threadId: string): Promise<Run>;
@@ -261,13 +262,17 @@ export function createRunStore(
     liveThreads: () => new Set(sorted().flatMap((r) => (r.state !== "off" && r.threadId ? [r.threadId] : []))),
     settings: (id) => runSettings(runs.get(id)?.settings),
 
-    async start(projectId, brief, stopWhenDone, settings, media = []) {
+    async start(projectId, brief, stopWhenDone, settings, media = [], seed = []) {
       const text = brief.trim();
       if (!text) throw new Error("Say what the run should do.");
       const here = home?.(projectId) ?? null;
       const r = keep(await backend.create(projectId, text, stopWhenDone, runSettings({ ...(settings ?? {}), home: here })));
+      // A planned run's picked tasks (AM8.1): on the board, in your order, before the
+      // brief wakes the orchestrator, so its first turn finds them there.
+      const base = now();
+      for (const [i, t] of seed.entries()) await store.putTask({ runId: r.id, title: t.title, body: t.body, source: "user", ord: base + i, why: "picked in planning" });
       await post({ runId: r.id, kind: "brief", author: "you", body: text, media });
-      await tell(r.id, "brief", { text, stopWhenDone, media });
+      await tell(r.id, "brief", { text, stopWhenDone, media, ...(seed.length && { planned: seed.length }) });
       return r;
     },
 

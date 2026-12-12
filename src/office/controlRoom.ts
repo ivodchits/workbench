@@ -25,6 +25,8 @@ import { el } from "../pwa/dom";
 import type { RemoteDuckFrame, RemoteDuckMessage, RemoteProject, RemoteRun, RemoteSnapshot } from "../remote/protocol";
 import type { Link } from "./net";
 import { runToShow, startable } from "./orchestrator";
+import type { Plan } from "../autonomous/plan";
+import { createPlanPane } from "./planPane";
 
 /** Trying Duck's socket again after it closes. */
 const RECONNECT_MS = 3000;
@@ -68,7 +70,12 @@ const ago = (secs: number | null): string => {
 export function createControlRoom(root: HTMLElement, link: Link, hooks: ControlRoomHooks): ControlRoom {
   let snap: RemoteSnapshot | null = null;
   let shown = false;
-  let mode: "pick" | "room" = "pick";
+  let mode: "pick" | "room" | "plan" = "pick";
+  /** The open plans (AM8.1), by project, and the one the plan pane shows. */
+  const plans = new Map<string, Plan>();
+  let planFor: string | null = null;
+  /** Shown just now: an open plan opens once Duck has said which there are. */
+  let planJump = false;
   let view: AutoView | null = null;
   let ws: WebSocket | null = null;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -101,7 +108,33 @@ export function createControlRoom(root: HTMLElement, link: Link, hooks: ControlR
   const roomPane = el("div", "room");
   const foot = el("div", "foot");
   foot.append(statusLine, conn);
-  box.append(head, pickPane, roomPane, foot);
+  const planPane = createPlanPane({
+    post: (m) => post(m),
+    back: () => {
+      openPick();
+      status("The plan stays open: Plan the run on its project goes back to it.");
+    },
+    start: (projectId, stopWhenDone) => {
+      if (starting) return;
+      if (!post({ type: "auto.plan.start", projectId, stopWhenDone })) {
+        status("Duck can't be reached: nothing was started.", true);
+        return;
+      }
+      starting = { projectId, at: Date.now() };
+      planPane.setStarting(true);
+      status(`Starting the planned run on ${projectName(projectId)}…`);
+      const was = starting;
+      setTimeout(() => {
+        if (starting !== was) return;
+        starting = null;
+        planPane.setStarting(false);
+        status("The run hasn't shown up. Look in the desktop's control room.", true);
+      }, START_WAIT_MS);
+    },
+    status,
+  });
+  planPane.root.hidden = true;
+  box.append(head, pickPane, planPane.root, roomPane, foot);
 
   function status(text: string, bad = false): void {
     statusLine.textContent = text;
@@ -129,6 +162,7 @@ export function createControlRoom(root: HTMLElement, link: Link, hooks: ControlR
     socket.onopen = () => {
       conn.textContent = "● live";
       conn.className = "conn live";
+      post({ type: "auto.plan.get" });
       if (view) {
         post({ type: "auto.open", runId: view.runId });
         post({ type: "auto.machines", runId: view.runId });
@@ -166,9 +200,28 @@ export function createControlRoom(root: HTMLElement, link: Link, hooks: ControlR
         status(f.message, true);
         if (starting) {
           starting = null;
+          planPane.setStarting(false);
           drawPick();
         }
+        // A plan that never began: back to the picker.
+        if (mode === "plan" && planFor && !plans.has(planFor)) openPick();
       }
+      return;
+    }
+    if (f.type === "auto.plans" || f.type === "auto.plan") {
+      if (f.type === "auto.plans") {
+        if (f.projectId === undefined) plans.clear();
+        else plans.delete(f.projectId);
+        for (const p of f.plans) plans.set(p.projectId, p);
+      } else if (f.plan) plans.set(f.projectId, f.plan);
+      else plans.delete(f.projectId);
+      if (f.type === "auto.plans" && planJump) {
+        planJump = false;
+        const mine = mode === "pick" ? [...plans.keys()].find((id) => startable(snap?.projects ?? [], runs(), hooks.isTutor).some((p) => p.id === id)) : undefined;
+        if (mine) openPlan(mine);
+      }
+      if (mode === "plan") choose();
+      else if (mode === "pick") drawPick();
       return;
     }
     if (!view || !f.type.startsWith("auto.")) return;
@@ -193,8 +246,14 @@ export function createControlRoom(root: HTMLElement, link: Link, hooks: ControlR
   const startBtn = el("button", "start", "Start the run");
   startBtn.type = "button";
   startBtn.onclick = start;
+  const planBtn = el("button", "planit", "Plan it first ▸");
+  planBtn.type = "button";
+  planBtn.title = "a planner reads the git log, your open sessions and the last run, and proposes tasks that won't collide with them; what you wrote is its goal";
+  planBtn.onclick = planIt;
   const startRow = el("div", "row");
-  startRow.append(stopLabel, startBtn);
+  const startBtns = el("span", "btns");
+  startBtns.append(planBtn, startBtn);
+  startRow.append(stopLabel, startBtns);
   pickPane.append(lead, list, brief, startRow, note);
 
   function drawPick(): void {
@@ -207,7 +266,23 @@ export function createControlRoom(root: HTMLElement, link: Link, hooks: ControlR
     startBtn.disabled = busy || !picked;
     startBtn.textContent = busy ? "starting…" : picked ? `Start the run on ${projectName(picked)}` : "Start the run";
     brief.disabled = busy;
+    planBtn.disabled = busy || !picked;
+    planBtn.textContent = picked && plans.has(picked) ? "Back to the plan ▸" : "Plan it first ▸";
     for (const b of list.querySelectorAll("button")) b.disabled = busy;
+  }
+
+  /** Plan the run (AM8.1) on the picked project: its open plan, or a new one. */
+  function planIt(): void {
+    if (!picked || starting) return;
+    if (!plans.has(picked)) {
+      if (!post({ type: "auto.plan.begin", projectId: picked, goal: brief.value.trim() })) {
+        status("Duck can't be reached: the planner didn't start.", true);
+        return;
+      }
+      brief.value = "";
+      status("Starting the planner…");
+    }
+    openPlan(picked);
   }
 
   function projectButton(p: RemoteProject): HTMLElement {
@@ -641,8 +716,24 @@ export function createControlRoom(root: HTMLElement, link: Link, hooks: ControlR
     status("");
   }
 
+  function openPlan(projectId: string): void {
+    mode = "plan";
+    planFor = projectId;
+    view = null;
+    pickPane.hidden = true;
+    roomPane.hidden = true;
+    planPane.root.hidden = false;
+    box.classList.add("in-room");
+    sub.textContent = `plan the run · ${projectName(projectId)}`;
+    tabs.replaceChildren();
+    planPane.draw(plans.get(projectId) ?? null);
+  }
+
   function openRoom(runId: string): void {
     mode = "room";
+    planFor = null;
+    planPane.root.hidden = true;
+    planPane.setStarting(false);
     pickPane.hidden = true;
     roomPane.hidden = false;
     box.classList.add("in-room");
@@ -660,6 +751,8 @@ export function createControlRoom(root: HTMLElement, link: Link, hooks: ControlR
   function openPick(): void {
     mode = "pick";
     view = null;
+    planFor = null;
+    planPane.root.hidden = true;
     pickPane.hidden = false;
     roomPane.hidden = true;
     box.classList.remove("in-room");
@@ -679,6 +772,22 @@ export function createControlRoom(root: HTMLElement, link: Link, hooks: ControlR
         openRoom(begun.id);
         return;
       }
+    }
+    if (mode === "plan" && planFor) {
+      // Started (here or on the desktop): its run's room. Discarded: the picker.
+      const begun = list.find((r) => r.projectId === planFor);
+      if (begun) {
+        openRoom(begun.id);
+        return;
+      }
+      const plan = plans.get(planFor) ?? null;
+      if (!plan && !starting && Date.now() - lastSent > ERROR_WINDOW_MS) {
+        openPick();
+        status("The plan was closed.");
+        return;
+      }
+      planPane.draw(plan);
+      return;
     }
     if (mode === "room" && view && !list.some((r) => r.id === view!.runId)) {
       // Its run went off: another that's on, else the picker.
@@ -706,6 +815,7 @@ export function createControlRoom(root: HTMLElement, link: Link, hooks: ControlR
       root.replaceChildren(box);
       root.hidden = false;
       connect();
+      planJump = true;
       const next = runToShow(runs(), view?.runId ?? null);
       if (next) openRoom(next.id);
       else openPick();

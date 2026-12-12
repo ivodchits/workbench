@@ -261,7 +261,7 @@ ${fence(reviews.bar, "improvement_bar")}
 }
 
 /** The first turn's opening: the run's terms and where the project's docs are. */
-export function openingText(run: Run, project: ProjectFacts | null): string {
+export function openingText(run: Run, project: ProjectFacts | null, planned = false): string {
   const docs = project?.docs.length
     ? `The project's docs (read what you need with read_project_file):\n${project.docs.map((p) => `- ${p}`).join("\n")}`
     : "The project has no docs index (no tracked markdown files).";
@@ -271,7 +271,9 @@ export function openingText(run: Run, project: ProjectFacts | null): string {
       ? "It stops when the brief is done: no work beyond it, and finish_run once its tasks have landed."
       : "It goes on past the brief: once the brief's tasks are done, the project's plans and your proposals come next.",
     docs,
-    "First: read what you need of the docs, make the board with add_task, and start workers for what can run now (start_worker). When the brief names no tasks, the board comes from unfinished_work: the oldest unfinished items nobody is on. Post your plan for the run in a few lines.",
+    planned
+      ? "The user planned this run with a planner before it started (AM8.1): the board already holds the tasks they picked, in their order, as theirs; don't add them again. The brief says what waits, what to ask the user first and what they left out. First: read what you need of the docs and start workers for what can run now (start_worker). Post your plan for the run in a few lines."
+      : "First: read what you need of the docs, make the board with add_task, and start workers for what can run now (start_worker). When the brief names no tasks, the board comes from unfinished_work: the oldest unfinished items nobody is on. Post your plan for the run in a few lines.",
   ].join("\n\n");
 }
 
@@ -401,7 +403,10 @@ export function createPump(deps: PumpDeps): Pump {
         await store.post({ runId, kind: "brain", author: "system", body: runSwitchPost(choice, first) }).catch(() => {});
       const [tasks, decisions] = await Promise.all([store.tasks(runId), store.decisions(runId, false)]);
       const parts: string[] = [];
-      if (first) parts.push(openingText(run, await deps.project(run).catch(() => null)));
+      if (first) {
+        const planned = events.some((e) => e.kind === "brief" && typeof (e.data as Record<string, unknown> | null)?.planned === "number");
+        parts.push(openingText(run, await deps.project(run).catch(() => null), planned));
+      }
       else if (moving || rotating) {
         const [project, record] = await Promise.all([
           deps.project(run).catch(() => null),

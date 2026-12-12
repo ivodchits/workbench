@@ -448,3 +448,148 @@
   white-space: nowrap;
   color: var(--wb-textFaint);
 }
+
+/* Plan the Run (AM8.1): `PlanScreen.tsx`. */
+
+.wb-plan-cols {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px;
+}
+
+.wb-plan-main {
+  flex: 999 1 520px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.wb-plan-side {
+  flex: 1 1 340px;
+  max-width: 460px;
+  min-width: 0;
+}
+
+.wb-plan-lane {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 2px;
+  font: 11px var(--wb-mono);
+}
+
+.wb-plan-card {
+  background: var(--wb-panel);
+  border: 1px solid var(--wb-border);
+}
+
+.wb-plan-card.picked {
+  background: color-mix(in srgb, var(--wb-sel) 60%, var(--wb-panel));
+  border-color: color-mix(in srgb, var(--wb-borderActive) 35%, var(--wb-border));
+}
+
+.wb-plan-card.open {
+  border-color: var(--wb-borderActive);
+}
+
+.wb-plan-card input[type="checkbox"] {
+  accent-color: var(--wb-accent);
+  cursor: pointer;
+}
+
+.wb-plan-head {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0;
+  background: none;
+  border: none;
+  text-align: left;
+  font: 12px var(--wb-mono);
+  color: var(--wb-text);
+  cursor: pointer;
+}
+
+.wb-plan-tag {
+  font-size: 10.5px;
+  color: var(--wb-textDim2);
+  border: 1px solid var(--wb-border);
+  padding: 0 5px;
+}
+
+.wb-plan-body {
+  border-top: 1px solid var(--wb-border);
+  padding: 12px 12px 12px 39px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font: 12px var(--wb-mono);
+}
+
+.wb-plan-field {
+  font: 12.5px/1.5 var(--wb-mono);
+  resize: vertical;
+}
+
+.wb-plan-tab {
+  flex: 1 1 0;
+  padding: 10px 8px 8px;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--wb-textDim2);
+  font: 10.5px var(--wb-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.wb-plan-tab.on {
+  color: var(--wb-text);
+  border-bottom-color: var(--wb-borderActive);
+}
+
+.wb-plan-brief {
+  margin: 0;
+  padding: 10px;
+  background: var(--wb-bg);
+  border: 1px solid var(--wb-border);
+  color: var(--wb-text);
+  font: 11.5px/1.55 var(--wb-mono);
+  white-space: pre-wrap;
+  max-height: 60vh;
+  overflow: auto;
+  user-select: text;
+}
+
+.wb-plan-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+  background: var(--wb-titlebar);
+  border-top: 1px solid var(--wb-border);
+  font: 11.5px var(--wb-mono);
+}
+
+.wb-plan-error {
+  padding: 8px 10px;
+  border: 1px solid var(--wb-needs);
+  color: var(--wb-text);
+  line-height: 1.5;
+}
+
+.wb-plan-offer {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  background: var(--wb-panel);
+  border: 1px solid color-mix(in srgb, var(--wb-borderActive) 35%, var(--wb-border));
+}

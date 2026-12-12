@@ -21,6 +21,7 @@ import type { Effect } from "./trust/rules";
 import type { Decision as RunDecision, Post as RunPost, Run, RunAction, Task as RunTask } from "../ipc/autonomous";
 import type { RunHistory } from "../autonomous/history";
 import type { MachinesView } from "../autonomous/away";
+import type { Plan, PlanLane } from "../autonomous/plan";
 import type { RunSettings } from "../autonomous/settings";
 
 export type { DecisionRow };
@@ -439,7 +440,27 @@ export type ClientMessage =
   | { type: "auto.file"; runId: string; name: string }
   /** Write a run's diagnostics file now (AM7.7): answered with `auto.history`
    *  (the folder's files) and `auto.file` (the diagnostics). */
-  | { type: "auto.diagnose"; runId: string };
+  | { type: "auto.diagnose"; runId: string }
+  // ── Plan the Run (AM8.1): a plan per project, held by Duck's planner ──
+  /** The open plans, a project's or all; answered with `auto.plans`. */
+  | { type: "auto.plan.get"; projectId?: string }
+  /** Start planning with your goal (an open plan is replaced). */
+  | { type: "auto.plan.begin"; projectId: string; goal: string }
+  /** Your words to the planner. */
+  | { type: "auto.plan.say"; projectId: string; text: string }
+  /** Your follow-up about one of its tasks. */
+  | { type: "auto.plan.ask"; projectId: string; taskId: string; text: string }
+  /** Look at the open sessions again and redo the list. */
+  | { type: "auto.plan.replan"; projectId: string }
+  /** Pick or unpick a task, or change your note for its worker. */
+  | { type: "auto.plan.edit"; projectId: string; taskId: string; picked?: boolean; note?: string }
+  /** Pick or unpick every task of a lane. */
+  | { type: "auto.plan.lane"; projectId: string; lane: PlanLane; picked: boolean }
+  /** Start the run from the plan. `carry`: the project's last run's settings under
+   *  `settings`, as the office's start (AM7.8). */
+  | { type: "auto.plan.start"; projectId: string; stopWhenDone: boolean; settings?: Partial<RunSettings>; carry?: boolean }
+  /** Close the plan and its planner. */
+  | { type: "auto.plan.discard"; projectId: string };
 
 export type ReaderAction = "pause" | "resume" | "next" | "prev" | "stop";
 
@@ -569,7 +590,11 @@ export type DuckEvent =
   | { type: "auto.history"; history: RunHistory }
   /** A file of a run's folder; null when it isn't there. */
   | { type: "auto.file"; runId: string; name: string; text: string | null }
-  | { type: "auto.machines"; runId: string; machines: MachinesView };
+  | { type: "auto.machines"; runId: string; machines: MachinesView }
+  /** A plan changed; null: it closed (started, or discarded) (AM8.1). */
+  | { type: "auto.plan"; projectId: string; plan: Plan | null }
+  /** The open plans asked for; on `sync`, all of them. */
+  | { type: "auto.plans"; plans: Plan[]; projectId?: string };
 
 /** A task waiting for a machine, as a surface shows it. */
 export interface WaitingView {

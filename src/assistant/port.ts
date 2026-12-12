@@ -206,6 +206,8 @@ export interface WorkbenchPort {
     trustFolder?: boolean;
     /** Run it headless (step D4): `claude -p` over stream-json, no terminal. */
     headless?: boolean;
+    /** Start it out of your way, as a worker is: not focused (a planner, AM8.1). */
+    background?: boolean;
   }): Promise<{ id: string; title: string; message: string | null }>;
   /** A run's worker (AM2.1): the slot made ready (made with the project's setup
    *  command the first time, else reset to the target branch), then an ordinary
