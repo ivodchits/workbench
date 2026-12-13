@@ -60,6 +60,10 @@ export interface Plan {
   /** Your first words: the run's goal. */
   goal: string;
   talk: PlanMessage[];
+  /** What the user wants from the run, as the planner restates it from the whole
+   *  talk: goals, limits and preferences, not their questions. The brief's "what
+   *  the user wants" (your words as typed went there, questions and all). */
+  wants: string[];
   tasks: PlanTask[];
   context: PlanContext;
   /** The task a follow-up is being answered about, while the planner thinks. */
@@ -93,6 +97,8 @@ export interface PlannerReply {
   reply: string;
   /** The whole list as it stands now; null when it didn't change it. */
   tasks: RawTask[] | null;
+  /** What the user wants, restated; null when it didn't change it. */
+  wants: string[] | null;
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -108,7 +114,8 @@ export function readReply(text: string | null): PlannerReply | null {
       const tasks = Array.isArray(v.tasks) ? (v.tasks as RawTask[]).filter((t) => t && typeof t === "object") : null;
       const said = str(v.reply) || text.slice(0, text.indexOf("```")).trim();
       if (!tasks && !said) continue;
-      return { reply: said, tasks };
+      const wants = Array.isArray(v.wants) ? v.wants.map(str).filter(Boolean).slice(0, 20) : null;
+      return { reply: said, tasks, wants };
     } catch {
       // not this block
     }
@@ -179,7 +186,9 @@ export function seedTasks(plan: Plan): SeedTask[] {
   return plan.tasks.filter((t) => t.picked && t.lane === "now").map((t) => ({ title: t.title, body: taskBody(t) }));
 }
 
-const yourWords = (plan: Plan) => plan.talk.filter((m) => m.who === "you").map((m) => m.text.trim()).filter(Boolean);
+/** What the user wants, as the planner last restated it; before it has, the
+ *  words the plan began with. */
+const wantsOf = (plan: Plan): string[] => (plan.wants?.length ? plan.wants : plan.goal.trim() ? [plan.goal.trim()] : []);
 
 /** The brief the run starts from, word for word what the brief tab shows. */
 export function planBrief(plan: Plan): string {
@@ -188,7 +197,7 @@ export function planBrief(plan: Plan): string {
   const after = picked.filter((t) => t.lane === "after");
   const ask = picked.filter((t) => t.lane === "ask");
   const left = plan.tasks.filter((t) => !t.picked);
-  const words = yourWords(plan);
+  const words = wantsOf(plan);
   const out: string[] = ["This run was planned with the user before it started."];
   if (words.length) out.push(`What the user wants:\n${words.map((w) => `- ${w.replace(/\s*\n\s*/g, " ")}`).join("\n")}`);
   const busy = plan.context.sessions.filter((s) => s.phase === "working" || s.phase === "needs_you" || s.phase === "idle");
@@ -216,7 +225,8 @@ export function pickedWords(plan: Plan): string {
 // ── the planner's prompts ──
 
 const FORMAT = `End every answer with one fenced \`\`\`json block, nothing after it:
-{"reply": "what you say to the user, a few sentences", "tasks": [ ...the whole list... ]}
+{"reply": "what you say to the user, a few sentences", "wants": ["..."], "tasks": [ ...the whole list... ]}
+"wants": what the user wants from this run, restated from everything they've said so far, a few short lines: goals, limits and preferences (e.g. "push branches as you go"). Not their questions or replies to you, and not a copy of the tasks. The whole list each time; null when it doesn't change.
 Each task: {"id": "short-stable-id", "title": "...", "body": "what the worker does, concretely; how it's checked", "why": "one line: why now", "size": "S"|"M"|"L", "touches": ["files or areas"], "lane": "now"|"after"|"ask", "waits_for": "for after: the open session or branch it waits for; for ask: the question", "yours": true only for a task the user asked for}
 Keep every id you used before for the same task. Send "tasks": null when the list doesn't change.`;
 

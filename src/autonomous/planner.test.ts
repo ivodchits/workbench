@@ -124,7 +124,7 @@ describe("the planner", () => {
   it("reads the reply again when the read gives the turn before's answer (asking for a task took two asks)", async () => {
     const first = block({ reply: "One fits.", tasks: [{ id: "a", title: "History filter", lane: "now" }] });
     const { port, prompts } = fakePort(
-      [first, block({ reply: "Added yours.", tasks: [{ id: "a", title: "History filter", lane: "now" }, { id: "c", title: "Boss work", lane: "now", yours: true }] })],
+      [first, block({ reply: "Added yours.", wants: ["more boss mechanics"], tasks: [{ id: "a", title: "History filter", lane: "now" }, { id: "c", title: "Boss work", lane: "now", yours: true }] })],
       true,
     );
     const planner = createPlanner({ port, runs: createRunStore(fakeRunBackend()), replyReads: [0, 0, 0] });
@@ -134,6 +134,7 @@ describe("the planner", () => {
     const p = planner.get("p1")!;
     expect(p.tasks.map((t) => t.id)).toEqual(["a", "c"]);
     expect(p.talk.map((m) => m.text)).toEqual(["x", "One fits.", "add some boss work", "Added yours."]);
+    expect(p.wants).toEqual(["more boss mechanics"]);
     // No nudge was needed: the opening prompt and the one you said.
     expect(prompts).toHaveLength(2);
   });

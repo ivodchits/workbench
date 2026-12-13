@@ -237,6 +237,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
         session: null,
         goal: words,
         talk: words ? [{ who: "you", text: words, at: now() }] : [],
+        wants: [],
         tasks: [],
         context: { sessions: [], commits: [], dirty: [], lastRun: null },
         asking: null,
@@ -265,6 +266,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
         change(projectId, (p) => ({
           ...p,
           tasks: r.tasks ? mergeTasks(p.tasks, r.tasks) : p.tasks,
+          wants: r.wants ?? p.wants,
           talk: r.reply ? [...p.talk, { who: "planner", text: r.reply, at: now() }] : p.talk,
         }));
       });
@@ -282,6 +284,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
         change(projectId, (x) => ({
           ...x,
           tasks: r.tasks ? mergeTasks(x.tasks, r.tasks) : x.tasks,
+          wants: r.wants ?? x.wants,
           talk: r.reply ? [...x.talk, { who: "planner", text: r.reply, at: now() }] : x.talk,
         }));
       });
@@ -307,6 +310,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
           const answer = { who: "planner" as const, text: r.reply || "Done.", at: now() };
           return {
             ...x,
+            wants: r.wants ?? x.wants,
             tasks: at ? tasks.map((y) => (y.id === at ? { ...y, thread: [...y.thread, answer] } : y)) : tasks,
             talk: at ? x.talk : [...x.talk, { ...answer, text: `About "${t.title}": ${answer.text}` }],
           };
