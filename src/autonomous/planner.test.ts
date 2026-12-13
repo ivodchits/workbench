@@ -9,14 +9,20 @@ import { createRunStore } from "./store";
 const block = (o: unknown) => `Here.\n\n\`\`\`json\n${JSON.stringify(o)}\n\`\`\``;
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-/** A port whose planner session answers each turn with the next reply. */
-function fakePort(replies: (string | null)[]) {
+/** A port whose planner session answers each turn with the next reply. With
+ *  `lag`, the first read after each turn gives the turn before's answer, as the
+ *  release app's transcript did (its last lines landing after the turn's end). */
+function fakePort(replies: (string | null)[], lag = false) {
   const phases = new Set<PhaseListener>();
   const prompts: string[] = [];
   const killed: string[] = [];
   let reply: string | null = null;
+  let before: string | null = null;
+  let behind = false;
   const turn = (id: string) => {
+    before = reply;
     reply = replies.shift() ?? null;
+    behind = lag;
     setTimeout(() => {
       for (const l of phases) l(id, "working" as SessionPhase, "idle");
       for (const l of phases) l(id, "done" as SessionPhase, "working");
@@ -39,7 +45,11 @@ function fakePort(replies: (string | null)[]) {
       turn(id);
       return "sent";
     },
-    lastResponse: async () => reply,
+    lastResponse: async () => {
+      if (!behind) return reply;
+      behind = false;
+      return before;
+    },
     onPhase: (cb) => {
       phases.add(cb);
       return () => phases.delete(cb);
@@ -60,7 +70,7 @@ describe("the planner", () => {
       block({ reply: "It stays in History.tsx.", tasks: null }),
     ]);
     const store = createRunStore(fakeRunBackend());
-    const planner = createPlanner({ port, runs: store });
+    const planner = createPlanner({ port, runs: store, replyReads: [0, 0, 0] });
     const seen: (Plan | null)[] = [];
     planner.subscribe((_, p) => seen.push(p));
 
@@ -105,16 +115,33 @@ describe("the planner", () => {
 
   it("asks once more for the list when an answer has none, then says it failed", async () => {
     const { port, prompts } = fakePort(["just words", "still words"]);
-    const planner = createPlanner({ port, runs: createRunStore(fakeRunBackend()) });
+    const planner = createPlanner({ port, runs: createRunStore(fakeRunBackend()), replyReads: [0, 0, 0] });
     await planner.begin("p1", "");
     expect(prompts).toHaveLength(2);
     expect(planner.get("p1")).toMatchObject({ state: "failed", error: expect.stringContaining("without its task list") });
   });
 
+  it("reads the reply again when the read gives the turn before's answer (asking for a task took two asks)", async () => {
+    const first = block({ reply: "One fits.", tasks: [{ id: "a", title: "History filter", lane: "now" }] });
+    const { port, prompts } = fakePort(
+      [first, block({ reply: "Added yours.", tasks: [{ id: "a", title: "History filter", lane: "now" }, { id: "c", title: "Boss work", lane: "now", yours: true }] })],
+      true,
+    );
+    const planner = createPlanner({ port, runs: createRunStore(fakeRunBackend()), replyReads: [0, 0, 0] });
+    await planner.begin("p1", "x");
+    expect(planner.get("p1")!.tasks.map((t) => t.id)).toEqual(["a"]);
+    await planner.say("p1", "add some boss work");
+    const p = planner.get("p1")!;
+    expect(p.tasks.map((t) => t.id)).toEqual(["a", "c"]);
+    expect(p.talk.map((m) => m.text)).toEqual(["x", "One fits.", "add some boss work", "Added yours."]);
+    // No nudge was needed: the opening prompt and the one you said.
+    expect(prompts).toHaveLength(2);
+  });
+
   it("won't plan beside a run that's on, or start with nothing picked", async () => {
     const store = createRunStore(fakeRunBackend());
     const { port } = fakePort([block({ reply: "none fit", tasks: [{ id: "a", title: "A", lane: "after" }] })]);
-    const planner = createPlanner({ port, runs: store });
+    const planner = createPlanner({ port, runs: store, replyReads: [0, 0, 0] });
     await planner.begin("p1", "x");
     await expect(planner.start("p1", true)).rejects.toThrow(/Pick at least one/);
     await store.start("p1", "a run", true);
@@ -124,7 +151,7 @@ describe("the planner", () => {
   it("drops a discarded plan's late answer", async () => {
     vi.useRealTimers();
     const { port, killed } = fakePort([block({ reply: "late", tasks: [{ id: "a", title: "A" }] })]);
-    const planner = createPlanner({ port, runs: createRunStore(fakeRunBackend()) });
+    const planner = createPlanner({ port, runs: createRunStore(fakeRunBackend()), replyReads: [0, 0, 0] });
     const going = planner.begin("p1", "x");
     await flush();
     await planner.discard("p1");

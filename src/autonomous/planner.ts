@@ -34,6 +34,10 @@ import type { RunStore } from "./store";
 
 /** A turn of the planner's that runs longer than this is given up on. */
 export const PLAN_TURN_MS = 20 * 60_000;
+/** When a turn's reply reads as stale (or has no list yet), it's read again after
+ *  each of these: the transcript's last lines can land after the turn's end, and
+ *  until they do the read gives the turn before's answer. */
+export const REPLY_READS = [1000, 2000, 4000];
 /** Commits shown to the planner (and in "what it read"). */
 const COMMITS = 40;
 
@@ -47,6 +51,8 @@ export interface PlannerDeps {
   runs: Pick<RunStore, "runs" | "live" | "start">;
   now?: () => number;
   turnMs?: number;
+  /** For tests: the waits between reads of a stale reply. */
+  replyReads?: number[];
 }
 
 export interface Planner {
@@ -78,6 +84,10 @@ export function createPlanner(deps: PlannerDeps): Planner {
   const { port, runs } = deps;
   const now = deps.now ?? Date.now;
   const turnMs = deps.turnMs ?? PLAN_TURN_MS;
+  const replyReads = deps.replyReads ?? REPLY_READS;
+  /** Each session's last answer taken into its plan: a read that gives it again
+   *  is the turn before's, not this one's. */
+  const taken = new Map<string, string>();
   const plans = new Map<string, Plan>();
   /** Each plan's turns, one after another. */
   const chains = new Map<string, Promise<void>>();
@@ -156,11 +166,30 @@ export function createPlanner(deps: PlannerDeps): Planner {
     return port.lastResponse(session);
   }
 
+  /** This turn's answer, read: read again while it gives the answer taken last
+   *  time, or one with no block (a progress line from before the turn's end). In
+   *  the release app the read came a turn behind, so asking for a task once
+   *  showed the list from before it; it took asking twice. Null when it never
+   *  came. */
+  async function settled(session: string, first: string | null): Promise<PlannerReply | null> {
+    const fresh = (t: string | null) => (t !== null && t !== taken.get(session) ? readReply(t) : null);
+    let text = first;
+    let r = fresh(text);
+    for (const ms of replyReads) {
+      if (r) break;
+      await new Promise((ok) => setTimeout(ok, ms));
+      text = await port.lastResponse(session);
+      r = fresh(text);
+    }
+    if (r && text !== null) taken.set(session, text);
+    return r;
+  }
+
   /** A turn's reply, read; asked once more for the block when it had none. */
   async function reply(session: string, first: string | null): Promise<PlannerReply> {
-    const r = readReply(first);
+    const r = await settled(session, first);
     if (r) return r;
-    const again = readReply(await turn(session, FORMAT_NUDGE));
+    const again = await settled(session, await turn(session, FORMAT_NUDGE));
     if (again) return again;
     throw new Error("the planner answered without its task list");
   }
