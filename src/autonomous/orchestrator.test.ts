@@ -942,6 +942,30 @@ describe("the feed and the composer (AM4.2)", () => {
     expect(JSON.stringify(lastOf(s.sent[1].params.messages).content)).toContain("gone.mp4: not found");
   });
 
+  it("puts what the worker showed, and the files it names, on the decision's card", async () => {
+    const sheet = { id: "f9", name: "warm.png", mime: "image/png", size: 20, path: "C:/att/f9.png" };
+    const shown = { id: "f1", name: "cold.png", mime: "image/png", size: 20, path: "C:/att/f1.png" };
+    const old = { id: "f0", name: "old.png", mime: "image/png", size: 20, path: "C:/att/f0.png" };
+    const withPaths: AttachmentHost = { ...attachments, fromPaths: async () => ({ stored: [sheet], failed: [] }) };
+    let taskId = "";
+    const s = await setup(
+      [() => calls(call("ask_user", { question: "Which palette?", options: [{ label: "warm" }, { label: "cold" }], task_id: taskId, files: ["C:/slots/game-1/warm.png"] })), say("Asked.")],
+      { quiet: true, attachments: withPaths },
+    );
+    const runId = s.run!.id;
+    taskId = (await s.store.putTask({ runId, title: "Palette", source: "brief", state: "running", session: "w1" })).id;
+    // Shown before an earlier decision: that one's, not this one's.
+    await s.store.post({ runId, taskId, kind: "media", author: "system", body: "Palette showed old.png", media: [old] });
+    const before = await s.store.ask({ runId, taskId, kind: "ask", question: "Start over?", options: [{ label: "yes" }, { label: "no" }], defaultOption: null });
+    await s.store.answer(before.id, "no");
+    await s.store.post({ runId, taskId, kind: "media", author: "system", body: "Palette showed cold.png", media: [shown] });
+    await s.store.say(runId, "ask me about the palette");
+    await flush();
+    const d = (await s.store.decisions(runId, true))[0];
+    expect(d.question).toBe("Which palette?");
+    expect(d.media).toEqual([shown, sheet]);
+  });
+
   it("carries your reply to its decision to that task's worker as a correction", async () => {
     const { store, port, run, lobby, sent } = await twoWorkers([
       (p) => {

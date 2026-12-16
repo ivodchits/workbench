@@ -179,6 +179,34 @@ export async function routeWorkerMedia(
   return true;
 }
 
+/** How far back in the feed a new decision looks for what its worker showed. */
+const SHOWN_LOOKBACK = 200;
+
+/** What a task's worker showed (`show_media`) since the task's last decision: the
+ *  feed's media posts `routeWorkerMedia` made while nothing was open. A worker
+ *  shows its options first and asks after, so a decision about the task carries
+ *  them: the user compares them where they choose. Oldest first, at most `max`. */
+export async function shownSinceLastDecision(
+  store: Pick<RunStore, "posts" | "decisions">,
+  runId: string,
+  taskId: string,
+  max = 20,
+): Promise<StoredFile[]> {
+  const before = (await store.decisions(runId, false)).filter((d) => d.taskId === taskId);
+  const since = Math.max(0, ...before.map((d) => d.created));
+  const seen = new Set<string>();
+  const out: StoredFile[] = [];
+  for (const p of await store.posts(runId, null, SHOWN_LOOKBACK)) {
+    if (p.kind !== "media" || p.author !== "system" || p.taskId !== taskId || p.at <= since) continue;
+    for (const m of p.media as Partial<StoredFile>[])
+      if (m && typeof m.id === "string" && !seen.has(m.id)) {
+        seen.add(m.id);
+        out.push(m as StoredFile);
+      }
+  }
+  return out.slice(-max);
+}
+
 /** How long a new worker's session gets to come up before its shepherd gives up. */
 export const SESSION_UP_MS = 120_000;
 

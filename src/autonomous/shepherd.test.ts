@@ -4,7 +4,7 @@ import type { Autopilot, StartRequest } from "../assistant/autopilot";
 import type { SessionPhase, SessionRef } from "../assistant/port";
 import type { StoredFile } from "../ipc/assistant";
 import { fakeRunBackend } from "./fakeBackend.test-util";
-import { createShepherdSink, logName, planName, routeWorkerMedia, shepherdPlan, startShepherd, type RunFiles } from "./shepherd";
+import { createShepherdSink, logName, planName, routeWorkerMedia, shepherdPlan, shownSinceLastDecision, startShepherd, type RunFiles } from "./shepherd";
 import { createRunStore } from "./store";
 
 const flush = async () => {
@@ -115,6 +115,15 @@ describe("a worker's media", () => {
     await routeWorkerMedia(store, "w1", [{ path: "/s/menu.png", name: "menu.png", caption: "the new menu" }], stored, "Fix the lobby");
     const posts = await store.posts(run.id, null, 10);
     expect(posts.slice(-1)[0]).toMatchObject({ kind: "media", taskId: task.id, body: "Fix the lobby: the new menu", media: [{ name: "menu.png" }] });
+  });
+
+  it("posted on its own goes on the task's next decision", async () => {
+    const { store, run, task } = await setup();
+    await routeWorkerMedia(store, "w1", [{ path: "/s/a.png", name: "a.png", caption: null }], stored, "Fix the lobby");
+    expect((await shownSinceLastDecision(store, run.id, task.id)).map((f) => f.name)).toEqual(["a.png"]);
+    await store.ask({ runId: run.id, taskId: task.id, kind: "worker_question", question: "Which?" });
+    // Once a decision came after it, it was that one's.
+    expect(await shownSinceLastDecision(store, run.id, task.id)).toEqual([]);
   });
 
   it("from a session that isn't a run's worker isn't the run's", async () => {

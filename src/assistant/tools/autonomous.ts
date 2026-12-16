@@ -56,6 +56,7 @@ import type { AutopilotManager } from "../autopilot";
 import type { ProjectRef, WorkbenchPort } from "../port";
 import { filesLine, MAX_ATTACHMENTS } from "../attachments";
 import { findRunFiles } from "../../autonomous/inbox";
+import { shownSinceLastDecision } from "../../autonomous/shepherd";
 import { cantMove, findMachine, machineLabel, machinesFor, NO_MACHINES, runMachines, type MachineRef, type RunMachines } from "../../autonomous/away";
 import { PLAN_PATHS, trackerSteps, unfinishedItems, type PlanStepItem, type UnfinishedItem } from "../../autonomous/unfinished";
 import { filesToSession } from "./act";
@@ -808,7 +809,7 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
   const askUser = defineTool({
     name: "ask_user",
     description:
-      "Put a decision to the user in their decision panel: the question, its context, two to six options (say in the context which you'd pick), and the task it belongs to. A default, with due_minutes, is taken when they haven't answered by then; leave it out to wait for them. Their answer comes back as an event. For a worker's own question or plan approval still on its screen (worker_prompt), give its task_id and leave question and options out: the panel shows the worker's question with its own options, and the user's answer goes straight to the worker.",
+      "Put a decision to the user in their decision panel: the question, its context, two to six options (say in the context which you'd pick), and the task it belongs to. A default, with due_minutes, is taken when they haven't answered by then; leave it out to wait for them. Their answer comes back as an event. For a worker's own question or plan approval still on its screen (worker_prompt), give its task_id and leave question and options out: the panel shows the worker's question with its own options, and the user's answer goes straight to the worker. What the task's worker showed (show_media) since its last decision is attached by itself; files adds more: whatever the user should look at or compare to choose (renders, screenshots, clips, look-test sheets), so they needn't dig through the feed or the disk.",
     schema: z.object({
       question: z.string().min(1).max(1000).optional().describe("Needed unless you pass on a worker's own question."),
       context: z.string().max(4000).optional(),
@@ -816,6 +817,11 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
       default: z.string().max(200).optional().describe("The label of the option taken when nobody answers."),
       due_minutes: z.number().int().min(1).max(7 * 24 * 60).optional(),
       task_id: z.string().optional().describe("The task it's about (a worker's question names its task)."),
+      files: z
+        .array(z.string().trim().min(1))
+        .max(MAX_ATTACHMENTS)
+        .optional()
+        .describe("Absolute paths of files on this machine the choice is about, shown on the decision's card (pictures and clips play there; each up to 200 MB)."),
     }),
     tier: "reversible",
     async run(i, ctx) {
@@ -841,6 +847,17 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
         origin = { by: "orchestrator", instanceId: task.session, choiceId: c.id };
       } else if (!question) throw new Error("give the question");
       if (i.default && !options.some((o) => o.label === i.default)) throw new Error("the default must be one of the options' labels");
+      // What the choice is about, on its card: the worker's own (shown before it
+      // asked), then the files named.
+      const shown = task ? await shownSinceLastDecision(store, run.id, task.id) : [];
+      let named: StoredFile[] = [];
+      let failed: string[] = [];
+      if (i.files?.length) {
+        if (!ctx.fromPaths) throw new Error("Files can't be attached here: ask without them.");
+        ({ stored: named, failed } = await ctx.fromPaths(i.files));
+        if (!named.length) throw new Error(`None of the files could be attached: ${failed.join("; ")}`);
+      }
+      const media = [...shown, ...named];
       const d = await store.ask({
         runId: run.id,
         taskId: task?.id ?? null,
@@ -849,10 +866,16 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
         context,
         options,
         defaultOption: i.default ?? null,
+        ...(media.length && { media }),
         origin,
         due: i.default && i.due_minutes ? now() + i.due_minutes * 60_000 : null,
       });
-      return { decision: d.id, note: origin.choiceId ? "their answer goes straight to the worker; you hear it as an event" : "their answer comes back as an event" };
+      return {
+        decision: d.id,
+        note: origin.choiceId ? "their answer goes straight to the worker; you hear it as an event" : "their answer comes back as an event",
+        ...(media.length && { files: media.map((f) => f.name) }),
+        ...(failed.length && { failed }),
+      };
     },
   });
 
