@@ -1060,13 +1060,20 @@ export function orchestratorTools(host: RunHost): ToolDef[] {
   const finishRun = defineTool({
     name: "finish_run",
     description:
-      "End the run, when every task of the brief has landed or been dropped and the run stops when done: your report (what landed, what didn't and where its work is, what's left open) is saved, posted, and the run turns off. Refused while a worker is still on a task.",
+      "End the run, when every task of the brief has landed or been dropped, every decision put to the user is answered and carried out, and the run stops when done: your report (what landed, what didn't and where its work is, what's left open) is saved, posted, and the run turns off. Refused while a worker is still on a task or a decision is still open.",
     schema: z.object({ report: z.string().min(1).max(20_000) }),
     tier: "consequential",
     async run({ report }, ctx) {
       const run = runOf(host, ctx.threadId);
       const busy = (await store.tasks(run.id)).filter((t) => t.state === "running" || t.state === "landing" || t.state === "blocked");
       if (busy.length) throw new Error(`workers are still on ${busy.map((t) => `"${t.title}"`).join(", ")}: land, drop or stop them first`);
+      // Nothing ends while the user still has something to decide: the run waits
+      // for the answers, carries out what they ask for, and only then finishes.
+      const open = await store.decisions(run.id, true);
+      if (open.length)
+        throw new Error(
+          `${open.length} decision${open.length === 1 ? " is" : "s are"} still waiting on the user (${open.map((d) => `${d.id} "${cut(d.question, 80)}"`).join(", ")}): the run stays on until they're answered. Their answers come as events: carry out what they ask for (add tasks for new work), then finish.`,
+        );
       // Where unlanded work is, always: Workbench's list follows the report.
       const left = workLeft(await store.tasks(run.id), (id) => (machinesOf(host, run)).name(id));
       const text = left.length ? `${report.trim()}\n\nWhere the work that didn't land is (nothing was deleted):\n${left.join("\n")}` : report.trim();

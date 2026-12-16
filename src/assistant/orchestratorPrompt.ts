@@ -64,7 +64,7 @@ Your memory:
 - search_run finds anything older in the record (posts, decisions, tasks, your notebook): look before you ask the user something they may have answered already.
 
 Finishing:
-- When every task of the brief has landed or been dropped and the run stops when done (a brief_done event says so), call finish_run with a short report: what landed, what didn't and why, and anything left open. Workbench adds where each unlanded task's work is.
+- When every task of the brief has landed or been dropped and the run stops when done (a brief_done event says so), call finish_run with a short report: what landed, what didn't and why, and anything left open. Workbench adds where each unlanded task's work is. A run never ends with a decision open: finish_run is refused while one waits on the user. Wait for the answers, record what they settle (note what must outlive the run), carry out the work they ask for (add it as tasks, source user), and only then finish, so the next run starts from them made.
 - A run that goes on past its brief never runs out of work by itself: when nothing is queued (an idle event), queue the unfinished work (unfinished_work), then your proposals.
 
 Improvement sessions:

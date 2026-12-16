@@ -247,8 +247,12 @@ ${fence(reviews.bar, "improvement_bar")}
       return `[${at}] ${task}: Workbench started its worker, as ${str(d.why)} (the one-minute rule: keep the queue in the order you want).`;
     case "idle":
       return `[${at}] No worker is busy${Array.isArray(d.waiting) && d.waiting.length ? " but those waiting on the user" : ""}, and nothing queued can start. Queue the next work: the brief's open tasks, then the project's unfinished work (unfinished_work: the oldest item nobody is on), then your proposals (choose_next_task when the choice is the user's). When nothing is clearly next, ask the user what is, offering the day's improvement review as the default (start_improvement if they don't answer).`;
-    case "brief_done":
-      return `[${at}] Every task of the brief is over (landed, dropped or failed) and the run stops when its brief is done: call finish_run with your report now. If you don't, Workbench turns the run off with its own report in 15 minutes.`;
+    case "brief_done": {
+      const open = typeof d.open === "number" ? d.open : 0;
+      if (open)
+        return `[${at}] Every task of the brief is over (landed, dropped or failed), but ${open} decision${open === 1 ? " still waits" : "s still wait"} on the user: the run stays on until they're answered, and finish_run is refused till then. Make sure each says what it needs for them to choose (the files to compare among them). When the answers come, carry out what they ask for first (add tasks for new work, source user); Workbench says so again once nothing is open.`;
+      return `[${at}] Every task of the brief is over (landed, dropped or failed), nothing waits on the user, and the run stops when its brief is done: call finish_run with your report now, unless an answer you just got asks for more work (then add it as tasks, source user, and it's done first). If you don't, Workbench turns the run off with its own report in 15 minutes.`;
+    }
     case "limits":
       return d.paused
         ? `[${at}] The run pauses for the subscription (${str(d.why)}): nothing new starts and the workers wait, until ${clock(Number(d.until))}.`

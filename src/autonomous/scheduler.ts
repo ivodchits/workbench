@@ -214,6 +214,8 @@ interface Watch {
   idleTold: boolean;
   /** When the orchestrator was asked for finish_run. */
   doneTold: number | null;
+  /** The brief is done but decisions are open: told so once, the run waits for them. */
+  doneWaits: boolean;
   /** Past the pause line (posted). */
   paused: { why: string; until: number } | null;
   /** Live tasks whose session isn't on the rail, since when. */
@@ -240,7 +242,7 @@ export function startScheduler(deps: SchedulerDeps): () => void {
   const watchOf = (runId: string): Watch => {
     let w = watches.get(runId);
     if (!w) {
-      w = { state: null, ignore: null, blocked: new Map(), covered: new Set(), idleSince: null, idleTold: false, doneTold: null, paused: null, retries: new Map(), gone: new Map(), closed: new Set(), nothingTraced: null, timer: null, checking: false, again: false };
+      w = { state: null, ignore: null, blocked: new Map(), covered: new Set(), idleSince: null, idleTold: false, doneTold: null, doneWaits: false, paused: null, retries: new Map(), gone: new Map(), closed: new Set(), nothingTraced: null, timer: null, checking: false, again: false };
       watches.set(runId, w);
     }
     return w;
@@ -544,6 +546,19 @@ export function startScheduler(deps: SchedulerDeps): () => void {
     // The checkbox: the brief is done once every task of it is over.
     const live = tasks.some((x) => ACTIVE_STATES.includes(x.state));
     if (run.stopWhenDone && tasks.length && !live && !tasks.some((x) => x.state === "queued" && YOURS.has(x.source))) {
+      // Decisions still open: the run doesn't end on them. It waits for the
+      // answers (a decision's change looks again), and the grace starts over once
+      // the last is in, for what they ask for to be carried out first.
+      const open = (await store.decisions(runId, true)).length;
+      if (open) {
+        w.doneTold = null;
+        if (!w.doneWaits) {
+          w.doneWaits = true;
+          await store.tell(runId, "brief_done", { open });
+        }
+        return arm(runId, LIMITS_POLL_MS);
+      }
+      w.doneWaits = false;
       if (w.doneTold === null) {
         w.doneTold = t;
         await store.tell(runId, "brief_done", {});
@@ -551,6 +566,7 @@ export function startScheduler(deps: SchedulerDeps): () => void {
       return arm(runId, Math.min(LIMITS_POLL_MS, Math.max(0, w.doneTold + FINISH_GRACE_MS - t)));
     }
     w.doneTold = null;
+    w.doneWaits = false;
 
     // Starts that failed are tried again after their wait (AM7.4).
     for (const id of [...w.retries.keys()]) if (!tasks.some((x) => x.id === id && x.state === "queued")) w.retries.delete(id);
@@ -634,6 +650,8 @@ export function startScheduler(deps: SchedulerDeps): () => void {
     if (disposed) return;
     if (c.kind === "run") return void runChanged(c.run).catch(warn("a run's change wasn't carried out", c.run.id));
     if (c.kind === "task" && watches.has(c.task.runId)) void check(c.task.runId);
+    // An answered decision may be what a done brief waits for.
+    if (c.kind === "decision" && watches.has(c.decision.runId)) void check(c.decision.runId);
   });
 
   // Runs going on from before (a restart): seen as they are, then watched.

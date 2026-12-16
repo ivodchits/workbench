@@ -498,6 +498,16 @@ describe("the tools", () => {
     expect(store.run(run!.id)!.state).toBe("running");
   });
 
+  it("refuse to finish a run with a decision still open", async () => {
+    const { store, sent, run } = await setup([calls(call("finish_run", { report: "Done." })), say("ok")], { quiet: true });
+    const d = await store.ask({ runId: run!.id, kind: "ask", question: "Which palette?", options: [{ label: "warm" }, { label: "cold" }], defaultOption: null });
+    await store.say(run!.id, "finish");
+    await flush();
+    const out = JSON.stringify(lastOf(sent[1].params.messages).content);
+    expect(out).toContain(`1 decision is still waiting on the user (${d.id}`);
+    expect(store.run(run!.id)!.state).toBe("running");
+  });
+
   it("land a finished task and reorder the board", async () => {
     const ids: string[] = [];
     const { store, landed, run } = await setup(
@@ -1336,6 +1346,28 @@ describe("keeping busy (AM5.2)", () => {
     const report = (await s.store.posts(runId, null, 30)).find((p) => p.kind === "report")!;
     expect(report.author).toBe("system");
     expect(report.body).toBe('The run is over: its brief is done. Workbench wrote this report.\n\nLanded (1):\n- "Lobby timer"');
+  });
+
+  it("doesn't end on an open decision: it waits for the answer, and the grace starts over once it's in", async () => {
+    const s = await setup([say("Noted."), say("Waiting."), say("Noted.")], { quiet: true });
+    const runId = s.run!.id;
+    const d = await s.store.ask({ runId, kind: "ask", question: "Keep the old menu art?", options: [{ label: "yes" }, { label: "no" }], defaultOption: null });
+    await s.store.putTask({ runId, title: "Lobby timer", source: "brief", state: "landed" });
+    await flush();
+    expect(eventOf(lastOf(s.sent).params)).toContain("1 decision still waits on the user");
+    // Long past the grace: still on.
+    s.backend.clock.now += 3 * FINISH_GRACE_MS;
+    await s.fire(LIMITS_POLL_MS);
+    expect(s.store.run(runId)!.state).toBe("running");
+    // Answered: told again, and a fresh grace.
+    await s.store.answer(d.id, "yes");
+    await flush();
+    expect(eventOf(lastOf(s.sent).params)).toContain("nothing waits on the user");
+    s.backend.clock.now += FINISH_GRACE_MS - 60_000;
+    await s.fire(LIMITS_POLL_MS);
+    expect(s.store.run(runId)!.state).toBe("running");
+    await ticker(s)(60_000);
+    expect(s.store.run(runId)!.state).toBe("off");
   });
 
   it("Turn Off letting the steps finish: each shepherd ends after its step, then the run is off", async () => {
