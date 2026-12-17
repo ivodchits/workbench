@@ -984,50 +984,6 @@
   color: var(--wb-textDim2);
 }
 
-.wb-cmp-menu {
-  position: absolute;
-  right: 12px;
-  bottom: 100%;
-  z-index: 3;
-  width: min(460px, calc(100% - 24px));
-  max-height: 260px;
-  overflow-y: auto;
-  margin-bottom: 4px;
-  background: var(--wb-panel);
-  border: 1px solid var(--wb-borderActive);
-  outline: none;
-}
-
-.wb-cmp-menu-empty {
-  padding: 8px 10px;
-  color: var(--wb-textFaint);
-}
-
-.wb-cmp-menu-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px 10px;
-  cursor: pointer;
-}
-
-.wb-cmp-menu-current {
-  background: var(--wb-sel);
-}
-
-.wb-cmp-menu-name {
-  font-weight: 600;
-  font-size: 12px;
-  color: var(--wb-text);
-}
-
-.wb-cmp-menu-body {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--wb-textDim2);
-}
-
 /* --- choice card (step T5) --------------------------------------------------- */
 
 .wb-chc {

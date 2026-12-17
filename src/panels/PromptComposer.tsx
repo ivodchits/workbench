@@ -31,7 +31,6 @@ import {
   rememberSent,
   sentPrompts,
   setDraft,
-  spliceText,
   terminalCommand,
   useDraft,
 } from "../state/composer";
@@ -39,7 +38,6 @@ import { atRest, cancelQueued, useQueued } from "../state/queue";
 import type { LiveStatus } from "../state/status";
 import { isHeadless } from "../state/headless";
 import { interruptSession } from "../state/remoteActions";
-import { useTemplates, type PromptTemplate } from "../state/templates";
 import { clock } from "../util/dictation";
 import { flash } from "../util/flash";
 import { sendRemote } from "./remoteSession";
@@ -114,8 +112,7 @@ function PromptComposer({ instanceId, live, typed, onShowTerminal, onSent, fleet
   const [fieldPx, setFieldPx] = useState<number | null>(loadFieldPx);
   const draft = useDraft(instanceId);
   const queued = useQueued().get(instanceId) ?? null;
-  const [picking, setPicking] = useState(false);
-  /** Where the caret goes once an inserted template has rendered. */
+  /** Where the caret goes once a recalled prompt has rendered. */
   const pendingSelection = useRef<[number, number] | null>(null);
   /** The past prompt ↑/↓ put in the field (its index in `promptHistory`), or -1. */
   const recalled = useRef(-1);
@@ -302,17 +299,6 @@ function PromptComposer({ instanceId, live, typed, onShowTerminal, onSent, fleet
     fieldRef.current?.focus();
   };
 
-  const insertTemplate = (template: PromptTemplate) => {
-    const field = fieldRef.current;
-    const start = field?.selectionStart ?? draft.length;
-    const end = field?.selectionEnd ?? draft.length;
-    const next = spliceText(draft, start, end, template.body);
-    pendingSelection.current = next.selection;
-    setDraft(instanceId, next.text);
-    setPicking(false);
-    field?.focus();
-  };
-
   /** An image on the clipboard is saved to a temp file and put at the caret as an
    *  `[image …]` token, which becomes an attachment when the prompt is sent
    *  (`terminalPool`). Text pastes are left to the field. */
@@ -426,15 +412,6 @@ function PromptComposer({ instanceId, live, typed, onShowTerminal, onSent, fleet
         onPointerDown={onGripDown}
         onDoubleClick={resetFieldPx}
       />
-      {picking && (
-        <TemplateMenu
-          onPick={insertTemplate}
-          onClose={() => {
-            setPicking(false);
-            fieldRef.current?.focus();
-          }}
-        />
-      )}
       {queued && (
         <div className="wb-cmp-queued">
           <span className="wb-cmp-queued-label">{GLYPH.queue} queued</span>
@@ -563,14 +540,6 @@ function PromptComposer({ instanceId, live, typed, onShowTerminal, onSent, fleet
           {noteHere === "recording" ? "■ stop" : noteHere === "transcribing" ? "…" : "🎤"}
         </button>
         <SketchButton onPicture={(f) => attachImages([f])} />
-        <button
-          type="button"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => setPicking((p) => !p)}
-          title="insert a prompt template"
-        >
-          templates
-        </button>
         {working && (
           <button
             type="button"
@@ -585,69 +554,6 @@ function PromptComposer({ instanceId, live, typed, onShowTerminal, onSent, fleet
           {resting ? "send" : queued ? "replace queued" : "queue"}
         </button>
       </div>
-    </div>
-  );
-}
-
-/** The template library's templates as a pick list over the composer. Picking
- *  inserts the body at the caret; placeholders (`{0}`) stay as text to type over.
- *  Creating and editing templates stays in the library (Ctrl+Shift+P). */
-function TemplateMenu({
-  onPick,
-  onClose,
-}: {
-  onPick: (t: PromptTemplate) => void;
-  onClose: () => void;
-}) {
-  const { global, project } = useTemplates();
-  const all = [...project, ...global];
-  const rootRef = useRef<HTMLDivElement>(null);
-  const [index, setIndex] = useState(0);
-
-  useEffect(() => {
-    rootRef.current?.focus();
-  }, []);
-
-  // Clicking anywhere else dismisses it.
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (e.target instanceof Node && !rootRef.current?.contains(e.target)) onClose();
-    };
-    document.addEventListener("mousedown", onDown, true);
-    return () => document.removeEventListener("mousedown", onDown, true);
-  }, [onClose]);
-
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") onClose();
-    else if (e.key === "ArrowDown") setIndex((i) => Math.min(all.length - 1, i + 1));
-    else if (e.key === "ArrowUp") setIndex((i) => Math.max(0, i - 1));
-    else if (e.key === "Enter" && all[index]) onPick(all[index]);
-    else return;
-    e.preventDefault();
-    e.stopPropagation();
-  };
-
-  return (
-    <div ref={rootRef} className="wb-cmp-menu" tabIndex={-1} role="listbox" onKeyDown={onKeyDown}>
-      {all.length === 0 && (
-        <div className="wb-cmp-menu-empty">no templates yet — the library makes them</div>
-      )}
-      {all.map((t, i) => (
-        <div
-          key={t.id}
-          role="option"
-          aria-selected={i === index}
-          className={i === index ? "wb-cmp-menu-item wb-cmp-menu-current" : "wb-cmp-menu-item"}
-          onMouseEnter={() => setIndex(i)}
-          onMouseDown={(e) => {
-            e.preventDefault();
-            onPick(t);
-          }}
-        >
-          <span className="wb-cmp-menu-name">{t.name}</span>
-          <span className="wb-cmp-menu-body">{t.body.replace(/\s+/g, " ").trim()}</span>
-        </div>
-      ))}
     </div>
   );
 }
