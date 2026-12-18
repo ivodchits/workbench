@@ -269,3 +269,27 @@ describe("files shown with show_media (S2)", () => {
     expect(tools(fold(screenshotLines))[0].shown).toBeNull();
   });
 });
+
+describe("effort", () => {
+  const said = (uuid: string, effort?: string) =>
+    JSON.stringify({ type: "assistant", uuid, effort, message: { content: [{ type: "text", text: "hi" }] } });
+  const set = (uuid: string, level: string) =>
+    JSON.stringify({
+      type: "user",
+      uuid,
+      message: { content: `<local-command-stdout>Set effort level to ${level} (this session only): …</local-command-stdout>` },
+    });
+
+  it("is the latest a reply ran at or a command set, whatever order pages load in", () => {
+    const t = createTranscript();
+    expect(t.effort).toBeNull();
+    t.append([said("b", "medium"), said("c")]);
+    expect(t.effort).toBe("medium");
+    t.prepend([said("a", "low")]);
+    expect(t.effort).toBe("medium");
+    t.append([set("d", "xhigh")]);
+    expect(t.effort).toBe("xhigh");
+    t.reset();
+    expect(t.effort).toBeNull();
+  });
+});

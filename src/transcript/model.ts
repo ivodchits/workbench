@@ -164,6 +164,8 @@ export interface Transcript {
   /** The conversation so far, oldest first. Replaced on `prepend` / `reset`,
    *  appended to in place otherwise. */
   readonly items: readonly Item[];
+  /** The effort the session last ran at, or was set to; null when no line held says. */
+  readonly effort: string | null;
   /** Add lines that follow everything held. Returns whether anything changed. */
   append(lines: readonly string[]): boolean;
   /** Add an older page (in file order) that precedes everything held. */
@@ -286,10 +288,11 @@ interface State {
   /** Set after `/compact`'s or `/clear`'s own command line: its output is noise. */
   dropOutput: boolean;
   lastCompact: DividerItem | null;
+  effort: string | null;
 }
 
 function emptyState(): State {
-  return { items: [], tools: new Map(), openCommand: null, dropOutput: false, lastCompact: null };
+  return { items: [], tools: new Map(), openCommand: null, dropOutput: false, lastCompact: null, effort: null };
 }
 
 function base(line: Json, suffix = ""): ItemBase {
@@ -453,6 +456,7 @@ function commandOutput(state: State, line: Json, output: string): void {
     return;
   }
   const text = stripAnsi(output).replace(/^\n+|\s+$/g, "");
+  state.effort = /^Set effort level to (\w+)/.exec(text)?.[1] ?? state.effort;
   const open = state.openCommand;
   state.openCommand = null;
   if (open) {
@@ -548,6 +552,7 @@ function userLine(state: State, line: Json): void {
 }
 
 function assistantLine(state: State, line: Json): void {
+  state.effort = str(line.effort) ?? state.effort;
   const message = isObject(line.message) ? line.message : {};
   if (!Array.isArray(message.content)) return;
   state.openCommand = null;
@@ -641,6 +646,9 @@ export function createTranscript(options: TranscriptOptions = {}): Transcript {
   return {
     get items() {
       return state.items;
+    },
+    get effort() {
+      return state.effort;
     },
     append(raw) {
       const added = fresh(raw);

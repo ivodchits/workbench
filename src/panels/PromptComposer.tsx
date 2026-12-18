@@ -12,7 +12,8 @@
 //
 // Bound to another machine's session (`fleet`, fleet plan F9.2) it sends over the
 // fleet instead: the prompt goes to that machine, which pastes it into its console
-// the same way. Its claude queues a prompt typed mid-turn itself, so there is no
+// the same way, and there is no effort dropdown: switching it reads the session's
+// terminal (`state/effort`), which isn't here. Its claude queues a prompt typed mid-turn itself, so there is no
 // queue here. A pasted image is uploaded to that machine at once (its phone
 // route, `/api/session/upload`), and the token names the file there.
 
@@ -37,9 +38,19 @@ import {
 import { atRest, cancelQueued, useQueued } from "../state/queue";
 import type { LiveStatus } from "../state/status";
 import { isHeadless } from "../state/headless";
+import {
+  effortSeen,
+  switchEffort,
+  switchingEffort,
+  usePickedEffort,
+  useSwitchingEffort,
+  type EffortLevel,
+} from "../state/effort";
+import { useRegistry } from "../state/registry";
 import { interruptSession } from "../state/remoteActions";
 import { clock } from "../util/dictation";
 import { flash } from "../util/flash";
+import { EFFORTS } from "../util/models";
 import { sendRemote } from "./remoteSession";
 import { SketchButton } from "./SketchPopover";
 import { cancelNote, dismissNoteError, NOTE_MAX_S, startNote, stopNote, useNoteState } from "./voiceNote";
@@ -49,6 +60,8 @@ interface PromptComposerProps {
   live: LiveStatus | null;
   /** What the user typed in the conversation, newest first (from its transcript). */
   typed: readonly string[];
+  /** The effort the session last ran at, from its transcript. */
+  effort: string | null;
   /** Switch the console to its terminal (for a command that answers there). */
   onShowTerminal: () => void;
   /** A prompt left the composer — the view follows the conversation's end again. */
@@ -105,7 +118,7 @@ function useStarting(instanceId: string, live: LiveStatus | null): boolean {
   return starting;
 }
 
-function PromptComposer({ instanceId, live, typed, onShowTerminal, onSent, fleet }: PromptComposerProps) {
+function PromptComposer({ instanceId, live, typed, effort, onShowTerminal, onSent, fleet }: PromptComposerProps) {
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   /** The height the user dragged the field to, or null to fit its text. */
@@ -267,6 +280,10 @@ function PromptComposer({ instanceId, live, typed, onShowTerminal, onSent, fleet
       }
       if (!resting) {
         flash(`/${command} answers in the terminal — send it when this turn has finished`);
+        return;
+      }
+      if (switchingEffort(instanceId)) {
+        flash("switching the effort — send it again in a moment");
         return;
       }
       submitPrompt(instanceId, draft.trim());
@@ -539,6 +556,22 @@ function PromptComposer({ instanceId, live, typed, onShowTerminal, onSent, fleet
         >
           {noteHere === "recording" ? "■ stop" : noteHere === "transcribing" ? "…" : "🎤"}
         </button>
+        {!fleet && (
+          <EffortSelect
+            instanceId={instanceId}
+            effort={effort}
+            blocked={
+              startingUp
+                ? "claude hasn't started yet"
+                : live?.phase === "needs_you"
+                  ? "answer what claude is waiting on first"
+                  : live?.compacting
+                    ? "wait for the compaction to finish"
+                    : null
+            }
+            onDone={() => fieldRef.current?.focus()}
+          />
+        )}
         <SketchButton onPicture={(f) => attachImages([f])} />
         {working && (
           <button
@@ -555,6 +588,58 @@ function PromptComposer({ instanceId, live, typed, onShowTerminal, onSent, fleet
         </button>
       </div>
     </div>
+  );
+}
+
+/** The session's effort, and a way to change it for this session alone. */
+function EffortSelect({
+  instanceId,
+  effort,
+  blocked,
+  onDone,
+}: {
+  instanceId: string;
+  /** What the transcript says it last ran at. */
+  effort: string | null;
+  /** Why it can't be switched right now, or null. */
+  blocked: string | null;
+  onDone: () => void;
+}) {
+  const own = useRegistry().instances.find((i) => i.id === instanceId)?.effort ?? null;
+  const picked = usePickedEffort(instanceId);
+  const switching = useSwitchingEffort(instanceId);
+  useEffect(() => effortSeen(instanceId, effort), [instanceId, effort, picked]);
+  const shown = picked ?? effort ?? own ?? "";
+  const pick = (level: EffortLevel) => {
+    onDone();
+    void switchEffort(instanceId, level).then((out) => {
+      if (!out.ok) flash(`effort not changed: ${out.why}`);
+    });
+  };
+  return (
+    <select
+      className="wb-cmp-effort"
+      aria-label="effort"
+      value={shown}
+      disabled={switching || blocked !== null}
+      title={
+        switching
+          ? "switching the effort…"
+          : (blocked ?? "effort for this session only, from your next message on — new sessions keep your default")
+      }
+      onChange={(e) => pick(e.target.value as EffortLevel)}
+    >
+      {!(EFFORTS as readonly string[]).includes(shown) && (
+        <option value={shown} disabled>
+          {shown || "effort"}
+        </option>
+      )}
+      {EFFORTS.map((level) => (
+        <option key={level} value={level}>
+          {level}
+        </option>
+      ))}
+    </select>
   );
 }
 

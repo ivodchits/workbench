@@ -916,6 +916,26 @@
   cursor: pointer;
 }
 
+.wb-cmp-effort {
+  flex: 0 0 auto;
+  padding: 2px 4px;
+  font: 11px var(--wb-mono);
+  color: var(--wb-textDim2);
+  background: var(--wb-bg);
+  border: 1px solid var(--wb-border);
+  cursor: pointer;
+}
+
+.wb-cmp-effort:hover:not(:disabled) {
+  color: var(--wb-accent);
+  border-color: var(--wb-borderActive);
+}
+
+.wb-cmp-effort:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .wb-cmp button:hover:not(:disabled) {
   color: var(--wb-accent);
   border-color: var(--wb-borderActive);

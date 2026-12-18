@@ -175,6 +175,39 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  *  the text leaving the box is the sign: Claude Code queues it for its next step,
  *  and the hook comes only then. */
 async function typeIn(id: string, text: string, midTurn: boolean): Promise<Outcome> {
+  while (held.has(id)) await held.get(id);
+  const going = typeNow(id, text, midTurn);
+  const set = typing.get(id) ?? new Set();
+  typing.set(id, set.add(going));
+  try {
+    return await going;
+  } finally {
+    set.delete(going);
+  }
+}
+
+/** Prompts being typed in, per session, and sessions whose typing is held back. */
+const typing = new Map<string, Set<Promise<Outcome>>>();
+const held = new Map<string, Promise<unknown>>();
+
+/** Run `op`, which drives a menu in `id`'s terminal, with no prompt typed into it
+ *  meanwhile: after those already going in, and before any that come. */
+export async function holdTyping<T>(id: string, op: () => Promise<T>): Promise<T> {
+  while (held.has(id)) await held.get(id);
+  const run = Promise.allSettled([...(typing.get(id) ?? [])]).then(op);
+  const hold = run.then(
+    () => {},
+    () => {},
+  );
+  held.set(id, hold);
+  try {
+    return await run;
+  } finally {
+    held.delete(id);
+  }
+}
+
+async function typeNow(id: string, text: string, midTurn: boolean): Promise<Outcome> {
   if (isHeadless(id)) return sendIn(id, text, midTurn);
   const command = isCommand(text);
   const t = whenTaken(id, ENTER_RETRY_MS * (ENTER_RETRIES + 1) + 1_000, COMPACT_COMMAND.test(text.trimStart()));

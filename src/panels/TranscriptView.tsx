@@ -82,6 +82,8 @@ interface FeedState {
   rev: number;
   /** What the user typed in the loaded part, newest first — the composer's ↑. */
   prompts: string[];
+  /** The effort the session last ran at, if the loaded part says. */
+  effort: string | null;
 }
 
 const EMPTY: FeedState = {
@@ -91,6 +93,7 @@ const EMPTY: FeedState = {
   ready: false,
   rev: 0,
   prompts: [],
+  effort: null,
 };
 
 function TranscriptView({ instanceId, live, onShowTerminal, fleet }: TranscriptViewProps) {
@@ -166,6 +169,7 @@ function TranscriptView({ instanceId, live, onShowTerminal, fleet }: TranscriptV
         ready: feed.ready,
         rev: s.rev + 1,
         prompts: why === "loading" ? s.prompts : userPrompts(feed.items),
+        effort: feed.effort,
       }));
     });
     feedRef.current = feed;
@@ -424,6 +428,7 @@ function TranscriptView({ instanceId, live, onShowTerminal, fleet }: TranscriptV
         instanceId={instanceId}
         live={live}
         typed={feedState.prompts}
+        effort={feedState.effort}
         onShowTerminal={onShowTerminal}
         onSent={followEnd}
         fleet={fleet ? { machine: fleet.machine, instance: fleet.instance, running: fleet.running } : undefined}

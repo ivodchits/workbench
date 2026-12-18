@@ -39,6 +39,8 @@ export type FeedChange = "append" | "prepend" | "reset" | "loading";
 
 export interface Feed {
   readonly items: readonly Item[];
+  /** The effort the session last ran at, if what is loaded says. */
+  readonly effort: string | null;
   /** There are earlier lines that are not loaded. */
   readonly hasEarlier: boolean;
   readonly loading: boolean;
@@ -154,6 +156,9 @@ export function createFeed(source: TranscriptSource, onChange: (why: FeedChange)
   return {
     get items() {
       return transcript.items;
+    },
+    get effort() {
+      return transcript.effort;
     },
     get hasEarlier() {
       return earliest > 0;
