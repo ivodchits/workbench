@@ -8,21 +8,28 @@
 // (`compaction.ts`, the same wait autopilot uses), through `sendOrQueue`, so a
 // question that opened meanwhile holds it instead of being answered by it.
 //
+// "Fresh context, then next" (N2) sends `/clear` instead and waits for the session
+// to rotate (`clearing.ts`); the prompt after it stands alone (`freshPrompt`): the
+// plan the session read, the step to work on, the note, and git status first.
+//
 // Started from the composer, the palette, a key, or another machine (`next` remote
 // action). Panel layer: it types into terminals.
 
 import { useSyncExternalStore } from "react";
 
-import { compactAndWait, type Compaction } from "./compaction";
+import { clearAndWait } from "./clearing";
+import { compactAndWait } from "./compaction";
 import { sendOrQueue, starting } from "./promptDelivery";
+import { readFile } from "../ipc/fs";
 import { getPref, setPref } from "../ipc/prefs";
 import { readTranscriptBack } from "../ipc/transcript";
 import { readAutopilotSources } from "../assistant/autopilotSources";
+import { freshPrompt, nextOpenStep, planPathFor } from "../assistant/freshStart";
 import { readLastResponse } from "../transcript/feed";
 import { autopilotRunning } from "../state/autopilotBadges";
 import { getDraft, setDraft } from "../state/composer";
 import { isHeadless } from "../state/headless";
-import { isRunWorker } from "../state/notifications";
+import { backgroundPending, isRunWorker } from "../state/notifications";
 import { atRest } from "../state/queue";
 import { getRegistry } from "../state/registry";
 import { getLiveStatuses } from "../state/status";
@@ -40,14 +47,15 @@ export const NEXT_MODES: readonly { mode: NextMode; label: string }[] = [
 
 export const DEFAULT_PHRASE = "proceed to the next step";
 
-/** A next ▸ in flight: the prompt it will send once the compaction is over. */
+/** A next ▸ in flight: the prompt it will send once the compaction or clear is over. */
 export interface NextRun {
   mode: NextMode;
   prompt: string;
 }
 
 let runs: ReadonlyMap<string, NextRun> = new Map();
-const compactions = new Map<string, Compaction>();
+/** The compaction or clear each run waits on. */
+const waits = new Map<string, { abandon(): void }>();
 const listeners = new Set<() => void>();
 
 function setRun(id: string, run: NextRun | null): void {
@@ -116,24 +124,62 @@ export function compactFocus(plan: string | null, step: string | null): string |
   return `Keep the plan's path (${plan}) and that step ${step} is finished; the next prompt starts the step after it.`;
 }
 
-/** At most this long is spent finding the focus; past it, a plain `/compact`. */
+/** At most this long is spent finding the plan and step; past it, they're unknown. */
 const FOCUS_MS = 3_000;
 
-async function readFocus(id: string): Promise<string | null> {
+/** Where the session is: the plan it read last and the step it just finished. */
+interface Where {
+  plan: string | null;
+  finished: string | null;
+}
+
+const NOWHERE: Where = { plan: null, finished: null };
+
+function within<T>(work: Promise<T>, fallback: T): Promise<T> {
+  const late = new Promise<T>((resolve) => setTimeout(() => resolve(fallback), FOCUS_MS));
+  return Promise.race([work.catch(() => fallback), late]);
+}
+
+function readWhere(id: string): Promise<Where> {
   const readBack = (before?: number) => readTranscriptBack(id, before);
-  const found = Promise.all([readAutopilotSources(readBack), readLastResponse(readBack)]).then(([sources, reply]) =>
-    compactFocus(sources.planFiles[0] ?? null, (reply && stepNamed(reply)) ?? sources.userAsks.map(stepNamed).find(Boolean) ?? null),
+  return within(
+    Promise.all([readAutopilotSources(readBack), readLastResponse(readBack)]).then(([sources, reply]) => ({
+      plan: sources.planFiles[0] ?? null,
+      finished: (reply && stepNamed(reply)) ?? sources.userAsks.map(stepNamed).find(Boolean) ?? null,
+    })),
+    NOWHERE,
   );
-  const late = new Promise<null>((resolve) => setTimeout(() => resolve(null), FOCUS_MS));
-  return Promise.race([found.catch(() => null), late]);
+}
+
+/** The plans found per session, for the menu to say what fresh context will name. */
+const plansFound = new Map<string, string | null>();
+
+/** The plan this session read, looked up for the ▾ menu (a fresh start needs a plan
+ *  or a note); null when none. */
+export async function findPlan(id: string): Promise<string | null> {
+  const { plan } = await readWhere(id);
+  plansFound.set(id, plan);
+  return plan;
+}
+
+/** The prompt after `/clear`: the plan's path made absolute, the step after the
+ *  finished one from the plan's progress list, and what to say. */
+async function freshText(id: string, where: Where, said: string): Promise<string> {
+  const dir = getRegistry().instances.find((i) => i.id === id)?.workingDir;
+  const plan = where.plan && dir ? planPathFor(where.plan, dir) : where.plan;
+  const text = plan ? await within(readFile(plan), "") : "";
+  return freshPrompt({ plan, finished: where.finished, next: nextOpenStep(text, where.finished), said });
 }
 
 // --- offering and running it ---------------------------------------------------
 
-/** Why next ▸ can't run on this session now, or null when it can. */
-export function nextBlocked(id: string, mode: NextMode = "compact"): string | null {
-  if (mode === "fresh") return "fresh context comes with step N2";
-  if (runs.has(id)) return "already compacting for the next step";
+/** Why fresh context needs a note: no plan was found in what the session read. */
+export const NO_PLAN = "no plan found in what this session read — type what to do next in the field";
+
+/** Why next ▸ can't run on this session now, or null when it can. With `note`
+ *  (the field's text), a fresh start without a plan or a note is refused too. */
+export function nextBlocked(id: string, mode: NextMode = "compact", note?: string): string | null {
+  if (runs.has(id)) return runs.get(id)?.mode === "fresh" ? "already clearing for the next step" : "already compacting for the next step";
   if (autopilotRunning(id)) return "autopilot is driving this session";
   if (isRunWorker(id)) return "an autonomous run is driving this session";
   if (isHeadless(id)) return "a headless worker has no terminal to compact in — take it over first";
@@ -141,11 +187,15 @@ export function nextBlocked(id: string, mode: NextMode = "compact"): string | nu
   const live = getLiveStatuses().get(id);
   if (!live) return "the session isn't running";
   if (!atRest(live)) return live.phase === "needs_you" ? "answer what claude is waiting on first" : "wait for the turn to finish";
-  if (mode === "compact") {
+  if (mode !== "keep") {
     const { instances, projects } = getRegistry();
     const inst = instances.find((i) => i.id === id);
     if (inst && projects.find((p) => p.id === inst.projectId)?.remoteSshDest)
-      return "an SSH session's compaction can't be followed (no hooks) — use next, keep the context";
+      return `an SSH session's ${mode === "fresh" ? "/clear" : "compaction"} can't be followed (no hooks) — use next, keep the context`;
+  }
+  if (mode === "fresh") {
+    if (live.subagents > 0 || backgroundPending(id) > 0) return "background work is still running — a fresh context would lose track of it";
+    if (note !== undefined && !note.trim() && plansFound.get(id) === null) return NO_PLAN;
   }
   return null;
 }
@@ -160,11 +210,11 @@ export type NextOutcome = { ok: true } | { ok: false; why: string };
 
 /**
  * Start next ▸ on a resting session. `keep` sends the prompt now; `compact` holds it
- * until the compaction is over. A failed or interrupted compaction puts the prompt
- * in the field and reports it through `onFail`.
+ * until the compaction is over, `fresh` until the `/clear` is. A failure puts the
+ * prompt in the field and reports it through `onFail`.
  */
 export function startNext(id: string, mode: NextMode, note: string, onFail: (why: string) => void = () => {}): NextOutcome {
-  const blocked = nextBlocked(id, mode);
+  const blocked = nextBlocked(id, mode, note);
   if (blocked) return { ok: false, why: blocked };
   const prompt = nextPromptText(note);
   if (mode === "keep") {
@@ -175,26 +225,36 @@ export function startNext(id: string, mode: NextMode, note: string, onFail: (why
   const title = getRegistry().instances.find((i) => i.id === id)?.title ?? id;
   const fail = (why: string) => {
     if (runs.get(id)?.prompt !== prompt) return;
-    compactions.delete(id);
+    waits.delete(id);
     setRun(id, null);
     putBack(id, prompt);
     onFail(why);
   };
-  void readFocus(id).then((focus) => {
+  const what = mode === "fresh" ? "the /clear" : "the compaction";
+  void readWhere(id).then(async (where) => {
     if (runs.get(id)?.prompt !== prompt) return; // cancelled meanwhile
-    // The focus took a moment: the session may have moved on.
-    if (!atRest(getLiveStatuses().get(id))) {
-      fail("the session started a turn before the compaction — the prompt is back in the field");
+    if (mode === "fresh" && !where.plan && !note.trim()) {
+      plansFound.set(id, null);
+      fail(`${NO_PLAN} — the prompt is back in the field`);
       return;
     }
-    const c = compactAndWait(id, focus, title);
-    compactions.set(id, c);
-    c.done.then(
+    // A fresh prompt is written before the clear: the plan is read from the
+    // transcript, which the clear leaves behind.
+    const send = mode === "fresh" ? await freshText(id, where, prompt) : prompt;
+    if (runs.get(id)?.prompt !== prompt) return;
+    // Finding the plan took a moment: the session may have moved on.
+    if (!atRest(getLiveStatuses().get(id))) {
+      fail(`the session started a turn before ${what} — the prompt is back in the field`);
+      return;
+    }
+    const w = mode === "fresh" ? clearAndWait(id, title) : compactAndWait(id, compactFocus(where.plan, where.finished), title);
+    waits.set(id, w);
+    w.done.then(
       () => {
         if (runs.get(id)?.prompt !== prompt) return;
-        compactions.delete(id);
+        waits.delete(id);
         setRun(id, null);
-        sendOrQueue(id, prompt);
+        sendOrQueue(id, send);
       },
       (err: unknown) => fail(`${err instanceof Error ? err.message : String(err)} — the prompt is back in the field`),
     );
@@ -215,12 +275,12 @@ export function runNextFromField(id: string, mode: NextMode = "compact"): boolea
 }
 
 /** Drop a next ▸ in flight: the prompt goes back in the field and isn't sent. The
- *  compaction itself carries on (Esc in the terminal stops it). */
+ *  compaction or clear itself carries on (Esc in the terminal stops a compaction). */
 export function cancelNext(id: string): void {
   const run = runs.get(id);
   if (!run) return;
-  compactions.get(id)?.abandon();
-  compactions.delete(id);
+  waits.get(id)?.abandon();
+  waits.delete(id);
   setRun(id, null);
   putBack(id, run.prompt);
 }

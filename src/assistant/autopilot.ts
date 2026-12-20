@@ -14,6 +14,10 @@
 //   Your answer goes in as the next prompt when it resumes.
 // - `plan_done`: stop, and say so.
 // Compaction only ever follows a reviewed, finished step, never a job in progress.
+// The `fresh` policy (efficiency plan N2) sends `/clear` instead after a finished
+// step (never a fix-up), and a prompt that stands alone (`freshStart.ts`); other
+// turns compact as reviewed. Each finished step's log entry records how it started
+// and what it took (turns, minutes, tokens by type), so the two can be compared.
 //
 // Permission prompts during a turn are T2's; while one waits on you the autopilot
 // shows "waiting on you", which isn't a failure. A worker-style question (D2) is put
@@ -62,6 +66,8 @@ import { z } from "zod";
 import { autopilotDelete, autopilotList, autopilotPut } from "../ipc/assistant";
 import type { RateLimits } from "../ipc/usageLimits";
 import { readPlainText } from "../transcript/plainText";
+import { readUsageSince } from "../transcript/usageSince";
+import { freshPrompt } from "./freshStart";
 import type { DecisionsLog, LoggedDecision } from "./decisionsLog";
 import { stepNote, tickStep, type PlanSource, type PlanStore } from "./generatedPlan";
 import { MAIN_MODEL } from "./prompt";
@@ -191,7 +197,7 @@ export const AT_REST_REVIEW_MS = 60_000;
  *  watchdog looks again only after this long (the work's end wakes it, normally). */
 export const BACKGROUND_REVIEW_MS = 15 * 60_000;
 
-export const COMPACT_POLICIES = ["review", "always", "never"] as const;
+export const COMPACT_POLICIES = ["review", "always", "never", "fresh"] as const;
 /** The context fill (% of the session's window) past which a reviewed turn is
  *  always followed by /compact under the "review" policy: half of a 1M window
  *  is 500k tokens, about where a long session's work starts to blur. */
@@ -205,6 +211,53 @@ export const MAX_STEPS = 50;
 const LOG_MAX = 100;
 /** Decisions kept (the oldest reported ones go first). */
 const DECISIONS_MAX = 200;
+
+/** How a step's context began: after `/compact`, after `/clear`, or carried on. */
+export const STEP_STARTS = ["compacted", "fresh", "kept"] as const;
+
+/** What one step took, for comparing fresh starts with compacted ones (N2). */
+export const StepStats = z.object({
+  /** null for the run's first step, which began however the session was. */
+  start: z.enum(STEP_STARTS).nullable(),
+  turns: z.number().int(),
+  minutes: z.number(),
+  /** Tokens by type over the step's API calls; null when the transcript couldn't
+   *  be read. */
+  tokens: z
+    .object({ input: z.number(), output: z.number(), cacheCreation: z.number(), cacheRead: z.number(), calls: z.number() })
+    .nullable(),
+});
+export type StepStats = z.infer<typeof StepStats>;
+
+const kTokens = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+
+/** One step's numbers, as the log shows them. */
+export function statsText(s: StepStats): string {
+  const t = s.tokens;
+  const tokens = t
+    ? `${kTokens(t.input)} in, ${kTokens(t.output)} out, ${kTokens(t.cacheCreation)} cache write, ${kTokens(t.cacheRead)} cache read`
+    : "tokens unknown";
+  return `${s.start ?? "first step"}: ${s.turns} turn(s), ${s.minutes} min, ${tokens}`;
+}
+
+/** Fresh starts against compacted ones (and kept): per kind, the steps and their
+ *  averages. Empty when no step has numbers yet. */
+export function startComparison(log: readonly LogEntry[]): string[] {
+  const out: string[] = [];
+  for (const start of STEP_STARTS) {
+    const steps = log.flatMap((e) => (e.stats?.start === start ? [e.stats] : []));
+    if (!steps.length) continue;
+    const avg = (f: (s: StepStats) => number) => steps.reduce((n, s) => n + f(s), 0) / steps.length;
+    const counted = steps.filter((s) => s.tokens);
+    const tok = (f: (t: NonNullable<StepStats["tokens"]>) => number) =>
+      counted.length ? kTokens(Math.round(counted.reduce((n, s) => n + f(s.tokens!), 0) / counted.length)) : "?";
+    out.push(
+      `${start}: ${steps.length} step(s), on average ${avg((s) => s.turns).toFixed(1)} turn(s), ${avg((s) => s.minutes).toFixed(1)} min, ` +
+        `${tok((t) => t.input)} in, ${tok((t) => t.output)} out, ${tok((t) => t.cacheCreation)} cache write, ${tok((t) => t.cacheRead)} cache read`,
+    );
+  }
+  return out;
+}
 
 export const LogEntry = z.object({
   at: z.number(),
@@ -220,8 +273,13 @@ export const LogEntry = z.object({
   prompt: z.string().nullable(),
   /** The turn finished a step (a continue that counted). */
   finished: z.boolean().nullable().default(null),
+  /** Cleared (`/clear`) before the next prompt: a fresh context. */
+  fresh: z.boolean().nullable().default(null),
+  /** For a finished step: how it started and what it took. */
+  stats: StepStats.nullable().default(null),
 });
 export type LogEntry = z.infer<typeof LogEntry>;
+
 
 /** A small question settled without the user. */
 export const Decision = z.object({
@@ -300,7 +358,10 @@ export const Autopilot = z.object({
   resumeAt: z.number().nullable().default(null),
   /** What a pause for the limits held back: resuming carries it out without a new
    *  review. */
-  held: z.object({ review: Review, prompt: z.string() }).nullable().default(null),
+  held: z.object({ review: Review, prompt: z.string(), stats: StepStats.nullable().default(null) }).nullable().default(null),
+  /** When the step in progress began and how its context did (null: the run's
+   *  first step, from its start). */
+  stepStart: z.object({ at: z.number(), start: z.enum(STEP_STARTS) }).nullable().default(null),
   /** How long the run's turns took (ms), newest last: the stall check's median. */
   turnTimes: z.array(z.number()).default([]),
   /** When the turn in progress is next checked on (null: by `stallAfter`). */
@@ -342,6 +403,8 @@ export const Autopilot = z.object({
   created: z.number(),
 });
 export type Autopilot = z.infer<typeof Autopilot>;
+/** A verdict held for carrying out: the review, the prompt, the finished step's stats. */
+type Held = NonNullable<Autopilot["held"]>;
 
 /** The check on a turn that runs far longer than the run's usual. */
 export const StallCheck = z.object({
@@ -791,9 +854,9 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
   function log(id: string, e: Omit<z.input<typeof LogEntry>, "at">): void {
     const a = all.get(id);
     if (!a) return;
-    update(id, { log: [...a.log, { at: now(), ...e, finished: e.finished ?? null }].slice(-LOG_MAX) });
+    update(id, { log: [...a.log, { at: now(), ...e, finished: e.finished ?? null, fresh: e.fresh ?? null, stats: e.stats ?? null }].slice(-LOG_MAX) });
     const step = e.stepId ? ` ${e.stepId}` : "";
-    const then = [e.compacted ? "compacted" : null, e.prompt ? `sent "${e.prompt}"` : null].filter(Boolean).join(", then ");
+    const then = [e.fresh ? "cleared" : e.compacted ? "compacted" : null, e.prompt ? `sent "${e.prompt}"` : null].filter(Boolean).join(", then ");
     notice(a, `Autopilot${step}: ${e.kind.replace("_", " ")} · ${e.summary}${then ? ` · ${then}` : ""}`);
   }
 
@@ -1020,12 +1083,13 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
         step: v.nextStepId ?? a.step,
       });
       if (v.finished) planText = await tickPlan(id, planText, v.stepId);
+      const stats = v.finished ? await stepStats(id, a) : null;
       if (v.finished && !a.untilDone && stepsDone >= a.maxSteps) {
-        log(id, { kind: "continue", stepId: v.stepId, summary: v.summary, reason: v.reason, compacted: null, prompt: null, finished: true });
+        log(id, { kind: "continue", stepId: v.stepId, summary: v.summary, reason: v.reason, compacted: null, prompt: null, finished: true, stats });
         finishRun(id, `it ran the ${a.maxSteps} step(s) it was given`, `The last step: ${v.summary}${v.nextStepId ? ` Next is ${v.nextStepId}.` : ""}`);
         return;
       }
-      const held = { review: v, prompt: promptFor(all.get(id)!, v, fixup, planText) };
+      const held: Held = { review: v, prompt: promptFor(all.get(id)!, v, fixup, planText), stats };
       if (await gate(id, held)) await next(id, held);
     } finally {
       busy.delete(id);
@@ -1061,11 +1125,11 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
   /** Whether the run may go on now: its end, its window and the limits. Past the end
    *  it stops; over a limit it pauses holding `held`, to carry it out after the
    *  reset. */
-  async function gate(id: string, held: { review: Review; prompt: string }): Promise<boolean> {
+  async function gate(id: string, held: Held): Promise<boolean> {
     const a = all.get(id)!;
     const t = now();
     const s = held.review;
-    const entry = { kind: "continue" as const, stepId: s.stepId, summary: s.summary, reason: s.reason, compacted: null, prompt: null, finished: s.finished };
+    const entry = { kind: "continue" as const, stepId: s.stepId, summary: s.summary, reason: s.reason, compacted: null, prompt: null, finished: s.finished, stats: held.stats };
     const then = s.nextStepId ? ` Next is ${s.nextStepId}.` : "";
     if (a.endsAt !== null && t >= a.endsAt) {
       log(id, entry);
@@ -1095,30 +1159,46 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
     return true;
   }
 
-  /** After a reviewed turn: compact if it's due, then the next prompt. */
-  async function next(id: string, held: { review: Review; prompt: string }): Promise<void> {
+  /** After a reviewed turn: clear or compact if it's due, then the next prompt. A
+   *  fresh start only ever follows a finished step; the prompt after it stands
+   *  alone. */
+  async function next(id: string, held: Held): Promise<void> {
     const a = all.get(id)!;
     const verdict = held.review;
-    const compact = a.compactPolicy === "always" || (a.compactPolicy === "review" && verdict.compact);
-    const entry = { kind: "continue" as const, stepId: verdict.stepId, summary: verdict.summary, reason: verdict.reason, finished: verdict.finished };
-    if (compact) {
+    const fresh = a.compactPolicy === "fresh" && verdict.finished;
+    const compact = !fresh && (a.compactPolicy === "always" || ((a.compactPolicy === "review" || a.compactPolicy === "fresh") && verdict.compact));
+    const entry = { kind: "continue" as const, stepId: verdict.stepId, summary: verdict.summary, reason: verdict.reason, finished: verdict.finished, stats: held.stats };
+    if (fresh || compact) {
       update(id, { doing: "compacting" });
       try {
-        await port.compactSession(id, verdict.compactFocus ?? a.compactFocus);
+        if (fresh) await port.clearSession(id);
+        else await port.compactSession(id, verdict.compactFocus ?? a.compactFocus);
       } catch (e) {
-        log(id, { ...entry, compacted: false, prompt: null });
-        pauseFor(id, `the compaction failed (${errorText(e)})`, null, "");
+        log(id, { ...entry, compacted: false, fresh: fresh ? false : null, prompt: null });
+        pauseFor(id, `the ${fresh ? "/clear" : "compaction"} failed (${errorText(e)})`, null, "");
         return;
       }
       if (all.get(id)?.state !== "running" || disposed) return;
     }
-    log(id, { ...entry, compacted: compact, prompt: held.prompt });
-    send(id, held.prompt);
+    const prompt = fresh ? freshPrompt({ plan: a.planPath, finished: verdict.stepId, next: verdict.nextStepId, said: held.prompt }) : held.prompt;
+    if (verdict.finished) update(id, { stepStart: { at: now(), start: fresh ? "fresh" : compact ? "compacted" : "kept" } });
+    log(id, { ...entry, compacted: compact, fresh: fresh || null, prompt });
+    send(id, prompt);
+  }
+
+  /** What the step that just finished took: its turns and their minutes, and the
+   *  tokens its session spent since it began. */
+  async function stepStats(id: string, a: Autopilot): Promise<StepStats> {
+    const turns = a.turnsOnStep + 1;
+    const ms = a.turnTimes.slice(-turns).reduce((n, t) => n + t, 0);
+    const since = a.stepStart?.at ?? a.created;
+    const tokens = await readUsageSince((before) => port.readTranscriptBack(id, before), since).catch(() => null);
+    return { start: a.stepStart?.start ?? null, turns, minutes: Math.round(ms / 6_000) / 10, tokens };
   }
 
   /** A held verdict carried out (after a limit's reset, or a resume): the gate again,
    *  then on. */
-  async function carryOut(id: string, held: { review: Review; prompt: string }): Promise<void> {
+  async function carryOut(id: string, held: Held): Promise<void> {
     if (busy.has(id)) return;
     busy.add(id);
     try {

@@ -18,6 +18,8 @@ import {
   ignoredText,
   MAX_STEPS,
   nextAt,
+  startComparison,
+  statsText,
   type Autopilot,
   type AutopilotManager,
   type RunWindow,
@@ -25,6 +27,7 @@ import {
 import { readAutopilotSources } from "../autopilotSources";
 import { generatedPlanText, MAX_PLAN_STEPS } from "../generatedPlan";
 import { compact, findSession, projectArg, sessionArg, when } from "./read";
+import { planPathFor } from "../freshStart";
 import { defineTool, type ToolContext } from "./registry";
 
 /** Step log lines `autopilot_status` shows. */
@@ -39,15 +42,9 @@ function manager(ctx: ToolContext): AutopilotManager {
   return ctx.autopilot;
 }
 
-const sessionArgs = { session: sessionArg, project: projectArg.optional() };
+export { planPathFor };
 
-/** A path relative to the session's folder made absolute. */
-export function planPathFor(path: string, workingDir: string): string {
-  const p = path.trim();
-  if (/^([a-zA-Z]:[\\/]|[\\/])/.test(p)) return p;
-  const sep = workingDir.includes("\\") ? "\\" : "/";
-  return `${workingDir.replace(/[\\/]+$/, "")}${sep}${p.replace(/^\.[\\/]/, "").replace(/[\\/]/g, sep)}`;
-}
+const sessionArgs = { session: sessionArg, project: projectArg.optional() };
 
 const TIME = /^([01]?\d|2[0-3]):([0-5]\d)$/;
 
@@ -90,7 +87,13 @@ function view(a: Autopilot, title: string, now = Date.now()) {
     decisions: a.decisions.length
       ? a.decisions.slice(-DECISION_LINES).map((d) => `${d.stepId ? `[${d.stepId}] ` : ""}${d.question} → ${d.decision} (${d.why})${d.reported ? "" : " · not reported yet"}`)
       : null,
-    log: a.log.slice(-LOG_LINES).map((e) => `${when(e.at, now)} · ${e.kind}${e.stepId ? ` ${e.stepId}` : ""}: ${e.summary}${e.prompt ? ` → "${e.prompt}"` : ""}`),
+    log: a.log
+      .slice(-LOG_LINES)
+      .map(
+        (e) =>
+          `${when(e.at, now)} · ${e.kind}${e.stepId ? ` ${e.stepId}` : ""}: ${e.summary}${e.stats ? ` [${statsText(e.stats)}]` : ""}${e.fresh ? " · cleared" : e.compacted ? " · compacted" : ""}${e.prompt ? ` → "${e.prompt}"` : ""}`,
+      ),
+    starts: startComparison(a.log),
   });
 }
 
@@ -184,7 +187,9 @@ export const startAutopilot = defineTool({
     compact: z
       .enum(COMPACT_POLICIES)
       .optional()
-      .describe("`review` (default): the review decides per step; `always` after every step; `never`."),
+      .describe(
+        "`review` (default): the review decides per step whether to /compact; `always` after every step; `never`; `fresh`: /clear after each finished step (never a fix-up) and a prompt that stands alone, compacting other turns as reviewed. Each finished step's numbers (turns, minutes, tokens) are logged, so fresh and compacted steps can be compared.",
+      ),
     fixed_prompts: z.boolean().optional().describe("Only ever the user's own phrasing, never a prompt the review writes."),
     prompts: z.array(z.string().trim().min(1).max(500)).max(5).optional().describe("The user's phrasings, when they give their own."),
     notify_decisions: z

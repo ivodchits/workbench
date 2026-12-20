@@ -44,6 +44,7 @@ import { getSessionContext, getUsageLimits } from "../ipc/usageLimits";
 import { startPluginRunFor } from "../panels/pluginRun";
 import { deliverPrompt, promptPending } from "../state/promptOutbox";
 import { lastTypedAt, readScreen, readTail, release } from "../panels/terminalPool";
+import { clearAndWait } from "../panels/clearing";
 import { compactAndWait } from "../panels/compaction";
 import { setAutopilotBadge } from "../state/autopilotBadges";
 import { decisionsLogged } from "../state/decisionsLog";
@@ -907,6 +908,14 @@ export const localPort: WorkbenchPort = {
     if (!atRest(getLiveStatuses().get(id)))
       return Promise.reject(new Error(`"${i.title}" is mid-turn or waiting on a prompt; compaction waits for a finished turn.`));
     return compactAndWait(id, focus, i.title).done.then(() => {});
+  },
+  clearSession(id) {
+    const i = instance(id);
+    requireRunning(i);
+    if (isRemote(i)) return Promise.reject(new Error(`"${i.title}" is remote: its /clear can't be followed (no hooks).`));
+    if (!atRest(getLiveStatuses().get(id)))
+      return Promise.reject(new Error(`"${i.title}" is mid-turn or waiting on a prompt; /clear waits for a finished turn.`));
+    return clearAndWait(id, i.title).done;
   },
   async contextUsed(id) {
     return (await getSessionContext(id))?.usedPercentage ?? null;

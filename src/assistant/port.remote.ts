@@ -82,6 +82,7 @@ export const REMOTE_METHODS = new Set<string>([
   "attachWorktree",
   "runInShell",
   "compactSession",
+  "clearSession",
   "contextUsed",
   "readSessionFile",
   "setAutopilotBadge",

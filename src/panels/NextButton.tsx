@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { NEXT_MODES, nextBlocked, nextPhrase, setNextPhrase, type NextMode } from "./nextStep";
+import { findPlan, NEXT_MODES, nextBlocked, nextPhrase, setNextPhrase, type NextMode } from "./nextStep";
 
 interface NextButtonProps {
   instanceId: string;
@@ -12,11 +12,15 @@ interface NextButtonProps {
   fleet: boolean;
   /** The session is at rest (a fleet session's only check here). */
   resting: boolean;
+  /** The field's text: the note, which a fresh start without a plan needs. */
+  note: string;
   onNext: (mode: NextMode) => void;
 }
 
-export function NextButton({ instanceId, fleet, resting, onNext }: NextButtonProps) {
+export function NextButton({ instanceId, fleet, resting, note, onNext }: NextButtonProps) {
   const [open, setOpen] = useState(false);
+  /** The plan a fresh start will name: undefined until looked up as the menu opens. */
+  const [plan, setPlan] = useState<string | null | undefined>(undefined);
   const [editing, setEditing] = useState(false);
   const [phrase, setPhrase] = useState(nextPhrase);
   const rootRef = useRef<HTMLSpanElement>(null);
@@ -30,8 +34,18 @@ export function NextButton({ instanceId, fleet, resting, onNext }: NextButtonPro
     return () => document.removeEventListener("pointerdown", away);
   }, [open]);
 
+  useEffect(() => {
+    if (!open || fleet) return;
+    let live = true;
+    void findPlan(instanceId).then((p) => live && setPlan(p));
+    return () => {
+      live = false;
+    };
+  }, [open, fleet, instanceId]);
+
   const why = (mode: NextMode): string | null =>
-    fleet ? (mode === "fresh" ? "fresh context comes with step N2" : resting ? null : "wait for the turn to finish") : nextBlocked(instanceId, mode);
+    fleet ? (resting ? null : "wait for the turn to finish") : nextBlocked(instanceId, mode, plan === undefined ? undefined : note);
+  const freshTitle = plan ? `clear the context, then start the next step of ${plan} (git status first)` : undefined;
   const blocked = why("compact");
 
   const pick = (mode: NextMode) => {
@@ -73,7 +87,14 @@ export function NextButton({ instanceId, fleet, resting, onNext }: NextButtonPro
           {NEXT_MODES.map(({ mode, label }) => {
             const no = why(mode);
             return (
-              <button key={mode} type="button" role="menuitem" disabled={no !== null} title={no ?? undefined} onClick={() => pick(mode)}>
+              <button
+                key={mode}
+                type="button"
+                role="menuitem"
+                disabled={no !== null}
+                title={no ?? (mode === "fresh" ? freshTitle : undefined)}
+                onClick={() => pick(mode)}
+              >
                 {label}
                 {mode === "compact" && <span className="wb-cmp-next-default"> (default)</span>}
               </button>

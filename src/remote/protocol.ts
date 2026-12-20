@@ -209,7 +209,7 @@ export interface RemoteNextAction {
   type: "next";
   instanceId: string;
   text?: string;
-  mode?: "compact" | "keep";
+  mode?: "compact" | "fresh" | "keep";
 }
 
 /** Resume one of an instance's conversations (fleet plan F9.4): `sessionId`, or its

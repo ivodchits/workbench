@@ -79,6 +79,8 @@ export interface FakePortData {
   heldOk?: boolean;
   /** `compactSession` fails with this. */
   compactError?: string;
+  /** `clearSession` fails with this. */
+  clearError?: string;
   /** What `contextUsed` answers, per session id. */
   contextUsed?: Record<string, number>;
   /** Text files by path (`readSessionFile`); any other path fails. */
@@ -656,6 +658,10 @@ export function fakePort(data: FakePortData = {}): FakePort {
     compactSession(id, focus) {
       record("compactSession", id, focus);
       return data.compactError ? Promise.reject(new Error(data.compactError)) : Promise.resolve();
+    },
+    clearSession(id) {
+      record("clearSession", id);
+      return data.clearError ? Promise.reject(new Error(data.clearError)) : Promise.resolve();
     },
     contextUsed: (id) => Promise.resolve(data.contextUsed?.[id] ?? null),
     readSessionFile: (id, path) => {

@@ -434,6 +434,10 @@ export interface WorkbenchPort {
    *  the compaction ends. Throws when it's mid-turn, didn't start compacting, or
    *  ended meanwhile. */
   compactSession(instanceId: string, focus: string | null): Promise<void>;
+  /** Run `/clear` in a session between turns (efficiency plan N2), and resolve once
+   *  it has rotated and can take a prompt. Throws when it's mid-turn, didn't clear,
+   *  or ended meanwhile. */
+  clearSession(instanceId: string): Promise<void>;
   /** How full the session's context is (percent), as its statusline last said;
    *  null when unknown. */
   contextUsed(instanceId: string): Promise<number | null>;

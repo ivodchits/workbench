@@ -10,6 +10,8 @@ import {
   overLimits,
   planContext,
   stallAfter,
+  startComparison,
+  statsText,
   trailingQuestion,
   type Autopilot,
   type AutopilotCall,
@@ -273,6 +275,65 @@ describe("autopilot", () => {
     await flush();
     expect(u.calls("compactSession")).toEqual([]);
     expect(u.calls("sendPrompt")).toEqual([["w", "continue the implementation"]]);
+  });
+
+  it("under the fresh policy clears after a finished step, never a fix-up, and logs each step's numbers", async () => {
+    const usage = (id: string, u: Record<string, number>) =>
+      JSON.stringify({ type: "assistant", timestamp: new Date(20_000_000_000).toISOString(), message: { id, usage: u } });
+    const t = setup({
+      reviews: [
+        verdict(),
+        verdict({ stepId: "A2", nextStepId: "A2", missed: ["an As built note"] }),
+        verdict({ stepId: "A2", nextStepId: "A3" }),
+      ],
+      data: {
+        transcripts: {
+          w: [usage("m1", { input_tokens: 5, output_tokens: 400, cache_creation_input_tokens: 2_000, cache_read_input_tokens: 30_000 })],
+          v: [],
+        },
+      },
+    });
+    await start(t, { compactPolicy: "fresh" });
+    await flush();
+    expect(t.calls("clearSession")).toEqual([["w"]]);
+    expect(t.calls("compactSession")).toEqual([]);
+    expect(t.calls("sendPrompt")[0]).toEqual([
+      "w",
+      "continue the implementation\n\nThe plan is C:/src/p/plan.md. Step A1 is finished. The step to work on now is A2.\n\nThis is a fresh context: check git status first, then read the plan.",
+    ]);
+    let a = t.ap.get("w")!;
+    expect(last(a.log)).toMatchObject({ fresh: true, compacted: false, stats: { start: null, turns: 1 } });
+    expect(last(a.log).stats?.tokens).toEqual({ input: 5, output: 400, cacheCreation: 2_000, cacheRead: 30_000, calls: 1 });
+    expect(a.stepStart?.start).toBe("fresh");
+
+    // A fix-up of A2: neither cleared nor compacted, and no numbers yet.
+    t.turnEnds();
+    await flush();
+    expect(t.calls("clearSession")).toHaveLength(1);
+    expect(last(t.ap.get("w")!.log)).toMatchObject({ fresh: null, stats: null });
+
+    // A2 done: cleared again, its numbers counted as a fresh start over two turns.
+    t.turnEnds();
+    await flush();
+    expect(t.calls("clearSession")).toHaveLength(2);
+    a = t.ap.get("w")!;
+    expect(last(a.log).stats).toMatchObject({ start: "fresh", turns: 2 });
+    expect(startComparison(a.log)).toEqual([expect.stringMatching(/^fresh: 1 step\(s\), on average 2\.0 turn\(s\)/)]);
+  });
+
+  it("pauses when the /clear fails", async () => {
+    const t = setup({ data: { clearError: "Claude Code didn't clear the session" } });
+    await start(t, { compactPolicy: "fresh" });
+    await flush();
+    expect(t.ap.get("w")).toMatchObject({ state: "paused", why: "the /clear failed (Claude Code didn't clear the session)" });
+    expect(t.calls("sendPrompt")).toEqual([]);
+  });
+
+  it("words a step's numbers", () => {
+    expect(statsText({ start: "compacted", turns: 3, minutes: 12.5, tokens: { input: 12, output: 1_500, cacheCreation: 25_000, cacheRead: 480_000, calls: 9 } })).toBe(
+      "compacted: 3 turn(s), 12.5 min, 12 in, 1.5k out, 25k cache write, 480k cache read",
+    );
+    expect(statsText({ start: null, turns: 1, minutes: 2, tokens: null })).toBe("first step: 1 turn(s), 2 min, tokens unknown");
   });
 
   it("compacts past half the context whatever the review said, unless the policy is never", async () => {

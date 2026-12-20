@@ -454,7 +454,9 @@ function PromptComposer({ instanceId, live, typed, effort, onShowTerminal, onSen
       />
       {nextRun && (
         <div className="wb-cmp-queued">
-          <span className="wb-cmp-queued-label">{GLYPH.queue} compacting, then:</span>
+          <span className="wb-cmp-queued-label">
+            {GLYPH.queue} {nextRun.mode === "fresh" ? "clearing" : "compacting"}, then:
+          </span>
           <span className="wb-cmp-queued-text" title={nextRun.prompt}>
             {nextRun.prompt.replace(/\s+/g, " ").trim()}
           </span>
@@ -624,7 +626,7 @@ function PromptComposer({ instanceId, live, typed, effort, onShowTerminal, onSen
         <button type="button" className="wb-cmp-send" disabled={!canSend} onClick={send}>
           {resting ? "send" : queued ? "replace queued" : "queue"}
         </button>
-        {resting && !nextRun && !notRunning && <NextButton instanceId={instanceId} fleet={!!fleet} resting={resting} onNext={next} />}
+        {resting && !nextRun && !notRunning && <NextButton instanceId={instanceId} fleet={!!fleet} resting={resting} note={draft} onNext={next} />}
       </div>
     </div>
   );

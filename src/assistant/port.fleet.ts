@@ -233,6 +233,7 @@ export function createFleetPort(
     runInShell: (pid, cmd, label) => route(byProject(pid), "runInShell", [pid, cmd, label], () => local.runInShell(pid, cmd, label)) as never,
 
     compactSession: (id, focus) => route(bySession(id), "compactSession", [id, focus], () => local.compactSession(id, focus)) as never,
+    clearSession: (id) => route(bySession(id), "clearSession", [id], () => local.clearSession(id)) as never,
     contextUsed: (id) => route(bySession(id), "contextUsed", [id], () => local.contextUsed(id)) as never,
     readSessionFile(id, path) {
       const r = bySession(id);

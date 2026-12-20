@@ -255,6 +255,9 @@ export function setRunWorkerCheck(check: (id: string) => boolean): void {
 }
 /** The session is an autonomous run's worker: the run drives it. */
 export const isRunWorker = (id: string): boolean => runWorker(id);
+/** The background work (agents, workflows, shells, monitors) the session's last
+ *  turn left running; 0 when none was seen. */
+export const backgroundPending = (id: string): number => lastBackground.get(id) ?? 0;
 
 /** No alert of its own: you're looking at it, it's Duck's worker (step D1), whose
  *  news Duck hears and reports in its thread, or a run's worker (AM7.5), whose

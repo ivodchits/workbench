@@ -64,9 +64,10 @@ export function handleRemoteAction(action: RemoteAction): void {
     return;
   }
   if (action.type === "next") {
-    // A refusal or a failed compaction shows here; the note, if any, is left in
-    // this machine's field for the session.
-    const out = startNext(action.instanceId, action.mode === "keep" ? "keep" : "compact", action.text ?? "", (why) =>
+    // A refusal or a failed compaction or clear shows here; the note, if any, is
+    // left in this machine's field for the session.
+    const mode = action.mode === "keep" || action.mode === "fresh" ? action.mode : "compact";
+    const out = startNext(action.instanceId, mode, action.text ?? "", (why) =>
       flash(`next ▸ from another device: ${why}`),
     );
     if (!out.ok) flash(`next ▸ from another device: ${out.why}`);

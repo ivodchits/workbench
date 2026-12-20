@@ -572,7 +572,18 @@ T6 (localization first; the rest as T3 and T4 land)
   on. Remote action `next`, in the office's worker chat and the phone's transcript. Live
   test owed: one click on a resting session compacts it and starts the next step, from
   the desktop, the office and the phone.)
-- [ ] N2 Fresh context per step
+- [x] N2 Fresh context per step (2026-12-20: "fresh context, then next" in next ▸'s menu (Ctrl+Alt+N
+  stays on compact). `/clear`, then the wait for the rotation (`SessionEnd` reason
+  `clear`) and the prompt box in `panels/clearing.ts`; the prompt after it (`assistant/freshStart.ts`)
+  names the plan's full path, the step finished, the next open step from the plan's progress
+  list, the note, and git status first. Refused while subagents or background work run, on SSH,
+  and without a plan unless the field has a note. Remote `next` takes `mode: "fresh"`; the office
+  and phone buttons still send the default. Autopilot policy `fresh` (Duck's `compact` argument):
+  `/clear` after a finished step only, other turns compact as reviewed. Each finished step's log
+  entry carries `stats`: how it started, turns, minutes, tokens by type from the transcript;
+  `autopilot_status` shows them and a per-kind average (`starts`). Live test owed: a run on this
+  plan with two steps fresh and two compacted, the numbers read off `autopilot_status`; the tab,
+  title and Ctrl+Shift+R history survive the rotation.)
 - [ ] I1 What's waiting
 - [ ] I2 The panel
 - [ ] S1 The subscription route for every API call
