@@ -37,7 +37,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { GLYPH } from "../../theme";
-import { gitFileDiff, type HeadCommit, type Stash, type StatusEntry } from "../../ipc/git";
+import { gitFileDiff, type HeadCommit, type NoiseSaved, type NoiseScan, type Stash, type StatusEntry } from "../../ipc/git";
+import { changeWords } from "./noise";
 import ContextMenu, { type MenuEntry } from "../../components/ContextMenu";
 import { useContextMenu } from "../../components/useContextMenu";
 import UnifiedDiff, { type HunkControls } from "../Diff/UnifiedDiff";
@@ -98,7 +99,7 @@ export default function StatusTab({
   repoRoot,
   orientation,
   actions,
-  status,
+  status: allStatus,
   stashes,
   head,
   hasUpstream,
@@ -118,7 +119,17 @@ export default function StatusTab({
   onMarkResolved,
   command,
   onCommandDone,
+  noise,
+  onNoiseRestore,
+  onNoiseBringBack,
+  onNoiseSetup,
 }: {
+  /** The churn guard (G1): the working tree's noise, restored sets, noise-only stashes. */
+  noise: NoiseState | null;
+  onNoiseRestore: (paths: string[]) => void;
+  onNoiseBringBack: (saved: NoiseSaved) => void;
+  /** Make (or open) the project's `noise` note. */
+  onNoiseSetup: () => void;
   repoRoot: string;
   orientation: Orientation;
   actions: StatusPanelActions;
@@ -147,6 +158,11 @@ export default function StatusTab({
   /** Called once `command` has been carried out, so it isn't replayed on remount. */
   onCommandDone: () => void;
 }) {
+  // Editor noise (G1) has its own folded group: the others don't list it.
+  const status = useMemo(() => {
+    const quiet = new Set(noise?.scan.noise.map((f) => f.path));
+    return quiet.size ? allStatus.filter((e) => !quiet.has(e.path)) : allStatus;
+  }, [allStatus, noise]);
   // `menu` is the open context menu; `anchorId` below is the *selection* pivot, an
   // older and entirely separate thing.
   const { anchor: menu, openMenu, closeMenu } = useContextMenu();
@@ -694,10 +710,14 @@ export default function StatusTab({
                   ),
                 )
               )}
+              {noise && (
+                <NoiseSection noise={noise} busy={busy} onRestore={onNoiseRestore} onBringBack={onNoiseBringBack} onSetup={onNoiseSetup} />
+              )}
               <StashSection
                 stashes={stashes}
                 busy={busy}
-                hasChanges={status.length > 0}
+                hasChanges={allStatus.length > 0}
+                noiseStashes={noise?.stashes}
                 onStashPush={onStashPush}
                 onStashPop={onStashPop}
                 onStashDrop={onStashDrop}
@@ -1547,12 +1567,110 @@ function StatusRow({
   );
 }
 
+// --- noise (G1) -------------------------------------------------------------
+
+/** What the churn guard knows of this repo. */
+export interface NoiseState {
+  scan: NoiseScan;
+  /** Restored sets that can still be brought back, newest first. */
+  saved: NoiseSaved[];
+  /** Stashes that hold only noise. */
+  stashes: ReadonlySet<string>;
+}
+
+const noiseLine: React.CSSProperties = { display: "flex", alignItems: "center", gap: 7, padding: "2px 12px 2px 26px", font: "10.5px var(--wb-mono)" };
+const noiseFaint: React.CSSProperties = { flex: "0 0 auto", color: "var(--wb-textFaint)" };
+const noiseName: React.CSSProperties = { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--wb-textDim2)" };
+
+/** Editor noise, folded: each file with its size of change (so a real edit stands
+ *  out), "restore all", files held as real work, and restored sets to bring back.
+ *  Without a `noise` note, an offer to make one. */
+function NoiseSection({
+  noise,
+  busy,
+  onRestore,
+  onBringBack,
+  onSetup,
+}: {
+  noise: NoiseState;
+  busy: boolean;
+  onRestore: (paths: string[]) => void;
+  onBringBack: (saved: NoiseSaved) => void;
+  onSetup: () => void;
+}) {
+  const [open, setOpen] = useState(() => readSection("noise", false));
+  const toggle = () => {
+    setOpen(!open);
+    writeSection("noise", !open);
+  };
+  const { scan, saved } = noise;
+  if (!scan.hasNote)
+    return (
+      <div style={{ borderTop: "1px solid var(--wb-border)", padding: "4px 12px", font: "10px var(--wb-mono)", color: "var(--wb-textFaint)" }}>
+        editor noise isn't set up for this project{" "}
+        <button onClick={onSetup} style={miniActionStyle} title="make the project's noise note: the patterns of files an editor rewrites">
+          set up…
+        </button>
+      </div>
+    );
+  return (
+    <div style={{ borderTop: "1px solid var(--wb-border)" }}>
+      <SectionHead open={open} onToggle={toggle}>
+        noise <span style={{ color: "var(--wb-textFaint)" }}>{scan.noise.length}</span>
+        <button
+          onClick={() => onRestore(scan.noise.map((f) => f.path))}
+          disabled={busy || scan.noise.length === 0}
+          style={miniActionStyle}
+          title="put these files back as they were; saved for 14 days first"
+        >
+          restore all
+        </button>
+        <button onClick={onSetup} style={miniActionStyle} title="the project's noise note: which files count">
+          patterns
+        </button>
+      </SectionHead>
+      {open && (
+        <>
+          {scan.noise.map((f) => (
+            <div key={f.path} style={noiseLine} title={f.path}>
+              <span style={noiseName}>{f.path}</span>
+              <span style={noiseFaint}>{changeWords(f)}</span>
+            </div>
+          ))}
+          {scan.held.map((f) => (
+            <div key={f.path} style={noiseLine} title={`${f.path}: matches, but ${f.held}, so it's kept as real work`}>
+              <span style={noiseName}>{f.path}</span>
+              <span style={noiseFaint}>
+                {f.held} · {changeWords(f)}
+              </span>
+            </div>
+          ))}
+          {saved.map((s) => (
+            <div key={s.id} style={noiseLine} title={s.files.map((f) => f.path).join("\n")}>
+              <span style={noiseName}>
+                restored {new Date(s.at * 1000).toLocaleString()}: {s.files.length} file{s.files.length === 1 ? "" : "s"}
+              </span>
+              <button onClick={() => onBringBack(s)} disabled={busy} style={miniActionStyle} title="put these files back as they were before the restore">
+                bring back
+              </button>
+            </div>
+          ))}
+          {scan.noise.length + scan.held.length + saved.length === 0 && (
+            <div style={{ ...noiseLine, color: "var(--wb-textFaint)" }}>no noise</div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 // --- stashes ----------------------------------------------------------------
 
 function StashSection({
   stashes,
   busy,
   hasChanges,
+  noiseStashes,
   onStashPush,
   onStashPop,
   onStashDrop,
@@ -1561,6 +1679,8 @@ function StashSection({
   stashes: Stash[];
   busy: boolean;
   hasChanges: boolean;
+  /** Stashes that hold only editor noise (G1): marked, to drop after a look. */
+  noiseStashes?: ReadonlySet<string>;
   onStashPush: (message: string | null, includeUntracked: boolean) => void;
   onStashPop: (reference: string) => void;
   onStashDrop: (stash: Stash) => void;
@@ -1597,6 +1717,7 @@ function StashSection({
             <StashRow
               key={s.reference}
               stash={s}
+              noise={noiseStashes?.has(s.reference) ?? false}
               busy={busy}
               onPop={() => onStashPop(s.reference)}
               onDrop={() => onStashDrop(s)}
@@ -1610,12 +1731,14 @@ function StashSection({
 
 function StashRow({
   stash,
+  noise,
   busy,
   onPop,
   onDrop,
   onMenu,
 }: {
   stash: Stash;
+  noise: boolean;
   busy: boolean;
   onPop: () => void;
   onDrop: () => void;
@@ -1636,6 +1759,14 @@ function StashRow({
       >
         {stash.message}
       </span>
+      {noise && (
+        <span
+          style={{ flex: "0 0 auto", color: "var(--wb-textFaint)", border: "1px solid var(--wb-border)", padding: "0 4px" }}
+          title="only editor noise is in this stash: look (right-click, show), then drop it"
+        >
+          noise only
+        </span>
+      )}
       <span style={{ flex: "0 0 auto", display: "flex", gap: 8, visibility: hover ? "visible" : "hidden" }}>
         <RowAction onClick={onPop} label="pop stash" disabled={busy}>
           ⇣

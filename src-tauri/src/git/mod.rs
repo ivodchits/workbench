@@ -18,6 +18,7 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 pub mod cleanup;
+pub mod noise;
 pub(crate) mod run;
 mod watch;
 

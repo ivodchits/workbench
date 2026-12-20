@@ -65,6 +65,8 @@ import { initRemoteServer } from "./state/remoteServer";
 import { initFleet } from "./state/fleet";
 import { initFleetView } from "./state/fleetView";
 import { initMedia } from "./state/media";
+import { initNoiseGuard } from "./state/noiseGuard";
+import { initToolEdits } from "./state/toolEdits";
 import { draftImageNames } from "./state/composer";
 import { prunePastedImages } from "./ipc/os";
 import RemoteApprovalHost from "./panels/RemoteApproval";
@@ -145,6 +147,9 @@ function App() {
     // Every other machine's sessions (fleet plan F9.1), for the rail and the office.
     initFleetView();
     initMedia();
+    // The churn guard (G1): which files sessions edited, and the turn-end offer.
+    initToolEdits();
+    initNoiseGuard();
     // Notification routing + escalation (step 4.6): route needs-you to the configured
     // destinations and watch for held/stuck cards. App-lifetime, idempotent.
     initNotifications();

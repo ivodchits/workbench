@@ -1087,3 +1087,67 @@ export function gitCleanupApply(repoRoot: string, inUse: string[], branches: str
 export function gitCleanupRestore(repoRoot: string, name: string): Promise<string> {
   return invoke("git_cleanup_restore", { repoRoot, name });
 }
+
+// ── the churn guard (efficiency plan G1, `git/noise.rs`) ──
+
+/** A changed file that matches the project's noise patterns. */
+export interface NoiseFile {
+  path: string;
+  untracked: boolean;
+  /** Lines added and removed; null for a binary or untracked file. */
+  added: number | null;
+  removed: number | null;
+  /** Bytes before (the index's) and now. */
+  before: number | null;
+  after: number | null;
+  lfs: boolean;
+  /** Why it isn't counted as noise: "staged", "edited in a session". */
+  held?: string;
+}
+
+export interface NoiseScan {
+  patterns: string[];
+  /** The project's `noise` note exists. */
+  hasNote: boolean;
+  noise: NoiseFile[];
+  held: NoiseFile[];
+  /** Changed files that aren't noise. */
+  others: number;
+}
+
+/** Restored files, kept 14 days to be brought back. */
+export interface NoiseSaved {
+  id: string;
+  repo: string;
+  at: number;
+  files: NoiseFile[];
+}
+
+/** The working tree sorted by the project's patterns; `edited`: files a tool call
+ *  in an open session edited (held, not noise). */
+export function gitNoiseScan(repoRoot: string, projectId: string, edited: string[]): Promise<NoiseScan> {
+  return invoke("git_noise_scan", { repoRoot, projectId, edited });
+}
+
+/** Restore `paths` (those a fresh scan still calls noise), saved first. */
+export function gitNoiseRestore(repoRoot: string, projectId: string, paths: string[], edited: string[]): Promise<NoiseSaved> {
+  return invoke("git_noise_restore", { repoRoot, projectId, paths, edited });
+}
+
+export function gitNoiseSaved(repoRoot: string): Promise<NoiseSaved[]> {
+  return invoke("git_noise_saved", { repoRoot });
+}
+
+export function gitNoiseBringBack(id: string): Promise<NoiseSaved> {
+  return invoke("git_noise_bring_back", { id });
+}
+
+/** The stashes that hold only noise. */
+export function gitNoiseStashes(repoRoot: string, projectId: string): Promise<string[]> {
+  return invoke("git_noise_stashes", { repoRoot, projectId });
+}
+
+/** Make the project's `noise` note if it has none; its id. */
+export function gitNoiseSetup(repoRoot: string, projectId: string): Promise<string> {
+  return invoke("git_noise_setup", { repoRoot, projectId });
+}

@@ -735,7 +735,24 @@ T6 (localization first; the rest as T3 and T4 land)
   pen ring), in at 0.5 and out at 2.5, arrived as one prompt with three frames attached, each frame showing the clip's own
   timestamp. Notes aren't offered in the compare view. Live test owed: in the real app, notes on a `show_media` clip into the
   desktop composer, sent, and the agent naming the right moments; the same from the phone and the office.)
-- [ ] G1 Churn guard
+- [x] G1 Churn guard (`git/noise.rs`. Patterns live in the project's note called `noise` (one per line; `#` and blank lines
+  skipped; no `/` matches the name anywhere, with `/` the path; `*` in one folder, `**` across, `?` one character; case ignored).
+  The Git panel's "set up…" makes the note (a Unity project, told by `ProjectSettings/ProjectVersion.txt`, gets the four patterns
+  proposed above) and opens it; "patterns" opens it later. The working tree tab has a folded **noise** group with "restore all":
+  each file with its size of change (`+3 −1 · 10 B → 24 B`, binary or LFS sizes, new, deleted), files held as real work (staged,
+  or edited by a tool call in an open session: `state/toolEdits.ts` hears Edit/MultiEdit/Write/NotebookEdit from the hooks and
+  forgets a session's at SessionEnd), and restored sets with "bring back". Noise isn't listed in the other groups. A restore
+  first saves under app data `git-noise[.dev]/<id>/`: a `--binary` patch of the tracked files, copies of untracked and LFS ones,
+  and `meta.json`; kept 14 days. Bring back applies the patch (refused if the files changed since) and copies back. A checkout,
+  merge or pull that git refuses ("would be overwritten") only over noise opens "only editor noise is in the way" with the files,
+  and "restore and try again" in one click (offered on the refusal rather than by a dry run first). At a session's Stop, if its
+  folder has only noise left, a notice offers "restore (saved 14 days)" / "not now", once per set of noise (`state/noiseGuard.ts`).
+  Never restored by itself. A stash of only noise (untracked included) is marked "noise only" in the stash list, to drop after a
+  look. Tests: patterns and matching; in scratch repos, restore and bring back with a staged font, a session-edited material and
+  an untracked atlas, a checkout blocked by a font asset going through after the restore, noise-only stashes, expiry (Rust); git's
+  refusal text, the offer rules, the size words, the edit store, and the group in the tab (jsdom). LFS copies aren't tested (no
+  git-lfs in the tests). Live test owed: in TinyWizard with Unity open, set up the note, restore real font noise, bring it back,
+  and switch branches through the one-click restore; the turn-end notice after a session's turn.)
 - [ ] T1 Spike: what can be driven
 - [ ] T2 Project cards in Workbench
 - [ ] T3 The card, read-only

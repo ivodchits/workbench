@@ -78,7 +78,7 @@
 // panel shows as a scrollback, which is where a multi-line git error is readable
 // in full rather than clipped to a banner line.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { IDockviewPanelProps } from "dockview";
 
 import { GLYPH } from "../../theme";
@@ -117,6 +117,12 @@ import {
   gitSetUpstream,
   gitStage,
   gitStashApply,
+  gitNoiseBringBack,
+  gitNoiseRestore,
+  gitNoiseSaved,
+  gitNoiseScan,
+  gitNoiseSetup,
+  gitNoiseStashes,
   gitStashBranch,
   gitStashDrop,
   gitStashList,
@@ -144,6 +150,10 @@ import {
   type Tag,
 } from "../../ipc/git";
 import { revealPath } from "../../ipc/os";
+import { toolEditedPaths } from "../../state/toolEdits";
+import { blockedPaths, onlyNoise } from "./noise";
+import { notesIdFor, openNotes, setActiveNote } from "../../state/notes";
+import { listen } from "@tauri-apps/api/event";
 import { useGits, type GitSession } from "../../state/git";
 import { getRegistry } from "../../state/registry";
 import { getOpenConsoles } from "../../state/consoles";
@@ -157,7 +167,7 @@ import UnifiedDiff from "../Diff/UnifiedDiff";
 import BranchesTab from "./BranchesTab";
 import type { CommitRequest } from "./CommitBox";
 import HistoryTab, { type HistoryCommand } from "./HistoryTab";
-import StatusTab, { type StatusCommand } from "./StatusTab";
+import StatusTab, { type NoiseState, type StatusCommand } from "./StatusTab";
 import { clearDraft } from "./draft";
 import type { BranchActions, ShellHistoryActions } from "./menus";
 import { confirmButtonStyle, inputStyle, menuItemStyle } from "./format";
@@ -258,6 +268,9 @@ function absoluteIn(repoRoot: string, rel: string): string {
 /** A pending state-rewriting action awaiting confirmation (design: read-first). */
 type Confirm =
   | { kind: "checkout"; reference: string; warnLive: boolean }
+  // A checkout, merge or pull refused over files that are all editor noise (G1):
+  // restore them (saved 14 days) and run it again.
+  | { kind: "noiseBlock"; paths: string[]; retry: () => Promise<string>; okText?: string | ((out: string) => string); failTitle?: string; slices: GitSlice[] }
   | { kind: "deleteBranch"; name: string }
   // The worktree's folder goes with it, uncommitted work and all. `parked` are the
   // rail's sessions in that folder (none running — those refuse the cleanup); they
@@ -498,6 +511,59 @@ function GitBody({
     };
   }, [repoRoot, scheduleRefresh]);
 
+  // The churn guard (G1): the working tree's noise, the restored sets that can come
+  // back, and the stashes of only noise, re-read when the status or stashes change
+  // (and when the project's notes do: the patterns live there).
+  const [noise, setNoise] = useState<Omit<NoiseState, "stashes"> | null>(null);
+  const [notesRev, setNotesRev] = useState(0);
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let live = true;
+    void listen<{ projectId: string }>("notes-changed", (e) => {
+      if (e.payload.projectId === session.projectId) setNotesRev((n) => n + 1);
+    }).then((fn) => {
+      if (live) unlisten = fn;
+      else fn();
+    });
+    return () => {
+      live = false;
+      unlisten?.();
+    };
+  }, [session.projectId]);
+  const status = data?.status;
+  const stashList = data?.stashes;
+  const [noiseStashes, setNoiseStashes] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    if (!status) return;
+    let live = true;
+    void Promise.all([gitNoiseScan(repoRoot, session.projectId, toolEditedPaths()), gitNoiseSaved(repoRoot)]).then(
+      ([scan, saved]) => {
+        if (live) setNoise({ scan, saved });
+      },
+      () => {
+        if (live) setNoise(null);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [repoRoot, session.projectId, status, notesRev]);
+  // Each stash is read to tell: only when the list changes.
+  useEffect(() => {
+    if (!stashList) return;
+    let live = true;
+    void gitNoiseStashes(repoRoot, session.projectId).then(
+      (refs) => {
+        if (live) setNoiseStashes(new Set(refs));
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [repoRoot, session.projectId, stashList, notesRev]);
+  const noiseState = useMemo(() => (noise ? { ...noise, stashes: noiseStashes } : null), [noise, noiseStashes]);
+
   /** Dismiss every open confirm/dialog. Once an op has actually run, whatever
    *  asked for it is answered — leaving it on screen behind the result is how a
    *  panel ends up offering to do the thing it just did. */
@@ -542,7 +608,13 @@ function GitBody({
         if (okText) setNotice({ kind: "ok", text: typeof okText === "function" ? okText(out) : okText });
       } catch (err) {
         const text = String(err instanceof Error ? err.message : err);
-        if (failTitle) {
+        // Refused only over editor noise (G1): offer to restore it and go again.
+        const blocked = blockedPaths(text);
+        const scan = blocked ? await gitNoiseScan(repoRoot, session.projectId, toolEditedPaths()).catch(() => null) : null;
+        if (blocked && onlyNoise(blocked, scan)) {
+          closeDialogs();
+          setConfirm({ kind: "noiseBlock", paths: blocked, retry: op, okText, failTitle, slices });
+        } else if (failTitle) {
           closeDialogs();
           await load(slices);
           setOutput({ title: failTitle, text });
@@ -554,7 +626,7 @@ function GitBody({
         setCmdTick((n) => n + 1);
       }
     },
-    [load, closeDialogs],
+    [load, closeDialogs, repoRoot, session.projectId],
   );
 
   /**
@@ -994,6 +1066,33 @@ function GitBody({
             repoRoot={repoRoot}
             orientation={orientation}
             actions={actions}
+            noise={noiseState}
+            onNoiseRestore={(paths) =>
+              void run(
+                () => gitNoiseRestore(repoRoot, session.projectId, paths, toolEditedPaths()).then((s) => String(s.files.length)),
+                (n) => `restored ${n} noise file${n === "1" ? "" : "s"}; saved 14 days`,
+                undefined,
+                ["status"],
+              )
+            }
+            onNoiseBringBack={(saved) =>
+              void run(
+                () => gitNoiseBringBack(saved.id).then(() => ""),
+                `brought back ${saved.files.length} file${saved.files.length === 1 ? "" : "s"}`,
+                undefined,
+                ["status"],
+              )
+            }
+            onNoiseSetup={() =>
+              void gitNoiseSetup(repoRoot, session.projectId).then(
+                (noteId) => {
+                  openNotes({ projectId: session.projectId, title: session.title });
+                  setActiveNote(notesIdFor(session.projectId), noteId);
+                  setNotesRev((n) => n + 1);
+                },
+                (err) => setNotice({ kind: "err", text: String(err instanceof Error ? err.message : err) }),
+              )
+            }
             status={data.status}
             stashes={data.stashes}
             head={data.head}
@@ -1057,6 +1156,19 @@ function GitBody({
               case "checkout":
                 void run(() => gitCheckout(repoRoot, confirm.reference));
                 break;
+              case "noiseBlock": {
+                const { paths, retry, okText, failTitle, slices } = confirm;
+                void run(
+                  async () => {
+                    await gitNoiseRestore(repoRoot, session.projectId, paths, toolEditedPaths());
+                    return retry();
+                  },
+                  okText,
+                  failTitle,
+                  slices,
+                );
+                break;
+              }
               case "deleteBranch":
                 void run(() => gitDeleteBranch(repoRoot, confirm.name, true));
                 break;
@@ -1657,6 +1769,25 @@ function describeConfirm(c: Confirm): { title: string; body: React.ReactNode; la
         ),
       };
     }
+    case "noiseBlock":
+      return {
+        title: "only editor noise is in the way",
+        label: "restore and try again",
+        danger: false,
+        body: (
+          <>
+            Git refused because of {c.paths.length === 1 ? "this file" : `these ${c.paths.length} files`}, all editor noise by
+            the project's <strong>noise</strong> note:
+            <ul style={{ margin: "6px 0", paddingLeft: 18, fontFamily: "var(--wb-mono)", fontSize: 11.5, maxHeight: 160, overflow: "auto" }}>
+              {c.paths.map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+            </ul>
+            Restore them to how they were (saved for 14 days; the working tree's noise group can bring them back) and run it
+            again?
+          </>
+        ),
+      };
     case "stashDrop":
       return {
         title: "drop stash",
