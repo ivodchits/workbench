@@ -22,15 +22,15 @@ describe("the phone's run summary", () => {
     const snaps = {
       old: {
         tasks: [task("running"), task("blocked"), task("queued"), task("landed"), task("landed"), task("failed")],
-        decisions: [{ state: "open" }, { state: "answered" }] as Decision[],
+        decisions: [{ state: "open", created: 7_000 }, { state: "open", created: 9_500 }, { state: "answered", created: 1_000 }] as Decision[],
         posts: [{ id: 4 }, { id: 9 }] as Post[],
       },
     };
     const s = runSummaries(runs, snaps);
     expect(s.map((r) => r.id)).toEqual(["new", "old"]);
-    expect(s[1]).toEqual({ id: "old", projectId: "p1", state: "running", title: "Fix the save bug", decisions: 1, working: 2, queued: 1, landed: 2, lastPost: 9 });
+    expect(s[1]).toEqual({ id: "old", projectId: "p1", state: "running", title: "Fix the save bug", decisions: 2, working: 2, queued: 1, landed: 2, lastPost: 9, waitingSince: 7 });
     // Not followed yet: nothing counted, the title cut short.
-    expect(s[0]).toMatchObject({ state: "paused", decisions: 0, working: 0, lastPost: 0 });
+    expect(s[0]).toMatchObject({ state: "paused", decisions: 0, working: 0, lastPost: 0, waitingSince: null });
     expect(s[0].title).toHaveLength(80);
     expect(s[0].title.endsWith("…")).toBe(true);
   });

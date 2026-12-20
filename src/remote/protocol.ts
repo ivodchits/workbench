@@ -14,6 +14,7 @@ import type { AttachmentRef } from "../assistant/attachments";
 import type { InstanceStatus } from "../ipc/registry";
 import type { RateLimits } from "../ipc/usageLimits";
 import type { Activity } from "../state/activity";
+import type { InboxRow } from "../state/inbox";
 import type { ChoiceKind, ChoiceOption, ChoiceQuestion } from "../state/pendingChoice";
 import type { StatusPhase } from "../state/status";
 import type { RemoteTutors } from "./tutor";
@@ -157,6 +158,9 @@ export interface RemoteRun {
   landed: number;
   /** The newest post's id, for the phone's unread count; 0 before any. */
   lastPost: number;
+  /** When its oldest open decision was asked (epoch seconds); null with none.
+   *  Absent from older desktops. */
+  waitingSince?: number | null;
 }
 
 /** The whole state pushed to the phone on connect and on every change. */
@@ -178,6 +182,9 @@ export interface RemoteSnapshot {
   /** The tutors found in the local projects' manifests, and the manifests turned
    *  away (tutors plan T1.1); absent from older desktops. */
   tutors?: RemoteTutors;
+  /** What waits on you on this machine (efficiency plan I1), in no set order;
+   *  absent from older desktops. */
+  inbox?: InboxRow[];
 }
 
 /** The action set a remote client can drive (design §11 "Expose:"). */
@@ -192,11 +199,12 @@ export type RemoteActionType =
   | "choose"
   | "delete"
   | "resume"
-  | "next";
+  | "next"
+  | "inbox";
 
 /** An action on an existing instance. */
 export interface RemoteInstanceAction {
-  type: Exclude<RemoteActionType, "create" | "choose" | "resume" | "next">;
+  type: Exclude<RemoteActionType, "create" | "choose" | "resume" | "next" | "inbox">;
   instanceId: string;
   /** Present for `prompt`. */
   text?: string;
@@ -210,6 +218,14 @@ export interface RemoteNextAction {
   instanceId: string;
   text?: string;
   mode?: "compact" | "fresh" | "keep";
+}
+
+/** Dismiss a session's inbox item, or put it off for later (efficiency plan I1),
+ *  on the machine the session runs on. */
+export interface RemoteInboxAction {
+  type: "inbox";
+  op: "dismiss" | "later";
+  instanceId: string;
 }
 
 /** Resume one of an instance's conversations (fleet plan F9.4): `sessionId`, or its
@@ -278,6 +294,7 @@ export const openFilePathOk = (p: string): boolean =>
 export type RemoteAction =
   | RemoteInstanceAction
   | RemoteNextAction
+  | RemoteInboxAction
   | RemoteResumeAction
   | RemoteCreateAction
   | RemoteChooseAction

@@ -50,6 +50,7 @@ import { getHookServerStatus, onHookEvent } from "./ipc/hooks";
 import { initStatusEngine } from "./state/status";
 import { initStatusWatchdog } from "./state/statusWatchdog";
 import { initPendingChoices } from "./state/pendingChoice";
+import { initInbox } from "./state/inbox";
 import { initChoiceWatch } from "./state/choiceWatch";
 import { initHeadless } from "./state/headless";
 import { initUsageEngine } from "./state/usage";
@@ -125,6 +126,8 @@ function App() {
     // Keep each pending prompt's options and outcome current with no card on
     // screen, for the phone (step R5).
     initChoiceWatch();
+    // What waits on you (efficiency plan I1), kept across restarts.
+    initInbox();
     // Duck's headless workers (step D4): their processes follow their consoles.
     initHeadless();
     initUsageEngine();

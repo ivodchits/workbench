@@ -35,6 +35,7 @@ import { showAutoView } from "./autoMode";
 import { activatePanel } from "./dock";
 import { encodePaste } from "./composer";
 import { setQueued } from "./queue";
+import { dismissInbox, laterInbox } from "./inbox";
 import {
   asksForPassword,
   beginCreate,
@@ -71,6 +72,11 @@ export function handleRemoteAction(action: RemoteAction): void {
       flash(`next ▸ from another device: ${why}`),
     );
     if (!out.ok) flash(`next ▸ from another device: ${out.why}`);
+    return;
+  }
+  if (action.type === "inbox") {
+    if (action.op === "later") laterInbox(action.instanceId);
+    else dismissInbox(action.instanceId);
     return;
   }
   if (action.type === "openFile") {

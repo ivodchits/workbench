@@ -65,6 +65,10 @@ vi.mock("../panels/nextStep", () => ({
   },
 }));
 vi.mock("../util/flash", () => ({ flash: (text: string) => calls.push(`flash ${text}`) }));
+vi.mock("./inbox", () => ({
+  dismissInbox: (id: string) => calls.push(`dismiss ${id}`),
+  laterInbox: (id: string) => calls.push(`later ${id}`),
+}));
 vi.mock("./diffs", () => ({
   closeDiff: (id: string) => calls.push(`close diff ${id}`),
   diffIdFor: (id: string) => `diff:${id}`,
@@ -460,5 +464,17 @@ describe("next from another device", () => {
   it("says why it was refused", () => {
     handleRemoteAction({ type: "next", instanceId: "busy" });
     expect(calls).toEqual(["next busy compact ", "flash next ▸ from another device: wait for the turn to finish"]);
+  });
+});
+
+describe("the inbox from another machine (I1)", () => {
+  beforeEach(() => {
+    calls.length = 0;
+  });
+
+  it("dismisses a session's item, or puts it off for later", () => {
+    handleRemoteAction({ type: "inbox", op: "dismiss", instanceId: "i1" });
+    handleRemoteAction({ type: "inbox", op: "later", instanceId: "i2" });
+    expect(calls).toEqual(["dismiss i1", "later i2"]);
   });
 });

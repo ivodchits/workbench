@@ -584,7 +584,15 @@ T6 (localization first; the rest as T3 and T4 land)
   `autopilot_status` shows them and a per-kind average (`starts`). Live test owed: a run on this
   plan with two steps fresh and two compacted, the numbers read off `autopilot_status`; the tab,
   title and Ctrl+Shift+R history survive the rotation.)
-- [ ] I1 What's waiting
+- [x] I1 What's waiting (2026-12-20: `state/inbox.ts`, pure reducer over the hooks, the status
+  engine's transitions, the media shown and the pending prompts; items kept in `localStorage`
+  (`wb.inbox`). A seeded idle (a reload, a resume after a restart) keeps an item; `/clear`,
+  `SessionEnd`, a new turn or a prompt declined in the terminal drops it. "Files changed" means the
+  turn used Edit, MultiEdit, Write or NotebookEdit. `localRows` leaves out Duck's and a run's workers
+  and sessions on a running autopilot; a run with open decisions is one row (`RemoteRun.waitingSince`
+  orders it), which can't be dismissed or put off. Each machine's rows ride its snapshot (`inbox`);
+  `state/useInbox.ts` merges the fleet's (`useInbox`), and `dismissItem`/`laterItem` send the remote
+  action `inbox` to the session's machine. No UI yet: I2's panel is the live check.)
 - [ ] I2 The panel
 - [ ] S1 The subscription route for every API call
 - [ ] I3 Plain-language summaries

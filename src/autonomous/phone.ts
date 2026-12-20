@@ -34,16 +34,18 @@ export function runSummaries(
     const s = snapshots[r.id];
     const tasks = s?.tasks ?? [];
     const count = (...states: Task["state"][]) => tasks.filter((t) => states.includes(t.state)).length;
+    const open = s?.decisions.filter((d) => d.state === "open") ?? [];
     out.push({
       id: r.id,
       projectId: r.projectId,
       state: r.state,
       title: titleOf(r.brief),
-      decisions: s?.decisions.filter((d) => d.state === "open").length ?? 0,
+      decisions: open.length,
       working: count("running", "blocked", "landing"),
       queued: count("queued"),
       landed: count("landed"),
       lastPost: s?.posts.reduce((m, p) => Math.max(m, p.id), 0) ?? 0,
+      waitingSince: open.length ? Math.floor(Math.min(...open.map((d) => d.created)) / 1000) : null,
     });
   }
   return out.sort((a, b) => (runs.find((r) => r.id === b.id)?.started ?? 0) - (runs.find((r) => r.id === a.id)?.started ?? 0));

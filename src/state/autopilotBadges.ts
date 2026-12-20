@@ -42,6 +42,11 @@ function subscribe(cb: () => void): () => void {
   };
 }
 
+/** Every session's autopilot line, for a list that changes as they do. */
+export function useAutopilotBadges(): ReadonlyMap<string, AutopilotBadge> {
+  return useSyncExternalStore(subscribe, () => badges);
+}
+
 export function useAutopilotBadge(instanceId: string): AutopilotBadge | null {
   return useSyncExternalStore(subscribe, () => badges.get(instanceId) ?? null);
 }

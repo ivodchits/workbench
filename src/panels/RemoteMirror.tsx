@@ -10,7 +10,8 @@
 // requests (step R7) and pending prompts (step R5) — and re-push on any
 // change. The office (office plan O0.3) adds each session's activity, Duck's
 // state and each project's latest commit time, AM6.2 the live autonomous
-// runs, and tutors plan T1.1 the tutors. Pushes are debounced to coalesce
+// runs, tutors plan T1.1 the tutors, and efficiency plan I1 what waits on you
+// (the inbox, for the fleet's other machines). Pushes are debounced to coalesce
 // the ~2 s token ticks; gated on the server actually running so we don't do
 // needless IPC while remote access is off (the default). Mounted once from
 // `App.tsx` (main window only).
@@ -43,6 +44,7 @@ import { useDuckState } from "./Assistant/duckState";
 import { useSpeechState } from "./Assistant/replySpeech";
 import { useUsageLimits } from "../state/usageLimits";
 import { useRemoteServer } from "../state/remoteServer";
+import { useLocalInboxRows } from "../state/useInbox";
 import { useCreated } from "../state/remoteCreate";
 import { useAlerts, useNotificationConfig } from "../state/notifications";
 import { contextWindowTokens } from "../util/format";
@@ -197,6 +199,8 @@ export default function RemoteMirror(): null {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The projects' git remotes (fleet plan F9.1), as their lookups finish.
   const remotesVersion = useGitRemotesVersion();
+  // What waits on you here (efficiency plan I1), for the fleet's other machines.
+  const inbox = useLocalInboxRows();
 
   useEffect(() => {
     if (!running) return;
@@ -269,6 +273,7 @@ export default function RemoteMirror(): null {
         created: [...created],
         runs: JSON.parse(runsKey) as RemoteSnapshot["runs"],
         tutors,
+        inbox,
       };
       void remotePushSnapshot(JSON.stringify(snapshot)).catch(() => {});
     }, PUSH_DEBOUNCE_MS);
@@ -278,7 +283,7 @@ export default function RemoteMirror(): null {
         timer.current = null;
       }
     };
-  }, [running, registry, consoles, statuses, limits, alerts, notif, created, choices, commits, latest, duckKey, duckThreadsKey, remotesVersion, runsKey, tutors]);
+  }, [running, registry, consoles, statuses, limits, alerts, notif, created, choices, commits, latest, duckKey, duckThreadsKey, remotesVersion, runsKey, tutors, inbox]);
 
   return null;
 }
