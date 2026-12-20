@@ -110,7 +110,7 @@ body {
   overflow: hidden;
 }
 
-#side.open > :not(h1, #session, #duck, #hire, #notes) {
+#side.open > :not(h1, #inbox-link, #session, #duck, #hire, #notes) {
   display: none;
 }
 
@@ -2656,4 +2656,281 @@ body.below #side {
   #control .pside {
     min-height: 320px;
   }
+}
+
+/* The inbox (efficiency plan I5): the phone's cards in a window over the office. */
+#inbox {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(10 9 14 / 0.72);
+  z-index: 3;
+}
+
+#inbox[hidden],
+#inbox [hidden],
+#inbox .hidden {
+  display: none !important;
+}
+
+#inbox .window {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(560px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  min-height: 0;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--rim);
+  border-top: 3px solid var(--needs);
+  border-radius: 6px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.6);
+  outline: none;
+}
+
+#inbox header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+#inbox h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+#inbox .sub,
+#inbox .ikeys {
+  color: var(--muted);
+}
+
+#inbox .ikeys {
+  margin: 0;
+  font-size: 11px;
+}
+
+#inbox .empty {
+  margin: 0;
+}
+
+#inbox header .close {
+  margin-left: auto;
+  padding: 0 6px;
+  color: var(--muted);
+}
+
+#inbox button {
+  font: inherit;
+  color: var(--text);
+  background: var(--night);
+  border: 1px solid var(--rim);
+  border-radius: 4px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+#inbox button:hover {
+  border-color: var(--muted);
+}
+
+#inbox .list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+#inbox .icard {
+  flex: none;
+  padding: 8px 10px;
+  background: var(--night);
+  border: 1px solid var(--rim);
+  border-left: 3px solid var(--done);
+  border-radius: 4px;
+  cursor: default;
+}
+
+#inbox .icard.ik-needs_you,
+#inbox .icard.ik-run {
+  border-left-color: var(--needs);
+}
+
+#inbox .icard.ik-error {
+  border-left-color: var(--wb-delText);
+}
+
+#inbox .icard.later {
+  opacity: 0.6;
+}
+
+#inbox .icard.picked {
+  border-color: var(--duck);
+  background: var(--wb-sel);
+}
+
+#inbox .ihead {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+#inbox .iglyph,
+#inbox .imeta,
+#inbox .imark,
+#inbox .iextra {
+  color: var(--muted);
+}
+
+#inbox .ik-needs_you .iglyph,
+#inbox .ik-run .iglyph {
+  color: var(--needs);
+}
+
+#inbox .ititle {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#inbox .imeta {
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+/* The compact choice card, inside the item's card. */
+#inbox .wb-chc {
+  margin-top: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+#inbox .pwa-chc-summary {
+  color: var(--muted);
+  word-break: break-word;
+}
+
+/* No terminal here: the session is in the sidebar ("open"). */
+#inbox .wb-chc-bar button:not(.wb-chc-deny),
+#inbox .wb-chc-note button,
+#inbox .iask button {
+  display: none;
+}
+
+#inbox .iask {
+  margin-top: 6px;
+  color: var(--muted);
+}
+
+#inbox .ibody:not(:empty) {
+  margin-top: 6px;
+}
+
+#inbox .ireply-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+#inbox .isummary {
+  word-break: break-word;
+}
+
+#inbox :is(.iwants, .iproblem, .iwatch) {
+  margin-top: 4px;
+}
+
+#inbox .iproblem {
+  color: var(--wb-delText);
+}
+
+#inbox .iwatch {
+  color: var(--duck);
+}
+
+#inbox .ioptions {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+#inbox .imark,
+#inbox .iextra {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+#inbox button.ilink {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--duck);
+}
+
+#inbox .ireply {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+#inbox .ifield {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--rim);
+  border-radius: 4px;
+  padding: 3px 6px;
+}
+
+#inbox .ifield:focus {
+  outline: none;
+  border-color: var(--duck);
+}
+
+#inbox .ibar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+#inbox .ibar .inext {
+  color: var(--duck);
+  border-color: var(--duck);
+}
+
+/* The way to it, at the top of the sidebar; it stays while a session is open. */
+#inbox-link button {
+  width: 100%;
+  margin-bottom: 10px;
+  font: inherit;
+  text-align: left;
+  color: var(--muted);
+  background: var(--night);
+  border: 1px solid var(--rim);
+  border-radius: 4px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+#inbox-link button.waiting {
+  color: var(--text);
+  border-color: var(--needs);
+}
+
+#inbox-link:empty {
+  display: none;
 }

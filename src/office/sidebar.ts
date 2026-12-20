@@ -52,3 +52,18 @@ export function showRooms(el: HTMLElement, projects: readonly RemoteProject[], r
   }
   el.replaceChildren(head, list);
 }
+
+/** The way to the inbox window (efficiency plan I5): what waits on you, and a button
+ *  that opens the list. Built once; each snapshot only changes its words. */
+export function showInboxLink(el: HTMLElement, counts: string, open: () => void): void {
+  let button = el.querySelector("button");
+  if (!button) {
+    button = document.createElement("button");
+    button.type = "button";
+    button.title = "everything waiting on you, on every machine (I)";
+    button.onclick = open;
+    el.replaceChildren(button);
+  }
+  button.textContent = counts ? `Inbox · ${counts}` : "Inbox · nothing waiting";
+  button.classList.toggle("waiting", counts !== "");
+}

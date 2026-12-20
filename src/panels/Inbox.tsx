@@ -61,7 +61,8 @@ import { attachMediaViewer, mediaStrip } from "../transcript/media";
 import { flash } from "../util/flash";
 import ChoiceCard from "./ChoiceCard";
 import RemoteChoiceCard from "./RemoteChoiceCard";
-import { keepSelection, inboxKey, moveSelection, shownSummary, type ShownSummary } from "./inboxView";
+import { keepSelection, inboxKey, moveSelection } from "../state/inboxKeys";
+import { shownSummary, type ShownSummary } from "./inboxView";
 import { nextBlocked, startNext } from "./nextStep";
 import { openRemoteConsole, remoteConsolePanelId, sendRemote, useRemoteInstance } from "./remoteSession";
 

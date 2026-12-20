@@ -11,6 +11,9 @@
 //   machines' workers never collide, and carries `machine` and `machineName`.
 //   Actions and transcripts for it are sent back to its machine by those
 //   (`toMachine`, `net.ts`).
+// - The inbox (efficiency plan I5) is every machine's, as the desktop's panel is:
+//   another machine's session rows take its session's merged id and room. Its
+//   autonomous runs' rows stay there: the office's control room is this machine's.
 
 import type { RemoteInstance, RemoteProject, RemoteSnapshot } from "../remote/protocol";
 import { fleetRail } from "../state/fleetRail";
@@ -69,7 +72,15 @@ export function mergeFleet(frame: OfficeFrame): RemoteSnapshot {
       for (const i of r.instances) instances.push(theirs(i, s.machine, s.name, id, r.project.name));
     }
   }
-  return { ...local, instances, projects };
+  const merged = new Map(instances.map((i) => [i.id, i]));
+  const inbox = [...(local.inbox ?? [])];
+  for (const peer of fleet.peers) {
+    for (const row of peer.snapshot.inbox ?? []) {
+      const i = row.instanceId ? merged.get(peerId(peer.machine, row.instanceId)) : undefined;
+      if (i) inbox.push({ ...row, instanceId: i.id, projectId: i.projectId, projectName: i.projectName });
+    }
+  }
+  return { ...local, instances, projects, ...(local.inbox || inbox.length ? { inbox } : {}) };
 }
 
 /** An action for the office's socket: one for another machine's worker or project

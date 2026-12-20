@@ -294,6 +294,13 @@ export const nameOf = (instanceId: string): string => nameIn(staff.seating, inst
 /** Who `id` (from `workerAt`) is, and their session. */
 export const whoAt = (id: string): Who | null => whoIs(staff, id);
 
+/** Who works a session, as `whoAt` takes it: their id, or `desk:<n>` for a
+ *  contractor; null when nobody sits at it (a tutor's lesson, say). */
+export function seatOf(instanceId: string): string | null {
+  const s = staff.seating.get(instanceId);
+  return s ? (s.worker ?? `desk:${s.desk}`) : null;
+}
+
 export const clickOffice = (picked: string | null, x: number, y: number, ms: number): string | null =>
   debugClick(office, world, picked, x, y, ms, (w) => staff.loose.set(w.worker.id, ms));
 

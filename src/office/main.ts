@@ -18,6 +18,9 @@
 // (tutor.ts): the sessions their manifest declares, its extras (the word of the day) and
 // its drill games, which open on the game overlay (games/drill/, T3.2).
 // Clicking a bookshelf opens the project notes in the sidebar (notesPanel.ts).
+// The sidebar's "Inbox" (or `I`) opens what waits on you, every machine's, in a window
+// over the office (inboxWindow.ts, efficiency plan I5); picking an item there picks its
+// worker, so their session is in the sidebar beside it.
 // Clicking Anya, who's visiting, sends up a heart; clicking Lupa, the office dog, pets
 // her. Her ball can be picked up, dragged and thrown: drag it onto her and she plays
 // fetch, bringing it back to the pointer (world/lupa.ts).
@@ -57,6 +60,7 @@ import {
   logTutorRun,
   officeSnapshot,
   roomOf,
+  seatOf,
   setRoom,
   startOffice,
   stepOffice,
@@ -79,13 +83,16 @@ import {
   workerFree,
 } from "./liveOffice";
 import { createAskCard } from "./askCard";
+import { createInboxWindow } from "./inboxWindow";
+import { countsText } from "../pwa/inboxCards";
+import { phoneRows } from "../pwa/inboxList";
 import { createDuckChat } from "./duckChat";
 import { createNotesPanel } from "./notesPanel";
 import { createHireForm, type HireTarget } from "./hireForm";
 import { ROSTER } from "./roster";
 import type { Cost } from "./net";
 import { createPanel } from "./panel";
-import { showLink, showRooms } from "./sidebar";
+import { showInboxLink, showLink, showRooms } from "./sidebar";
 import { showStats } from "./stats";
 import { createChatter } from "./chatter";
 import { createChatterPanel } from "./chatterPanel";
@@ -197,6 +204,7 @@ boardScreen.listen(() => loop.invalidate());
 const linkEl = document.querySelector<HTMLElement>("#link")!;
 const statsEl = document.querySelector<HTMLElement>("#stats")!;
 const roomsEl = document.querySelector<HTMLElement>("#rooms")!;
+const inboxLinkEl = document.querySelector<HTMLElement>("#inbox-link")!;
 let snapshot: Parameters<typeof officeSnapshot>[0] | null = null;
 const pickRoom = (id: string, team: Parameters<typeof setRoom>[1]) => {
   setRoom(id, team);
@@ -207,12 +215,15 @@ const link = connect(
     showLink(linkEl, state);
     if (state.kind !== "live") {
       snapshot = null;
+      inboxLinkEl.replaceChildren();
       return statsEl.replaceChildren();
     }
     snapshot = state.snapshot;
     officeSnapshot(state.snapshot);
     tutors.update(state.snapshot);
     control.update(state.snapshot);
+    inbox.update(state.snapshot);
+    showInboxLink(inboxLinkEl, countsText(phoneRows(state.snapshot, Date.now() / 1000)), openInbox);
     showRooms(roomsEl, state.snapshot.projects, roomOf, pickRoom);
     hireForm.update(state.snapshot);
     if (ask.id) ask.update(whoAt(ask.id));
@@ -258,6 +269,23 @@ const control = createControlRoom(document.querySelector<HTMLElement>("#control"
   isTutor: isTutorProject,
   closed: () => loop.invalidate(),
 });
+// The inbox's window (efficiency plan I5). A session nobody sits at (a tutor's
+// lesson) picks nobody; its card still answers.
+const pickSession = (instanceId: string) => {
+  const seat = seatOf(instanceId);
+  if (seat) select(seat);
+};
+const inbox = createInboxWindow(document.querySelector<HTMLElement>("#inbox")!, link, {
+  pick: pickSession,
+  open: pickSession,
+  run: () => control.show(),
+  closed: () => loop.invalidate(),
+});
+function openInbox(): void {
+  if (games.open || tutors.open || control.open) return;
+  openAsk(null);
+  inbox.show();
+}
 const notes = createNotesPanel(document.querySelector<HTMLElement>("#notes")!, link, () => select(null));
 const duckChat = createDuckChat(document.querySelector<HTMLElement>("#duck")!, link, () => select(null), (turn) => {
   duckChatTurn(turn);
@@ -412,6 +440,11 @@ addEventListener("keydown", (e) => {
     if (e.key === "Escape") control.close();
     return;
   }
+  // The inbox has the keys, but for the sidebar's own (the session's composer).
+  if (inbox.open) {
+    inbox.key(e);
+    if (e.defaultPrevented || !(e.target instanceof Node && side.contains(e.target))) return;
+  }
   if (e.key === "Escape" && ask.id) {
     openAsk(null);
     return;
@@ -432,6 +465,7 @@ addEventListener("keydown", (e) => {
     view.paused = !view.paused;
     view.pausedAt = performance.now();
   } else if (key === "h") hud.hidden = !hud.hidden;
+  else if (key === "i") return openInbox();
   else return;
   loop.invalidate();
 });

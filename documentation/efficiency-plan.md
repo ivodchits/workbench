@@ -656,7 +656,21 @@ T6 (localization first; the rest as T3 and T4 land)
   fleet as the desktop's panel does. Checked by eye in a harness (the real stylesheet and module, a made-up snapshot, headless
   Edge at 412 px). Live test owed: on a paired phone, a question answered there leaves the desktop's panel and one answered on the
   desktop leaves the phone's; a push opens its item.)
-- [ ] I5 The inbox in the office
+- [x] I5 The inbox in the office (`office/inboxWindow.ts`: a window over the office, opened by the sidebar's new "Inbox · 2 need
+  you · 3 done" button, which stays at the top while a session is open, or by `I`. Its cards are the phone's: the card list moved
+  out of `pwa/inbox.ts` into `pwa/inboxCards.ts` (`createInboxList`, which takes its own `send` and openers and never touches the
+  phone's socket module), so the office's window and the phone's dashboard draw the same cards. The answer card is the compact choice
+  card the office's bubbles already use. The list is every machine's, as the desktop's panel is: `office/fleet.ts`'s `mergeFleet` now
+  merges peers' inbox rows under their sessions' merged ids and rooms; peers' autonomous-run rows stay on their machine, because the
+  office's control room is this machine's. Picking an item (arrows or a click) picks its worker (`liveOffice.seatOf`), so their session
+  is in the sidebar beside the list; nobody sits at a tutor's lesson, so picking one picks no one. The keys are the desktop panel's,
+  moved to the framework-free `state/inboxKeys.ts` (`keepSelection`, `moveSelection`, `inboxKey`): ↑/↓, Enter opens (the window
+  closes, the worker stays picked), R replies (Enter in the field sends, Esc comes back), N next ▸, L later, X dismiss, Esc closes, and
+  a prompt's digit answers it, never Enter. An item that leaves selects the next one. The I2 check passed in headless Edge against a
+  fake Workbench (the built office page; a snapshot with a question, a permission and three turns in two projects; the actions applied
+  to the list as the desktop would): `I`, `2`, `1`, `R` with text and Enter, `N`, `L`, `X`, `Esc` sent exactly the six actions, and
+  each item left as the next one's worker opened in the sidebar. Live test owed: the same keys in the dev office against real
+  sessions, with one item on another machine of the fleet.)
 - [ ] W1 Wake from the phone
 - [ ] G2 Repo cleanup
 - [ ] G1 Churn guard
