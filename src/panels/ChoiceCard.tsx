@@ -30,6 +30,9 @@ interface ChoiceCardProps {
   choice: PendingChoice;
   /** Switch the console to its terminal, where the prompt itself is. */
   onShowTerminal: () => void;
+  /** On the inbox's list (efficiency plan I2): the list moves the keyboard, so the
+   *  card never takes it, and Esc leaves the list instead of answering. */
+  inList?: boolean;
 }
 
 /** With no sign of the prompt closing this long after an answer was sent, stop
@@ -42,7 +45,7 @@ const TITLE: Record<PendingChoice["kind"], string> = {
   plan: "plan ready",
 };
 
-function ChoiceCard({ instanceId, choice, onShowTerminal }: ChoiceCardProps) {
+function ChoiceCard({ instanceId, choice, onShowTerminal, inList = false }: ChoiceCardProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [stalled, setStalled] = useState(false);
@@ -77,11 +80,12 @@ function ChoiceCard({ instanceId, choice, onShowTerminal }: ChoiceCardProps) {
   // Take the keyboard when the prompt arrives — but only from this console's own
   // view, and not while a prompt is being written there.
   useEffect(() => {
+    if (inList) return;
     const card = rootRef.current;
     const active = document.activeElement;
     const here = active === document.body || card?.parentElement?.contains(active);
     if (card && here && !getDraft(instanceId).trim()) card.focus({ preventScroll: true });
-  }, [instanceId, id]);
+  }, [instanceId, id, inList]);
 
   const sentAt = choice.sent?.at ?? null;
   useEffect(() => {
@@ -102,6 +106,7 @@ function ChoiceCard({ instanceId, choice, onShowTerminal }: ChoiceCardProps) {
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.target !== rootRef.current) return;
     if (e.key === "Escape") {
+      if (inList) return;
       answerChoice(instanceId, "deny");
     } else {
       const option = /^[1-9]$/.test(e.key) && choice.options.find((o) => o.key === Number(e.key));
@@ -132,8 +137,13 @@ function ChoiceCard({ instanceId, choice, onShowTerminal }: ChoiceCardProps) {
         <span className="wb-chc-keys">
           {canAnswer && (
             <>
-              <b>1</b>–<b>{Math.max(1, choice.options.length)}</b> choose · <b>esc</b>{" "}
-              {kind === "permission" ? "deny" : "cancel"}
+              <b>1</b>–<b>{Math.max(1, choice.options.length)}</b> choose
+              {!inList && (
+                <>
+                  {" "}
+                  · <b>esc</b> {kind === "permission" ? "deny" : "cancel"}
+                </>
+              )}
             </>
           )}
         </span>

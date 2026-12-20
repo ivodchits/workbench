@@ -1,0 +1,281 @@
+/* The inbox column (efficiency plan I2): right of the dock, folded to a strip with
+   the counts. Cards like the decision panel's; a prompt's card is the console's. */
+
+.wb-inbox {
+  position: relative;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 14px;
+  background: var(--wb-panel);
+  border: 1px solid var(--wb-border);
+  font: 12px var(--wb-mono);
+  color: var(--wb-text);
+  /* Replies hold paths and commands you'll want to copy. */
+  user-select: text;
+}
+
+.wb-inbox-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 10px 8px 12px;
+  border-bottom: 1px solid var(--wb-border);
+}
+
+.wb-inbox-title {
+  color: var(--wb-textDim2);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-size: 10.5px;
+}
+
+.wb-inbox-counts {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  color: var(--wb-textFaint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.wb-inbox-fold {
+  background: transparent;
+  border: none;
+  color: var(--wb-accent);
+  font: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.wb-inbox-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  outline: none;
+}
+
+.wb-inbox-empty {
+  color: var(--wb-textFaint);
+  padding: 18px 4px;
+  text-align: center;
+}
+
+.wb-inbox-card {
+  flex: 0 0 auto;
+  padding: 8px 10px;
+  border: 1px solid var(--wb-border);
+  border-left: 3px solid var(--wb-done);
+  background: var(--wb-bg);
+  outline: none;
+}
+
+.wb-inbox-needs_you,
+.wb-inbox-run {
+  border-left-color: var(--wb-needs);
+}
+
+.wb-inbox-error {
+  border-left-color: var(--wb-delText);
+}
+
+.wb-inbox-later {
+  opacity: 0.6;
+}
+
+.wb-inbox-sel {
+  border-color: var(--wb-borderActive);
+  background: var(--wb-sel);
+}
+
+.wb-inbox-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wb-inbox-glyph {
+  color: var(--wb-done);
+}
+
+.wb-inbox-needs_you .wb-inbox-glyph,
+.wb-inbox-run .wb-inbox-glyph {
+  color: var(--wb-needs);
+}
+
+.wb-inbox-error .wb-inbox-glyph {
+  color: var(--wb-delText);
+}
+
+.wb-inbox-card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-inbox-card-meta {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--wb-textFaint);
+  font-size: 10.5px;
+}
+
+.wb-inbox-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.wb-inbox-reply {
+  white-space: pre-wrap;
+  line-height: 1.45;
+  color: var(--wb-textDim2);
+  max-height: 340px;
+  overflow: auto;
+}
+
+.wb-inbox-ask {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--wb-text);
+  line-height: 1.45;
+}
+
+.wb-inbox-ask button,
+.wb-inbox-bar button,
+.wb-inbox-link {
+  background: transparent;
+  border: 1px solid var(--wb-border);
+  color: var(--wb-textDim2);
+  font: 11px var(--wb-mono);
+  padding: 1px 8px;
+  cursor: pointer;
+}
+
+.wb-inbox-ask button {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.wb-inbox-link {
+  align-self: flex-start;
+  border: none;
+  padding: 0;
+  color: var(--wb-accent);
+}
+
+.wb-inbox-ask button:hover,
+.wb-inbox-bar button:hover:not(:disabled) {
+  color: var(--wb-accent);
+  border-color: var(--wb-borderActive);
+}
+
+.wb-inbox-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wb-inbox-bar button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.wb-inbox-next {
+  margin-left: auto;
+  color: var(--wb-accent) !important;
+}
+
+.wb-inbox-edited {
+  display: flex;
+  gap: 8px;
+  color: var(--wb-textFaint);
+  font-size: 11px;
+}
+
+.wb-inbox-field {
+  resize: vertical;
+  min-height: 24px;
+  background: var(--wb-panel);
+  border: 1px solid var(--wb-border);
+  color: var(--wb-text);
+  font: 12px var(--wb-mono);
+  padding: 3px 6px;
+  outline: none;
+}
+
+.wb-inbox-field:focus {
+  border-color: var(--wb-borderActive);
+}
+
+.wb-inbox-keys {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border-top: 1px solid var(--wb-border);
+  color: var(--wb-textFaint);
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-inbox-keys b {
+  color: var(--wb-textDim2);
+  font-weight: normal;
+}
+
+.wb-inbox-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 7px;
+  cursor: col-resize;
+}
+
+/* A prompt's card (the console's) inside an inbox card: no frame of its own. */
+.wb-inbox .wb-chc {
+  max-height: none;
+  padding: 0;
+  border-top: none;
+  background: transparent;
+}
+
+.wb-inbox .wb-chc:focus {
+  box-shadow: -13px 0 0 -10px var(--wb-needs);
+}
+
+.wb-inbox-strip {
+  flex: 0 0 26px;
+  width: 26px;
+  margin-bottom: 14px;
+  background: var(--wb-panel);
+  border: 1px solid var(--wb-border);
+  color: var(--wb-textDim2);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  font: 10.5px var(--wb-mono);
+}
+
+.wb-inbox-strip-label {
+  writing-mode: vertical-rl;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}

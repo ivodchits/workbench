@@ -109,6 +109,9 @@ export interface Prefs {
   /** What next ▸ says to start the next step (efficiency plan N1). Absent = the
    *  default phrase. */
   nextPrompt: string;
+  /** The inbox column on the right (efficiency plan I2): its width and whether it
+   *  is folded to a strip. */
+  inboxPanel: { width: number; folded: boolean };
 }
 
 export interface AssistantDrawerPrefs {

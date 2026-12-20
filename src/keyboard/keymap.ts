@@ -69,6 +69,7 @@ export type CommandId =
   | "openOffice"
   | "openDayLog"
   | "toggleAutonomous"
+  | "toggleInbox"
   // git panel (G5) — handled by the most recently activated Git panel
   | "gitRefresh"
   | "gitFetch"
@@ -212,6 +213,10 @@ const RAW_BINDINGS: RawBinding[] = [
   { chord: "", command: "openOffice", scope: "global", title: "Open the office" },
   // The daily log's window (J2). `U` for "update": Ctrl+Shift+J is the notes'.
   { chord: "Ctrl+Shift+U", command: "openDayLog", scope: "global", title: "Open the daily log" },
+  // The inbox column (efficiency plan I2): open it and take the keyboard, or fold it
+  // when it has the keyboard already. Alt+Shift like autonomous mode's below:
+  // Ctrl+Shift+I is DevTools', and the free Ctrl+Shift letters are spoken for.
+  { chord: "Alt+Shift+I", command: "toggleInbox", scope: "global", title: "Inbox: open it, or fold it" },
   // Autonomous mode (AM1.2): enter it on the active project, or switch views. Unbound.
   { chord: "Alt+Shift+A", command: "toggleAutonomous", scope: "global", title: "Autonomous mode: switch between the sessions and the control room" },
   // Attention navigation (wired to the status engine in Phase 2). Modifiers must

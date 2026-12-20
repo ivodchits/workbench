@@ -11,6 +11,7 @@ import AssistantDrawer from "./panels/Assistant/Drawer";
 import DuckButton from "./panels/Assistant/DuckButton";
 import { initAssistant } from "./assistant";
 import RemoteMirror from "./panels/RemoteMirror";
+import Inbox from "./panels/Inbox";
 import Workspace from "./panels/Workspace";
 import BackgroundConsoles from "./panels/BackgroundConsoles";
 import AutonomousView from "./panels/Autonomous/AutonomousView";
@@ -310,6 +311,9 @@ function App() {
             </div>
           )}
         </div>
+        {/* What waits on you (efficiency plan I2): beside the dock, whatever the
+            project, and never over it. */}
+        <Inbox />
       </div>
       {/* Duck's workers start here, off screen, while their project isn't shown. */}
       <BackgroundConsoles />

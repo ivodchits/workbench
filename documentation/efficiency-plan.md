@@ -593,7 +593,18 @@ T6 (localization first; the rest as T3 and T4 land)
   orders it), which can't be dismissed or put off. Each machine's rows ride its snapshot (`inbox`);
   `state/useInbox.ts` merges the fleet's (`useInbox`), and `dismissItem`/`laterItem` send the remote
   action `inbox` to the session's machine. No UI yet: I2's panel is the live check.)
-- [ ] I2 The panel
+- [x] I2 The panel (2026-12-20: `panels/Inbox.tsx`, right of the dock in `App.tsx`; width and fold in
+  prefs (`inboxPanel`, `state/inboxPanel.ts`), folds by itself under 1100 px, never takes the dock's last
+  520 px. Key Alt+Shift+I (palette "Inbox: open it, or fold it"): opens and takes the keyboard, folds when
+  it has it; Ctrl+Shift+I is DevTools' and the free Ctrl+Shift letters are taken. A prompt is answered on
+  `ChoiceCard` / `RemoteChoiceCard` with `inList` (no focus grab, Esc leaves instead of denying; the remote
+  card gained digit keys); with no known prompt the card shows the ask and "answer in terminal". Done
+  cards: the reply's start (280 chars) with the rest folded, the media strip and viewer (this machine's or
+  the fleet's), "files changed ▸ diff" (this machine only), a reply field (↵ sends `prompt` through
+  `remoteActions` or to the session's machine) that is also next ▸'s note. A run's row opens its control
+  room (another machine's says where it is). Keys in `panels/inboxView.ts`. Seen in the dev app: the column
+  beside the dock, empty. Live test owed: a question, a permission and three finished turns in two projects
+  dealt with from the panel by keyboard.)
 - [ ] S1 The subscription route for every API call
 - [ ] I3 Plain-language summaries
 - [ ] I4 The inbox on the phone
