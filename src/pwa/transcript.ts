@@ -21,6 +21,7 @@ import { fixNames } from "../assistant/voiceNames";
 import type { RemoteInstance } from "../remote/protocol";
 import { createFeed, type Feed } from "../transcript/feed";
 import { createRenderer, markListening, type TranscriptRenderer } from "../transcript/render";
+import { withPick } from "../transcript/compare";
 import { attachMediaViewer } from "../transcript/media";
 import { phoneActions, phoneMedia } from "./media";
 import { listenPrefix, listenRequest, listeningTo } from "../assistant/listen";
@@ -541,7 +542,16 @@ export function initTranscript(link: (text: string) => void, terminal: () => voi
   switchToTerminal = terminal;
   const s = scroller();
   // A picture's thumbnail opens the viewer over the transcript (improvement plan S1).
-  attachMediaViewer(s, $("tx-view"), phoneActions());
+  // A pick from the compare view (M1) lands in the composer, not sent.
+  attachMediaViewer(s, $("tx-view"), {
+    ...phoneActions(),
+    pick: (said) => {
+      const text = $<HTMLTextAreaElement>("tx-text");
+      text.value = withPick(text.value, said);
+      if (current) drafts.set(current, text.value);
+      fitComposer();
+    },
+  });
   s.addEventListener(
     "scroll",
     () => {

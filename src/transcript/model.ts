@@ -83,8 +83,10 @@ export interface ToolItem extends ItemBase {
   /** Pictures in the result (a browser screenshot, `Read` on an image), step S1. */
   images: TxImage[];
   /** `show_media` (S2): the ids of the files it showed, read from its result's
-   *  `media:` line, and its caption. Null for any other tool, or before it answered. */
-  shown: { ids: string[]; caption: string | null } | null;
+   *  `media:` line, and its caption; `variants` (M1), a short name per file when the
+   *  call offered them as a set to compare. Null for any other tool, or before it
+   *  answered. */
+  shown: { ids: string[]; caption: string | null; variants: string[] | null } | null;
   /** Bash: what the command printed. */
   stdout: string | null;
   stderr: string | null;
@@ -256,7 +258,14 @@ function shownBy(item: ToolItem): ToolItem["shown"] {
   const line = MEDIA_LINE.exec(item.resultText);
   if (!line) return null;
   const caption = typeof item.input.caption === "string" && item.input.caption.trim() ? item.input.caption.trim() : null;
-  return { ids: line[1].trim().split(/\s+/), caption };
+  const ids = line[1].trim().split(/\s+/);
+  const named = Array.isArray(item.input.variants) ? item.input.variants : null;
+  // One name per file, or it isn't a set (the tool refuses a mismatch anyway).
+  const variants =
+    named && named.length === ids.length && named.every((v) => typeof v === "string")
+      ? named.map((v: string) => v.trim())
+      : null;
+  return { ids, caption, variants };
 }
 
 /** A `tool_result` block's pictures. */

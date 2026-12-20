@@ -61,14 +61,14 @@ export const screenshotLines = [
 ];
 
 /** A `show_media` call (S2) and its answer, ending with the `media:` line. */
-export function showMediaLines(result: string, isError = false): string[] {
+export function showMediaLines(result: string, isError = false, input: Record<string, unknown> = {}): string[] {
   return [
     JSON.stringify({
       type: "assistant",
       uuid: "sm-a",
       message: {
         role: "assistant",
-        content: [{ type: "tool_use", id: "toolu_show", name: "mcp__workbench__show_media", input: { paths: ["C:/out/chart.png", "clip.mp4"], caption: " the chart " } }],
+        content: [{ type: "tool_use", id: "toolu_show", name: "mcp__workbench__show_media", input: { paths: ["C:/out/chart.png", "clip.mp4"], caption: " the chart ", ...input } }],
       },
     }),
     JSON.stringify({

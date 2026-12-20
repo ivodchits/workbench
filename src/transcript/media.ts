@@ -8,6 +8,11 @@
 // `show_media` (S2) are loaded by id from where the host serves them, so a thumbnail
 // never names a path.
 
+import { COMPARE_MIN, comparable, letter, openCompare, openComparePicker } from "./compare";
+import { button, el, hostViewers, type MediaViewer } from "./viewerKit";
+
+export type { MediaViewer } from "./viewerKit";
+
 export type MediaKind = "image" | "video" | "audio" | "file";
 
 export interface MediaRef {
@@ -34,6 +39,8 @@ export interface MediaRef {
   full?: () => Promise<string>;
   /** It didn't load (the link, the machine): the strip offers to try again. */
   failed?: boolean;
+  /** Its short name in a set offered to compare (M1: `show_media`'s `variants`). */
+  variant?: string;
 }
 
 /** Pictures up to 20 MB and video or sound up to 50 MB are fetched from another
@@ -71,17 +78,13 @@ export interface ViewerActions {
   reveal?(ref: MediaRef): void;
   /** Move it into a panel of its own. */
   popOut?(ref: MediaRef): void;
+  /** Put a pick from the compare view ("I pick B (glow 1.5)") in the composer. */
+  pick?(text: string): void;
 }
 
 const THUMB = "wb-tx-thumb";
+const COMPARE = "wb-tx-compare";
 const refOf = new WeakMap<Element, MediaRef>();
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
 
 /** "12 KB", "1.2 GB". */
 export function sizeWords(bytes: number): string {
@@ -107,7 +110,8 @@ function cardLines(ref: MediaRef): HTMLElement[] {
   ];
 }
 
-function thumb(ref: MediaRef): HTMLElement {
+/** `at`: its place in a set of variants, for its letter. */
+function thumb(ref: MediaRef, at = 0): HTMLElement {
   // A sound's thumbnail holds a player, which can't sit inside a button.
   const node = ref.kind === "audio" && !ref.gone ? el("div", THUMB) : el("button", THUMB);
   if (node instanceof HTMLButtonElement) node.type = "button";
@@ -115,8 +119,10 @@ function thumb(ref: MediaRef): HTMLElement {
     node.tabIndex = 0;
     node.setAttribute("role", "button");
   }
-  node.title = ref.note ? `${ref.label} (${ref.note})` : ref.label;
+  const name = ref.variant ? `${letter(at)} · ${ref.variant}` : null;
+  node.title = [name, ref.label, ref.note && `(${ref.note})`].filter(Boolean).join(" · ");
   refOf.set(node, ref);
+  if (name) node.classList.add("wb-tx-thumb-variant");
   if (ref.gone || ref.kind === "file") {
     node.classList.add("wb-tx-thumb-file");
     if (ref.gone) node.classList.add("wb-tx-thumb-gone");
@@ -144,18 +150,35 @@ function thumb(ref: MediaRef): HTMLElement {
     audio.src = ref.src;
     node.append(el("span", "wb-tx-file-name", `♪ ${ref.label}`), audio);
   }
+  if (name) node.append(el("span", "wb-tx-variant", name));
   return node;
 }
 
+/** Under a strip: "compare A–C" for a set of variants, and the caption. */
+function stripFoot(strip: HTMLElement, caption: string | null | undefined, compare: number): void {
+  if (compare < COMPARE_MIN && !caption) return;
+  const foot = el("div", "wb-tx-media-caption");
+  if (compare >= COMPARE_MIN) {
+    const b = el("button", `wb-media-btn ${COMPARE}`, compare === 2 ? "compare A/B" : `compare A–${letter(Math.min(compare, 4) - 1)}`);
+    b.type = "button";
+    b.title = "side by side, in step";
+    if (caption) b.dataset.title = caption;
+    foot.append(b);
+  }
+  if (caption) foot.append(el("span", "", caption));
+  strip.append(foot);
+}
+
 /** A row of thumbnails, scrolling sideways, with the caption; a click on one opens
- *  the viewer once the host has `attachMediaViewer`. */
-export function mediaStrip(refs: readonly MediaRef[], caption?: string | null): HTMLElement {
+ *  the viewer once the host has `attachMediaViewer`. `compare`: they're a set of
+ *  variants, offered side by side. */
+export function mediaStrip(refs: readonly MediaRef[], caption?: string | null, compare = false): HTMLElement {
   const strip = el("div", "wb-tx-media");
   const row = el("div", "wb-tx-media-row");
-  row.append(...refs.map(thumb));
+  row.append(...refs.map((ref, i) => thumb(ref, i)));
   keepFocus(row);
   strip.append(row);
-  if (caption) strip.append(el("div", "wb-tx-media-caption", caption));
+  stripFoot(strip, caption, compare ? refs.filter(comparable).length : 0);
   return strip;
 }
 
@@ -198,13 +221,13 @@ function failedThumb(ref: MediaRef, retry: () => void): HTMLElement {
 /** A strip of `count` files, each loaded by `load(i)` on its own: a spinner in its
  *  place (sized like a thumbnail, so nothing moves) until it comes, then the
  *  thumbnail; one that fails offers to try again. The others don't wait for it. */
-export function loadingStrip(count: number, load: (i: number) => Promise<MediaRef>, caption?: string | null): HTMLElement {
+export function loadingStrip(count: number, load: (i: number) => Promise<MediaRef>, caption?: string | null, compare = false): HTMLElement {
   const node = el("div", "wb-tx-media");
   const row = el("div", "wb-tx-media-row");
   const start = (i: number, slot: HTMLElement) => {
     const settle = (ref: MediaRef) => {
       if (!row.contains(slot)) return;
-      const next = ref.failed ? failedThumb(ref, () => retry(i, next)) : thumb(ref);
+      const next = ref.failed ? failedThumb(ref, () => retry(i, next)) : thumb(ref, i);
       slot.replaceWith(next);
     };
     load(i).then(settle, (e: unknown) =>
@@ -223,7 +246,7 @@ export function loadingStrip(count: number, load: (i: number) => Promise<MediaRe
   }
   keepFocus(row);
   node.append(row);
-  if (caption) node.append(el("div", "wb-tx-media-caption", caption));
+  stripFoot(node, caption, compare ? count : 0);
   return node;
 }
 
@@ -233,32 +256,13 @@ function refsIn(scope: HTMLElement): { refs: MediaRef[]; thumbs: Element[] } {
   return { refs: thumbs.map((t) => refOf.get(t)!), thumbs };
 }
 
-export interface MediaViewer {
-  close(): void;
-  /** Which item it shows, by position in its list. */
-  readonly index: number;
-}
-
 const MIN_SCALE = 0.05;
 const MAX_SCALE = 20;
-
-const open = new WeakMap<HTMLElement, MediaViewer>();
 
 /** Whether "show in folder" has something to show: a registered file, the file a
  *  picture was read from, or a picture's own data. */
 function revealable(ref: MediaRef): boolean {
   return !ref.gone && (!!ref.id || !!ref.path || ref.src.startsWith("data:"));
-}
-
-function button(label: string, title: string, onClick: () => void): HTMLButtonElement {
-  const b = el("button", "wb-media-btn", label);
-  b.type = "button";
-  b.title = title;
-  b.addEventListener("click", (e) => {
-    e.stopPropagation();
-    onClick();
-  });
-  return b;
 }
 
 /**
@@ -275,7 +279,7 @@ export function openMediaViewer(
 ): MediaViewer {
   // Its own copy: "fetch anyway" puts the fetched item in its place.
   const list = [...items];
-  open.get(host)?.close();
+  hostViewers.get(host)?.close();
   const back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
   const root = el("div", "wb-media-viewer");
@@ -294,6 +298,13 @@ export function openMediaViewer(
   }) : null;
   const reveal = actions.reveal;
   const revealButton = reveal ? button("show in folder", "show it in its folder", () => reveal(list[at])) : null;
+  const compareButton =
+    list.filter(comparable).length >= COMPARE_MIN
+      ? button("compare", "pick two to four to see side by side", () => {
+          const was = at;
+          openComparePicker(host, list, was, actions, () => openMediaViewer(host, list, was, actions));
+        })
+      : null;
 
   let at = Math.max(0, Math.min(index, list.length - 1));
   let img: HTMLImageElement | null = null;
@@ -362,7 +373,7 @@ export function openMediaViewer(
                 if (!now) return;
                 list[was] = now;
                 // Still on it, and still open: show it as it is now.
-                if (at === was && open.get(host) === viewer) show(was);
+                if (at === was && hostViewers.get(host) === viewer) show(was);
               },
               () => {},
             );
@@ -446,6 +457,7 @@ export function openMediaViewer(
     ...(many ? [button("›", "next (→)", () => show(at + 1))] : []),
     label,
     zoomButtons,
+    ...(compareButton ? [compareButton] : []),
     ...(revealButton ? [revealButton] : []),
     ...(popButton ? [popButton] : []),
     button("✕", "close (Esc)", () => viewer.close()),
@@ -527,8 +539,8 @@ export function openMediaViewer(
 
   const viewer: MediaViewer = {
     close() {
-      if (open.get(host) !== viewer) return;
-      open.delete(host);
+      if (hostViewers.get(host) !== viewer) return;
+      hostViewers.delete(host);
       resized?.disconnect();
       for (const m of stage.querySelectorAll("video, audio")) (m as HTMLMediaElement).pause();
       root.remove();
@@ -538,7 +550,7 @@ export function openMediaViewer(
       return at;
     },
   };
-  open.set(host, viewer);
+  hostViewers.set(host, viewer);
   host.append(root);
   show(at);
   root.focus({ preventScroll: true });
@@ -560,6 +572,15 @@ export function attachMediaViewer(scope: HTMLElement, host: HTMLElement, actions
   const onClick = (e: MouseEvent) => {
     // A sound's own player plays it where it is.
     if (e.target instanceof Element && e.target.closest("audio")) return;
+    // A set of variants' "compare": its strip's files, side by side.
+    const compare = e.target instanceof Element ? e.target.closest<HTMLElement>(`.${COMPARE}`) : null;
+    const strip = compare?.closest<HTMLElement>(".wb-tx-media");
+    if (compare && strip && scope.contains(strip)) {
+      e.preventDefault();
+      e.stopPropagation();
+      openCompare(host, refsIn(strip).refs, actions, { title: compare.dataset.title });
+      return;
+    }
     openAt(e, e.target);
   };
   const onKey = (e: KeyboardEvent) => {
@@ -571,6 +592,6 @@ export function attachMediaViewer(scope: HTMLElement, host: HTMLElement, actions
   return () => {
     scope.removeEventListener("click", onClick);
     scope.removeEventListener("keydown", onKey);
-    open.get(host)?.close();
+    hostViewers.get(host)?.close();
   };
 }

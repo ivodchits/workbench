@@ -33,7 +33,7 @@ import { notePlans } from "../state/plans";
 import { openPlan } from "./openPlan";
 import { createRenderer, markListening } from "../transcript/render";
 import { attachMediaViewer } from "../transcript/media";
-import { desktopActions, desktopMedia, markMediaSeen, useMediaCounts } from "../state/media";
+import { desktopActions, desktopMedia, markMediaSeen, pickInto, useMediaCounts } from "../state/media";
 import { listenPrefix, listenRequest, listeningTo } from "../assistant/listen";
 import { listenToMessage, useDuckState } from "./Assistant/duckState";
 import ReaderBar from "./Assistant/ReaderBar";
@@ -282,7 +282,7 @@ function TranscriptView({ instanceId, live, onShowTerminal, fleet }: TranscriptV
   // A picture's thumbnail opens the viewer over this panel (improvement plan S1).
   useEffect(() => {
     if (!scrollRef.current || !rootRef.current) return;
-    const actions = fleetMachine ? fleetActions(fleetMachine, machineName) : desktopActions(instanceId);
+    const actions = fleetMachine ? { ...fleetActions(fleetMachine, machineName), pick: pickInto(instanceId) } : desktopActions(instanceId);
     return attachMediaViewer(scrollRef.current, rootRef.current, actions);
   }, [instanceId, fleetMachine, machineName]);
 

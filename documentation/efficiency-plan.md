@@ -705,8 +705,19 @@ T6 (localization first; the rest as T3 and T4 land)
   and what's left out; remove, bring back, 30-day expiry; the junction case (Rust); the dialog (jsdom). Checked on a mirror clone of
   Neon: 72 merged agent branches (one out in a worktree with a `node_modules` junction) went in one action in about 9 s, one came
   back, and the main `node_modules` was whole. Live test owed: the dialog in the real app on Neon itself.)
+- [x] M1 Compare (done before G1 at your word; `transcript/compare.ts`, sharing `viewerKit.ts` with the viewer. Up to 4
+  pictures, clips or sounds side by side over the panel the viewer opens over. Pictures share one zoom and pan (each fits its pane;
+  wheel, drag, fit / − / +). Clips share one clock: play/pause (Space), seek, speed 0.25–2×, loop on. The longest clip sets the length,
+  a shorter one holds its last frame, and all start again together. Videos are muted, sounds aren't. With two, "A/B" shows one in
+  place: hold Space or "hold for B". "pick B" puts "I pick B (name)" in the composer, not sent: desktop transcript (fleet too) and
+  tray via `pickInto`, office panel and phone via `withPick`. `show_media` gained `variants` (one short name per path, else it
+  refuses); the result adds "Shown side by side to compare as A (…), B (…)". The prompt line says to use it. One call is one set and
+  its caption names it, so no separate `group`. The strip shows "A · name" on each thumbnail and "compare A–C". Without variants,
+  the viewer's "compare" opens a picker (tick 2–4, the shown one starts ticked; back keeps the ticks). Tests: the clock, shared zoom,
+  picks, A/B, the picker, the strip (jsdom); variants parsing and mismatch (Rust). Checked in headless Edge in real time: clips of
+  1, 2 and 3 s, the 1 s holding at 0.95 while the others run, and all at 0.3 after wrapping; a pick handed over "I pick B (2 s)".
+  Live test owed: an agent's `show_media` with variants in the real app, and a pick into the desktop composer.)
 - [ ] G1 Churn guard
-- [ ] M1 Compare
 - [ ] M2 Notes on a frame
 - [ ] T1 Spike: what can be driven
 - [ ] T2 Project cards in Workbench

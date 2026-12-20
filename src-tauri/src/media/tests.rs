@@ -33,6 +33,7 @@ fn showing_registers_every_file_and_names_them_in_the_result() {
         "inst-1",
         &["chart.png".into(), dir.join("notes.pdf").to_string_lossy().into_owned()],
         Some("  the chart  "),
+        &[],
         Some(&dir),
     )
     .unwrap();
@@ -62,12 +63,32 @@ fn a_missing_file_is_an_error_and_nothing_is_registered() {
     let dir = temp_dir("missing");
     std::fs::write(dir.join("ok.png"), b"x").unwrap();
     let c = conn();
-    let err = show(&c, "i", &["ok.png".into(), "nope.png".into()], None, Some(&dir)).unwrap_err();
+    let err = show(&c, "i", &["ok.png".into(), "nope.png".into()], None, &[], Some(&dir)).unwrap_err();
     assert!(err.contains("nope.png (not found)"), "{err}");
     assert!(list(&c, "i").is_empty());
     // A relative path with no working dir to resolve it against.
-    assert!(show(&c, "i", &["ok.png".into()], None, None).unwrap_err().contains("not an absolute path"));
-    assert!(show(&c, "i", &[], None, None).is_err());
+    assert!(show(&c, "i", &["ok.png".into()], None, &[], None).unwrap_err().contains("not an absolute path"));
+    assert!(show(&c, "i", &[], None, &[], None).is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn variants_are_named_by_letter_and_must_match_the_paths() {
+    let dir = temp_dir("variants");
+    for name in ["a.png", "b.png", "c.png"] {
+        std::fs::write(dir.join(name), b"x").unwrap();
+    }
+    let c = conn();
+    let paths: Vec<String> = vec!["a.png".into(), "b.png".into(), "c.png".into()];
+    let names: Vec<String> = vec!["glow 1.0".into(), "glow 1.5".into(), "glow 2.0".into()];
+    let (text, ids) = show(&c, "v", &paths, None, &names, Some(&dir)).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[1], "Shown side by side to compare as A (glow 1.0), B (glow 1.5), C (glow 2.0).");
+    assert_eq!(lines[2], format!("media: {}", ids.join(" ")));
+
+    let err = show(&c, "w", &paths, None, &names[..2], Some(&dir)).unwrap_err();
+    assert!(err.contains("one variant name per path: 3 paths, 2 names"), "{err}");
+    assert!(list(&c, "w").is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -102,9 +123,18 @@ fn the_server_answers_the_handshake_and_lists_show_media() {
     assert_eq!(init["protocolVersion"], "2025-11-25");
     assert_eq!(answer("tools/list", &Value::Null).unwrap()["tools"][0]["name"], "show_media");
     assert!(answer("resources/list", &Value::Null).is_err());
-    let (paths, caption) =
+    let asked =
         arguments(&json!({ "name": "show_media", "arguments": { "paths": ["a.png"], "caption": "c" } })).unwrap();
-    assert_eq!((paths, caption.as_deref()), (vec!["a.png".to_string()], Some("c")));
+    assert_eq!(
+        asked,
+        Asked { paths: vec!["a.png".to_string()], caption: Some("c".to_string()), variants: Vec::new() }
+    );
+    let asked = arguments(
+        &json!({ "name": "show_media", "arguments": { "paths": ["a.png", "b.png"], "variants": [" soft ", "hard"] } }),
+    )
+    .unwrap();
+    assert_eq!(asked.variants, vec!["soft".to_string(), "hard".to_string()]);
+    assert!(tool()["inputSchema"]["properties"]["variants"].is_object());
     assert!(arguments(&json!({ "name": "other" })).is_err());
 }
 

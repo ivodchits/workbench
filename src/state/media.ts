@@ -8,6 +8,7 @@ import { useSyncExternalStore } from "react";
 import { mediaInfo, mediaList, mediaUrl, onMediaShown, type MediaInfo } from "../ipc/media";
 import { openPath, revealPath, saveShownPicture } from "../ipc/os";
 import { openPanelBeside } from "./dock";
+import { focusComposer, insertIntoDraft } from "./composer";
 import type { MediaRef, ViewerActions } from "../transcript/media";
 import type { MediaSource } from "../transcript/render";
 import { flash } from "../util/flash";
@@ -79,9 +80,18 @@ function fail(what: string) {
   return (e: unknown) => flash(`couldn't ${what}: ${e instanceof Error ? e.message : String(e)}`);
 }
 
+/** A pick from the compare view (M1) into session `instanceId`'s draft, not sent. */
+export function pickInto(instanceId: string): (text: string) => void {
+  return (text) => {
+    insertIntoDraft(instanceId, text);
+    focusComposer(instanceId);
+  };
+}
+
 /** What the viewer offers for session `instanceId`'s files. */
 export function desktopActions(instanceId: string): ViewerActions {
   return {
+    pick: pickInto(instanceId),
     open: (ref) => void pathOf(ref).then((p) => (p ? openPath(p) : undefined)).catch(fail("open it")),
     reveal: (ref) => void reveal(ref).catch(fail("show it")),
     popOut: (ref) => ref.id && openMediaPanel(instanceId, ref.id, ref.label),

@@ -260,7 +260,15 @@ describe("delivery", () => {
 describe("files shown with show_media (S2)", () => {
   it("reads the ids from the result's media line, and the caption", () => {
     const [tool] = tools(fold(showMediaLines("Shown in the session: chart.png (picture, 2 KB), clip.mp4 (video, 1 MB).\nmedia: 0a1b 2c3d")));
-    expect(tool.shown).toEqual({ ids: ["0a1b", "2c3d"], caption: "the chart" });
+    expect(tool.shown).toEqual({ ids: ["0a1b", "2c3d"], caption: "the chart", variants: null });
+  });
+
+  it("reads the variants when there is one per file (M1)", () => {
+    const result = "Shown in the session: a.png, b.png.\nShown side by side to compare as A (soft), B (hard).\nmedia: 0a1b 2c3d";
+    const [tool] = tools(fold(showMediaLines(result, false, { variants: [" soft", "hard "] })));
+    expect(tool.shown?.variants).toEqual(["soft", "hard"]);
+    const [odd] = tools(fold(showMediaLines(result, false, { variants: ["only one"] })));
+    expect(odd.shown?.variants).toBeNull();
   });
 
   it("has nothing for an error, or a result without the line", () => {

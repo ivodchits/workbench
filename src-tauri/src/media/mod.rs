@@ -45,11 +45,14 @@ pub const SERVER_NAME: &str = "workbench";
 /// The tool as Claude Code names it.
 pub const TOOL_NAME: &str = "mcp__workbench__show_media";
 /// Told to every session Workbench starts, after Claude Code's own prompt.
-pub const PROMPT_LINE: &str = "To show the user a picture, video or sound file (a chart, a screenshot, a render, a recording), call the show_media tool: it shows the file in this session. Don't open media files in other apps (start, Invoke-Item, explorer, open).";
+pub const PROMPT_LINE: &str = "To show the user a picture, video or sound file (a chart, a screenshot, a render, a recording), call the show_media tool: it shows the file in this session. To offer variants to choose between, show them in one call with a short name for each in `variants`. Don't open media files in other apps (start, Invoke-Item, explorer, open).";
 /// The event the webview hears when a session showed something.
 pub const SHOWN_EVENT: &str = "media-shown";
 /// At most this many files in one call.
 const MAX_PATHS: usize = 50;
+/// The letters variants are known by, in order (the compare view takes at most 4,
+/// but a longer set still gets its letters).
+const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 /// The setting for refusing commands that open media in other apps ("0" = off).
 pub const REFUSE_KEY: &str = "media_refuse_open";
 
@@ -310,14 +313,27 @@ fn strip_verbatim(path: PathBuf) -> PathBuf {
     }
 }
 
+/// "Shown side by side to compare as A (glow 1.0), B (glow 1.5).": how the user's
+/// pick ("I pick B (glow 1.5)") reads back.
+fn variants_line(variants: &[String]) -> String {
+    let named: Vec<String> = variants
+        .iter()
+        .zip(LETTERS.chars().cycle())
+        .map(|(v, letter)| format!("{letter} ({v})"))
+        .collect();
+    format!("Shown side by side to compare as {}.", named.join(", "))
+}
+
 /// Register `paths` for `instance_id` and say what was shown: the tool result's
-/// text, with the `media:` line, and the new ids. A missing file is an error, and
-/// then nothing is registered.
+/// text, with the `media:` line, and the new ids. `variants` (empty, or one short
+/// name per path) makes them a set to compare. A missing file is an error, and then
+/// nothing is registered.
 pub fn show(
     conn: &Connection,
     instance_id: &str,
     paths: &[String],
     caption: Option<&str>,
+    variants: &[String],
     cwd: Option<&Path>,
 ) -> Result<(String, Vec<String>), String> {
     if paths.is_empty() {
@@ -325,6 +341,13 @@ pub fn show(
     }
     if paths.len() > MAX_PATHS {
         return Err(format!("At most {MAX_PATHS} files in one call."));
+    }
+    if !variants.is_empty() && variants.len() != paths.len() {
+        return Err(format!(
+            "Nothing was shown. Give one variant name per path: {} paths, {} names.",
+            paths.len(),
+            variants.len()
+        ));
     }
     let files = check(paths, cwd)?;
     let caption = caption.map(str::trim).filter(|c| !c.is_empty());
@@ -353,7 +376,8 @@ pub fn show(
         said.push(format!("{name} ({}, {}{note})", f.kind.word(), size_words(f.size)));
         ids.push(id);
     }
-    let text = format!("Shown in the session: {}.\nmedia: {}", said.join(", "), ids.join(" "));
+    let compare = if variants.is_empty() { String::new() } else { format!("\n{}", variants_line(variants)) };
+    let text = format!("Shown in the session: {}.{compare}\nmedia: {}", said.join(", "), ids.join(" "));
     Ok((text, ids))
 }
 
@@ -454,7 +478,12 @@ pub fn tool() -> Value {
                     "minItems": 1,
                     "description": "The files to show, absolute or relative to your working directory, in the order to show them."
                 },
-                "caption": { "type": "string", "description": "A short line said under them." }
+                "caption": { "type": "string", "description": "A short line said under them." },
+                "variants": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Variants to choose between (2 to 4 read best): a short name for each file, in the same order as paths, such as \"glow 1.5\". The user compares them side by side as A, B, C… and their pick comes back as \"I pick B (glow 1.5)\"."
+                }
             },
             "required": ["paths"]
         }
@@ -537,23 +566,38 @@ fn answer(method: &str, params: &Value) -> Result<Value, (i64, String)> {
     }
 }
 
-/// The paths and caption a `show_media` call asked for.
-fn arguments(params: &Value) -> Result<(Vec<String>, Option<String>), String> {
+/// What a `show_media` call asked for.
+#[derive(Debug, PartialEq)]
+struct Asked {
+    paths: Vec<String>,
+    caption: Option<String>,
+    /// Empty, or a short name per path: a set to compare.
+    variants: Vec<String>,
+}
+
+/// A list of strings, or a single one given as a string.
+fn strings(v: &Value) -> Vec<String> {
+    match v {
+        Value::Array(a) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        Value::String(s) => vec![s.clone()],
+        _ => Vec::new(),
+    }
+}
+
+fn arguments(params: &Value) -> Result<Asked, String> {
     if params.get("name").and_then(Value::as_str) != Some("show_media") {
         return Err("The only tool here is show_media.".into());
     }
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-    let paths: Vec<String> = match &args["paths"] {
-        Value::Array(a) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
-        // A single path given as a string.
-        Value::String(s) => vec![s.clone()],
-        _ => Vec::new(),
-    };
-    Ok((paths, args.get("caption").and_then(Value::as_str).map(str::to_string)))
+    Ok(Asked {
+        paths: strings(&args["paths"]),
+        caption: args.get("caption").and_then(Value::as_str).map(str::to_string),
+        variants: strings(&args["variants"]).iter().map(|v| v.trim().to_string()).collect(),
+    })
 }
 
 fn call(app: &AppHandle, instance_id: &str, params: &Value) -> Value {
-    let (paths, caption) = match arguments(params) {
+    let Asked { paths, caption, variants } = match arguments(params) {
         Ok(a) => a,
         Err(e) => return tool_result(e, true),
     };
@@ -567,7 +611,7 @@ fn call(app: &AppHandle, instance_id: &str, params: &Value) -> Value {
         .ok()
         .flatten()
         .map(PathBuf::from);
-    let shown = show(&conn, instance_id, &paths, caption.as_deref(), cwd.as_deref());
+    let shown = show(&conn, instance_id, &paths, caption.as_deref(), &variants, cwd.as_deref());
     drop(conn);
     match shown {
         Ok((text, ids)) => {

@@ -359,20 +359,22 @@ export interface MediaSource {
 }
 
 /** `show_media`'s strip: a spinner in each file's place until the source says
- *  what it is, each on its own, so the message never waits for its media. */
+ *  what it is, each on its own, so the message never waits for its media. A set of
+ *  variants (M1) has each one's name on its thumbnail, and "compare". */
 function shownStrip(shown: NonNullable<ToolItem["shown"]>, source: MediaSource | undefined): HTMLElement {
+  const named = (ref: MediaRef, i: number): MediaRef => (shown.variants ? { ...ref, variant: shown.variants[i] } : ref);
   if (!source) {
     const refs: MediaRef[] = shown.ids.map((id) => ({ kind: "file", src: "", label: "a file shown in the session", id, note: "not available here", gone: true }));
-    return mediaStrip(refs, shown.caption);
+    return mediaStrip(refs.map(named), shown.caption);
   }
   const load = (i: number): Promise<MediaRef> => {
     const id = shown.ids[i];
     return source.resolve([id]).then(
-      ([ref]) => ref ?? { kind: "file", src: "", label: "a shown file", id, note: "couldn't be read", gone: true },
+      ([ref]) => named(ref ?? { kind: "file", src: "", label: "a shown file", id, note: "couldn't be read", gone: true }, i),
       (): MediaRef => ({ kind: "file", src: "", label: "a shown file", id, note: "couldn't be read", failed: true }),
     );
   };
-  return loadingStrip(shown.ids.length, load, shown.caption);
+  return loadingStrip(shown.ids.length, load, shown.caption, shown.variants !== null);
 }
 
 /** A tool's card, with the pictures its result returned (step S1) or the files it
