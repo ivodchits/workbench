@@ -152,6 +152,7 @@ import type { Instance } from "../../ipc/registry";
 import { openProjectFile } from "../../state/editors";
 import { registerCommand } from "../../keyboard/bus";
 import Modal from "../InstanceManager/Modal";
+import CleanupDialog from "./CleanupDialog";
 import UnifiedDiff from "../Diff/UnifiedDiff";
 import BranchesTab from "./BranchesTab";
 import type { CommitRequest } from "./CommitBox";
@@ -244,6 +245,7 @@ interface GitCommandPort {
   unstageAll: () => void;
   /** Show the working tree and run a one-shot instruction there. */
   status: (kind: StatusCommand["kind"]) => void;
+  cleanup: () => void;
 }
 
 /** A repo-relative path made absolute. Forward slashes throughout (Windows-first
@@ -338,6 +340,8 @@ function GitBody({
   const [reloadKey, setReloadKey] = useState(0);
   // The tag dialog (G7): which commit is about to be tagged.
   const [tagging, setTagging] = useState<{ commit: Commit } | null>(null);
+  // G2: the cleanup list of old branches and worktrees.
+  const [cleaning, setCleaning] = useState(false);
   // G8: the network op in flight (its label), and whether the command scrollback
   // is open. `netOp` is what makes fetch/pull/push cancellable — everything else
   // is fast enough that `busy` disabling the buttons is the whole story.
@@ -814,6 +818,7 @@ function GitBody({
         else void run(() => gitUnstage(repoRoot, staged), undefined, undefined, ["status", "state"]);
       },
       status: inStatus,
+      cleanup: () => setCleaning(true),
     };
   });
 
@@ -842,6 +847,7 @@ function GitBody({
       on("gitCommitFocus", (p) => p.status("commit")),
       on("gitFilterFiles", (p) => p.status("filter")),
       on("gitToggleTree", (p) => p.status("tree")),
+      on("gitCleanup", (p) => p.cleanup()),
     ];
     return () => {
       for (const dispose of disposers) dispose();
@@ -981,6 +987,7 @@ function GitBody({
             branches={data.branches}
             actions={actions}
             onNewBranch={() => setCreating({ startPoint: null })}
+            onCleanup={() => setCleaning(true)}
           />
         ) : (
           <StatusTab
@@ -1257,6 +1264,15 @@ function GitBody({
           busy={busy}
           onClose={() => setRenaming(null)}
           onRename={(next) => void run(() => gitRenameBranch(repoRoot, renaming.name, next))}
+        />
+      )}
+
+      {cleaning && (
+        <CleanupDialog
+          repoRoot={repoRoot}
+          name={session.title}
+          onClose={() => setCleaning(false)}
+          onChanged={() => void load()}
         />
       )}
 

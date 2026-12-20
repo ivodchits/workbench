@@ -80,6 +80,7 @@ export type CommandId =
   | "gitCommitFocus"
   | "gitFilterFiles"
   | "gitToggleTree"
+  | "gitCleanup"
   // review panel (V2) — handled by the most recently activated review panel
   | "diffNextChange"
   | "diffPrevChange"
@@ -257,6 +258,7 @@ const RAW_BINDINGS: RawBinding[] = [
   { chord: "", command: "gitStageAll", scope: "global", title: "Git: stage every change" },
   { chord: "", command: "gitUnstageAll", scope: "global", title: "Git: unstage everything" },
   { chord: "", command: "gitToggleTree", scope: "global", title: "Git: toggle the folder tree" },
+  { chord: "", command: "gitCleanup", scope: "global", title: "Git: clean up old branches and worktrees" },
   // --- global: review panel (V2) --------------------------------------------
   // Walk a change set from the keyboard. Ctrl+Alt with arrows / PageUp / PageDown /
   // Enter: CodeMirror binds Alt+arrows (move line) and Shift+Alt+arrows (copy line),

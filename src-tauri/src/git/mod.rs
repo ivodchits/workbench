@@ -17,6 +17,7 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
+pub mod cleanup;
 pub(crate) mod run;
 mod watch;
 

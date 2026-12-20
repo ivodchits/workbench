@@ -1026,3 +1026,64 @@ export interface GitCommandRecord {
 export function gitCommandLog(repoRoot: string): Promise<GitCommandRecord[]> {
   return invoke("git_command_log", { repoRoot });
 }
+
+// --- repo cleanup (efficiency plan G2) ---------------------------------------
+
+/** A branch that could go: `merged` into the default branch (ticked), or `gone`
+ *  (its upstream was deleted: unticked, with the commits that would be lost). */
+export interface CleanupBranch {
+  name: string;
+  reason: "merged" | "gone";
+  ticked: boolean;
+  short: string;
+  subject: string;
+  date: number;
+  lost: string[];
+  lostCount: number;
+}
+
+/** A worktree that could go: `landed` (nothing the default branch hasn't),
+ *  `missing` (its folder is gone already) or `temp` (in a temp folder, with work). */
+export interface CleanupWorktree {
+  path: string;
+  branch: string | null;
+  reason: "landed" | "missing" | "temp";
+  ticked: boolean;
+  /** Its branch goes too: everything on it is merged. */
+  withBranch: boolean;
+  /** A detached HEAD's commits that would go with the folder. */
+  lost: string[];
+  lostCount: number;
+  /** Commits on its branch the default branch hasn't (they stay on the branch). */
+  unlanded: number;
+}
+
+export interface CleanupScan {
+  base: string;
+  branches: CleanupBranch[];
+  worktrees: CleanupWorktree[];
+  unpushed: { branch: string; ahead: number; upstream: string | null }[];
+  stashes: { reference: string; message: string; date: number }[];
+  /** Removed in the last 30 days, newest first. */
+  removed: { name: string; sha: string; at: number }[];
+}
+
+export interface CleanupDone {
+  done: string[];
+  failed: string[];
+}
+
+/** What could be cleaned up; `inUse` are folders sessions work in (left out). */
+export function gitCleanupScan(repoRoot: string, inUse: string[]): Promise<CleanupScan> {
+  return invoke("git_cleanup_scan", { repoRoot, inUse });
+}
+
+/** Remove what's named, if a fresh scan still offers it. */
+export function gitCleanupApply(repoRoot: string, inUse: string[], branches: string[], worktrees: string[]): Promise<CleanupDone> {
+  return invoke("git_cleanup_apply", { repoRoot, inUse, branches, worktrees });
+}
+
+/** Bring back a branch removed in the last 30 days. */
+export function gitCleanupRestore(repoRoot: string, name: string): Promise<string> {
+  return invoke("git_cleanup_restore", { repoRoot, name });
+}

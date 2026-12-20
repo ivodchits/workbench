@@ -690,7 +690,21 @@ T6 (localization first; the rest as T3 and T4 land)
   shortcut's one-tap wake, and a failed wake's reason. Live test owed: from the phone off the home network, with the laptop or
   server on, the desktop wakes from sleep and the push arrives; F4.1's soft-off (S5) check (BIOS Wake on LAN on, ErP/deep sleep off,
   wired Ethernet, maybe Windows' Fast Startup off); the tile in a new APK build.)
-- [ ] G2 Repo cleanup
+- [x] G2 Repo cleanup (`git/cleanup.rs`: `git_cleanup_scan` / `_apply` / `_restore`; `panels/Git/CleanupDialog.tsx` with its pure
+  half in `cleanup.ts`. Opened by "clean up…" on the branches tab's local heading, or the palette's "Git: clean up old branches and
+  worktrees". Rows with reasons: branches merged into the default branch (origin/HEAD, else main, master, or what's out) and worktrees
+  with nothing unlanded (their branch goes too when merged) or whose folder is gone start ticked. Branches whose upstream is gone
+  don't, and show the commits only they have (not on the default branch or any remote, 10 listed). Worktrees in a temp folder with
+  work on them don't either; a branch's commits stay on it, and a detached HEAD's are listed as lost. For information: unpushed
+  branches and stashes by age. Never offered: a folder any session on the rail works in, a run's slot (`<project>-slot-<n>`: the run
+  clears those, AM6.5), uncommitted files or a rebase there, a locked worktree, a branch out in a worktree that stays, the current
+  and the default branch. Apply re-scans and acts only on what's still offered. Worktrees go first through `delete_tree`, which
+  unlinks a `node_modules` junction rather than entering it. A removed branch is kept 30 days: `workbench-removed.json` in the git
+  folder plus `refs/workbench/removed/<name>` so gc can't drop the commits; "bring back" recreates it. Across projects: the dialog's
+  "other projects" lists one line per local repo with something to clean or push, and opens it in place. Tests: reasons, ticks
+  and what's left out; remove, bring back, 30-day expiry; the junction case (Rust); the dialog (jsdom). Checked on a mirror clone of
+  Neon: 72 merged agent branches (one out in a worktree with a `node_modules` junction) went in one action in about 9 s, one came
+  back, and the main `node_modules` was whole. Live test owed: the dialog in the real app on Neon itself.)
 - [ ] G1 Churn guard
 - [ ] M1 Compare
 - [ ] M2 Notes on a frame

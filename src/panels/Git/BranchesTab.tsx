@@ -33,10 +33,13 @@ export default function BranchesTab({
   branches,
   actions,
   onNewBranch,
+  onCleanup,
 }: {
   branches: Branches;
   actions: BranchActions;
   onNewBranch: () => void;
+  /** Open the cleanup list (G2). */
+  onCleanup: () => void;
 }) {
   const { anchor, openMenu, closeMenu } = useContextMenu();
   const [filter, setFilter] = useState("");
@@ -119,6 +122,9 @@ export default function BranchesTab({
           local <span style={{ color: "var(--wb-textFaint)" }}>{local.length}</span>
           <button onClick={onNewBranch} disabled={actions.busy} style={miniActionStyle}>
             + new branch
+          </button>
+          <button onClick={onCleanup} disabled={actions.busy} style={{ ...miniActionStyle, marginLeft: 12 }}>
+            clean up…
           </button>
         </SectionHead>
         {local.length === 0 ? (

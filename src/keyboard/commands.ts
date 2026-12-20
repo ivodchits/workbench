@@ -94,6 +94,7 @@ export function runAction(command: CommandId, arg?: number): void {
     case "gitCommitFocus":
     case "gitFilterFiles":
     case "gitToggleTree":
+    case "gitCleanup":
     case "diffNextChange":
     case "diffPrevChange":
     case "diffNextFile":
