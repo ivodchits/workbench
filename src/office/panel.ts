@@ -17,6 +17,8 @@ import { createFeed, type Feed } from "../transcript/feed";
 import { createRenderer, type TranscriptRenderer } from "../transcript/render";
 import { withPick } from "../transcript/compare";
 import { attachMediaViewer } from "../transcript/media";
+import { deliverNotes } from "../transcript/notes";
+import type { SessionFile } from "../pwa/sessionFiles";
 import { phaseText, titleOf, whoText, type Who } from "./describe";
 import type { Link } from "./net";
 
@@ -78,11 +80,29 @@ export function createPanel(root: HTMLElement, link: Link, onClose: () => void, 
 
   root.replaceChildren(head, card.root, needs, scroll, jump, composer, free);
   // A picture's thumbnail opens the viewer over the panel (improvement plan S1); a
-  // pick from the compare view (M1) lands in the composer, not sent.
+  // pick from the compare view (M1) lands in the composer, not sent; so do notes on
+  // frames (M2), each marked frame sent up first as the phone's would be.
+  const intoComposer = (said: string) => {
+    text.value = withPick(text.value, said);
+    text.focus();
+  };
   attachMediaViewer(scroll, root, {
-    pick: (said) => {
-      text.value = withPick(text.value, said);
-      text.focus();
+    pick: intoComposer,
+    notes: (out) => {
+      const id = current;
+      if (!id) return;
+      const upload = async (png: Blob, file: string) => {
+        const res = await link.request(`session/upload?${new URLSearchParams({ instance: id, name: file })}`, {
+          method: "POST",
+          headers: { "Content-Type": "image/png" },
+          body: png,
+        });
+        if (!res?.ok) return null;
+        // As the phone's `fileRef`, whose module wants the phone's own storage.
+        const up = (await res.json()) as SessionFile;
+        return up.kind === "image" ? `[image ${up.file}]` : up.file;
+      };
+      void deliverNotes(out, upload, intoComposer);
     },
   });
 

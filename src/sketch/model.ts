@@ -15,7 +15,16 @@ export type Point = [number, number, number];
 export type Mark =
   | { kind: "pen" | "highlighter"; color: string; size: number; points: Point[] }
   | { kind: "arrow"; color: string; size: number; from: [number, number]; to: [number, number] }
-  | { kind: "text"; color: string; size: number; at: [number, number]; text: string };
+  | { kind: "text"; color: string; size: number; at: [number, number]; text: string }
+  /** A note pinned to a spot on a frame (M2): a numbered dot, its words said in
+   *  the prompt rather than drawn. Only the viewer's notes place them. */
+  | { kind: "pin"; color: string; size: number; at: [number, number]; n: number; text: string };
+
+/** The pad's tools, with the pin the viewer's notes add. */
+export type PadTool = Tool | "pin";
+
+/** A pin's radius on a frame `width` × `height`: readable on any size. */
+export const pinRadius = (width: number, height: number) => Math.max(14, Math.round(Math.max(width, height) / 45));
 
 export type Background =
   | { kind: "blank" }
@@ -76,6 +85,8 @@ export function hits(m: Mark, p: [number, number], r: number): boolean {
       const b = textBox(m);
       return p[0] >= b.x - r && p[0] <= b.x + b.w + r && p[1] >= b.y - r && p[1] <= b.y + b.h + r;
     }
+    case "pin":
+      return Math.hypot(p[0] - m.at[0], p[1] - m.at[1]) <= r + m.size;
   }
 }
 
@@ -115,7 +126,7 @@ export class Sketch {
 
   add(m: Mark): void {
     if ((m.kind === "pen" || m.kind === "highlighter") && m.points.length === 0) return;
-    if (m.kind === "text" && !m.text.trim()) return;
+    if ((m.kind === "text" || m.kind === "pin") && !m.text.trim()) return;
     this.commit({ ...this.doc, marks: [...this.doc.marks, m] });
   }
 

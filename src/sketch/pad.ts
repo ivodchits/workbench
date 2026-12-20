@@ -4,7 +4,7 @@
 // screens. Used by the drawer's view and the phone's page alike.
 
 import { drawSketch } from "./render";
-import { COLORS, type Mark, type Point, type Sketch, type Tool } from "./model";
+import { COLORS, pinRadius, type Mark, type PadTool, type Point, type Sketch } from "./model";
 
 /** The eraser's reach, in document pixels. */
 const ERASER = 14;
@@ -12,10 +12,13 @@ const ERASER = 14;
 export interface PadOptions {
   /** The words for a text mark at a spot; null cancels. */
   askText(): Promise<string | null> | string | null;
+  /** The pin tool's (M2's notes; only they use it): the next pin's number, and
+   *  the words for pin `n`, shown on the frame meanwhile; null cancels. */
+  pin?: { next(): number; ask(n: number): Promise<string | null> };
 }
 
 export class Pad {
-  tool: Tool = "pen";
+  tool: PadTool = "pen";
   color: string = COLORS[0];
   size = 4;
   private image: CanvasImageSource | null = null;
@@ -107,6 +110,21 @@ export class Pad {
     if (this.tool === "text") {
       void Promise.resolve(this.opts.askText()).then((text) => {
         if (text?.trim()) this.sketch.add({ kind: "text", color: this.color, size: this.size, at: [p[0], p[1]], text: text.trim() });
+      });
+      return;
+    }
+    if (this.tool === "pin") {
+      const pin = this.opts.pin;
+      if (!pin || this.live) return;
+      const doc = this.sketch.doc;
+      const n = pin.next();
+      const m: Mark = { kind: "pin", color: this.color, size: pinRadius(doc.width, doc.height), at: [p[0], p[1]], n, text: "" };
+      this.live = m;
+      this.redraw();
+      void pin.ask(n).then((text) => {
+        this.live = null;
+        if (text?.trim()) this.sketch.add({ ...m, text: text.trim() });
+        this.redraw();
       });
       return;
     }

@@ -241,6 +241,10 @@ fn router(state: Arc<RemoteState>, port: u16) -> Router {
         .route("/office/api/state", get(api_state))
         .route("/office/api/action", post(api_action))
         .route("/office/api/fleet/wake", post(api_wake))
+        .route(
+            "/office/api/session/upload",
+            post(api_upload).layer(DefaultBodyLimit::max(super::uploads::FILE_MAX)),
+        )
         .route("/office/api/stats", get(api_stats))
         .route("/office/api/prefs", get(get_prefs).put(put_prefs))
         .route("/office/api/ws", get(api_ws))
@@ -475,6 +479,20 @@ async fn api_action(State(state): State<Arc<RemoteState>>, headers: HeaderMap, b
         }
         Err(_) => StatusCode::BAD_REQUEST.into_response(),
     }
+}
+
+/// A file for a session's prompt, as the phone's `/api/session/upload`, behind the
+/// office's session: a note on a frame (efficiency plan M2) sends the marked frame.
+async fn api_upload(
+    State(state): State<Arc<RemoteState>>,
+    headers: HeaderMap,
+    Query(q): Query<super::uploads::UploadQuery>,
+    body: Bytes,
+) -> Response {
+    if !state.office.valid(bearer(&headers).as_deref()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    super::uploads::upload(&state, q, body).await
 }
 
 /// Wake a machine that's off, from the sidebar's machine list (efficiency plan W1):

@@ -9,6 +9,20 @@
 // never names a path.
 
 import { COMPARE_MIN, comparable, letter, openCompare, openComparePicker } from "./compare";
+import {
+  dropTrim,
+  frameAt,
+  grabFrame,
+  newFrame,
+  noteCount,
+  noteOut,
+  notesOf,
+  openNoteEditor,
+  setTrim,
+  trimOf,
+  trimWords,
+  type NoteOut,
+} from "./notes";
 import { button, el, hostViewers, type MediaViewer } from "./viewerKit";
 
 export type { MediaViewer } from "./viewerKit";
@@ -80,6 +94,8 @@ export interface ViewerActions {
   popOut?(ref: MediaRef): void;
   /** Put a pick from the compare view ("I pick B (glow 1.5)") in the composer. */
   pick?(text: string): void;
+  /** Put notes on frames (M2) in the composer, their pictures attached; not sent. */
+  notes?(out: NoteOut): void;
 }
 
 const THUMB = "wb-tx-thumb";
@@ -306,8 +322,83 @@ export function openMediaViewer(
         })
       : null;
 
+  // Notes on a frame (M2): "note" marks the frame on screen, "in" / "out" the part
+  // of a clip that matters, and "to prompt" sends them all to the composer.
+  const notes = actions.notes ? notesOf(host) : null;
+  let editor: { close(): void } | null = null;
+  const noteButton = notes ? button("note", "pause and mark this frame: pin notes, draw (N)", () => void markFrame()) : null;
+  const inButton = notes ? button("in", "only from here on matters (I)", () => trimAt("from")) : null;
+  const outButton = notes ? button("out", "only up to here matters (O)", () => trimAt("to")) : null;
+  const trimChip = notes
+    ? button("", "forget this clip's trim", () => {
+        dropTrim(notes, list[at]);
+        paintNotes();
+      })
+    : null;
+  const sendNotes = actions.notes;
+  const sendButton =
+    notes && sendNotes
+      ? button("", "put the notes in the composer, the marked frames attached; not sent", () => {
+          const set = { frames: [...notes.frames], trims: [...notes.trims] };
+          void noteOut(set).then((out) => {
+            notes.frames = notes.frames.filter((f) => !set.frames.includes(f));
+            notes.trims = notes.trims.filter((x) => !set.trims.includes(x));
+            viewer.close();
+            sendNotes(out);
+          });
+        })
+      : null;
+  const dropButton = notes
+    ? button("drop notes", "forget every note not sent", () => {
+        notes.frames = [];
+        notes.trims = [];
+        paintNotes();
+      })
+    : null;
+  const paintNotes = () => {
+    if (!notes) return;
+    const ref = list[at];
+    const markable = !ref.gone && (ref.kind === "image" || ref.kind === "video");
+    noteButton!.hidden = !markable;
+    inButton!.hidden = outButton!.hidden = !(markable && ref.kind === "video");
+    const trim = trimOf(notes, ref);
+    trimChip!.hidden = !trim;
+    if (trim) trimChip!.textContent = `only ${trimWords(trim)} ✕`;
+    const n = noteCount(notes);
+    sendButton!.hidden = dropButton!.hidden = n === 0;
+    sendButton!.textContent = `to prompt (${n})`;
+  };
+  const trimAt = (end: "from" | "to") => {
+    if (!notes || !media || list[at].kind !== "video") return;
+    setTrim(notes, list[at], end, media.currentTime);
+    paintNotes();
+  };
+  const markFrame = async () => {
+    if (!notes || editor) return;
+    const ref = list[at];
+    const shown = ref.kind === "video" ? media : img;
+    if (!shown) return;
+    if (shown instanceof HTMLVideoElement) shown.pause();
+    const t = shown instanceof HTMLVideoElement ? shown.currentTime : null;
+    const was = at;
+    let frame = frameAt(notes, ref, t);
+    if (!frame) {
+      const grabbed = await grabFrame(shown, t);
+      // Moved on, or closed, while the frame was copied.
+      if (!grabbed || at !== was || hostViewers.get(host) !== viewer) return;
+      frame = newFrame(ref, t, grabbed.image, grabbed.readable);
+    }
+    editor = openNoteEditor(root, notes, frame, () => {
+      editor = null;
+      paintNotes();
+      root.focus({ preventScroll: true });
+    });
+  };
+
   let at = Math.max(0, Math.min(index, list.length - 1));
   let img: HTMLImageElement | null = null;
+  /** The clip on screen, for a note's moment and the trim's ends. */
+  let media: HTMLVideoElement | null = null;
   let scale = 1;
   let x = 0;
   let y = 0;
@@ -392,6 +483,7 @@ export function openMediaViewer(
     counter.textContent = list.length > 1 ? `${at + 1} / ${list.length}` : "";
     label.textContent = ref.note ? `${ref.label} · ${ref.note}` : ref.label;
     img = null;
+    media = null;
     fitted = true;
     stage.classList.remove("wb-media-stage-pan");
     zoomButtons.hidden = true;
@@ -430,17 +522,19 @@ export function openMediaViewer(
         );
       }
     } else {
-      const media = ref.kind === "video" ? el("video", "wb-media-video") : el("audio", "wb-media-audio");
-      media.controls = true;
-      media.autoplay = true;
-      media.src = ref.src;
+      const player = ref.kind === "video" ? el("video", "wb-media-video") : el("audio", "wb-media-audio");
+      player.controls = true;
+      player.autoplay = true;
+      player.src = ref.src;
       // A video this webview can't play (a mov that isn't H.264, say): the card.
-      media.onerror = () => stage.replaceChildren(fileCard(ref, "can't play here"));
+      player.onerror = () => stage.replaceChildren(fileCard(ref, "can't play here"));
       const box = el("div", ref.kind === "video" ? "wb-media-play" : "wb-media-play wb-media-play-audio");
       if (ref.kind === "audio") box.append(el("span", "wb-tx-file-name", `♪ ${ref.label}`));
-      box.append(media);
+      box.append(player);
+      if (player instanceof HTMLVideoElement) media = player;
       stage.replaceChildren(box);
     }
+    paintNotes();
   };
 
   const bar = el("div", "wb-media-bar");
@@ -457,6 +551,7 @@ export function openMediaViewer(
     ...(many ? [button("›", "next (→)", () => show(at + 1))] : []),
     label,
     zoomButtons,
+    ...[noteButton, inButton, outButton, trimChip, sendButton, dropButton].filter((b) => b !== null),
     ...(compareButton ? [compareButton] : []),
     ...(revealButton ? [revealButton] : []),
     ...(popButton ? [popButton] : []),
@@ -523,6 +618,9 @@ export function openMediaViewer(
     else if (img && k === "-") zoom(1 / 1.25);
     else if (img && k === "0") fit();
     else if (img && k === "1") actual();
+    else if (noteButton && !noteButton.hidden && k.toLowerCase() === "n") void markFrame();
+    else if (inButton && !inButton.hidden && k.toLowerCase() === "i") trimAt("from");
+    else if (outButton && !outButton.hidden && k.toLowerCase() === "o") trimAt("to");
     else return;
     e.preventDefault();
   });
@@ -541,6 +639,7 @@ export function openMediaViewer(
     close() {
       if (hostViewers.get(host) !== viewer) return;
       hostViewers.delete(host);
+      editor?.close();
       resized?.disconnect();
       for (const m of stage.querySelectorAll("video, audio")) (m as HTMLMediaElement).pause();
       root.remove();

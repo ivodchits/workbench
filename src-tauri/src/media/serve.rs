@@ -225,10 +225,18 @@ pub async fn serve(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8
     let asked = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).map(str::to_string);
     if let Some(rest) = path.strip_prefix("m/") {
         let big = request.uri().query().is_some_and(|q| q.split('&').any(|p| p == "big=1"));
-        return super::fleet::serve(&app, rest, asked.as_deref(), big).await.into_tauri();
+        return readable(super::fleet::serve(&app, rest, asked.as_deref(), big).await).into_tauri();
     }
-    tauri::async_runtime::spawn_blocking(move || registered(&app, &path, asked.as_deref()))
+    let answer = tauri::async_runtime::spawn_blocking(move || registered(&app, &path, asked.as_deref()))
         .await
-        .unwrap_or_else(|_| Answer::bare(StatusCode::INTERNAL_SERVER_ERROR))
-        .into_tauri()
+        .unwrap_or_else(|_| Answer::bare(StatusCode::INTERNAL_SERVER_ERROR));
+    readable(answer).into_tauri()
+}
+
+/// The app's own page may read what it loads from here: a note on a frame (M2)
+/// copies the paused frame into a picture, which a canvas allows only for a file
+/// served with CORS. The scheme answers the app's webviews and nothing else.
+fn readable(mut answer: Answer) -> Answer {
+    answer.headers.push((header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".to_string()));
+    answer
 }

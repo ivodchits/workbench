@@ -9,7 +9,9 @@
 
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
+import { fleetViewUpload } from "../ipc/fleet";
 import { sendRemote } from "../panels/remoteSession";
+import { imageToken } from "./composer";
 import type { ViewerActions } from "../transcript/media";
 import { heldActions, peerRef, type PeerMedia } from "../transcript/peerMedia";
 import type { MediaSource } from "../transcript/render";
@@ -23,6 +25,15 @@ export function fleetMediaInfo(machine: string, ids: string[]): Promise<PeerMedi
  *  encode the slashes. */
 export function fleetMediaUrl(machine: string, id: string, big = false): string {
   return `${convertFileSrc("", "wbmedia")}m/${encodeURIComponent(machine)}/${id}${big ? "?big=1" : ""}`;
+}
+
+/** A marked frame (M2) sent to session `instance` on `machine`, as the composer's
+ *  token there (or the file's path, if it went as a file). */
+export function fleetNoteUpload(machine: string, instance: string): (png: Blob, name: string) => Promise<string> {
+  return async (png, name) => {
+    const up = await fleetViewUpload(machine, instance, name, new Uint8Array(await png.arrayBuffer()));
+    return up.kind === "image" ? imageToken(up.file) : up.file;
+  };
 }
 
 export function fleetMedia(machine: string, machineName: string): MediaSource {

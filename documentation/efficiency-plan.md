@@ -717,8 +717,25 @@ T6 (localization first; the rest as T3 and T4 land)
   picks, A/B, the picker, the strip (jsdom); variants parsing and mismatch (Rust). Checked in headless Edge in real time: clips of
   1, 2 and 3 s, the 1 s holding at 0.95 while the others run, and all at 0.3 after wrapping; a pick handed over "I pick B (2 s)".
   Live test owed: an agent's `show_media` with variants in the real app, and a pick into the desktop composer.)
+- [x] M2 Notes on a frame (done before G1 at your word; `transcript/notes.ts`. In the viewer, "note" (N) on a picture or a
+  clip pauses it and copies the frame on screen (longest side at most 1600 px) under the sketch pad's tools plus a new `pin`
+  mark (`sketch/model.ts`: a numbered dot, its words said in the prompt rather than drawn; the pad's `pin` option asks for
+  them in a row under the frame). Tools: note, pen, arrow, text, eraser, undo/redo; Enter done, Esc cancel. Pins are numbered
+  across every frame in the set. Within 0.05 s of a frame already marked, "note" opens that one again. "in" / "out" (I / O)
+  mark the part of a clip that matters. Notes are kept per host while it lives (closing the viewer keeps them); "to prompt
+  (N)" makes one draft, not sent: a short head, then per frame the file (its path when known: `refOf` now carries
+  `MediaInfo.path`), the time in seconds, its picture, and per pin "n. 40% across, 62% down: words", the other marks counted,
+  and "Only 0.8–2.4 s of X matters." for trims. "drop notes" forgets them. Pictures go through each host's upload: desktop
+  paste folder tokens (`notesInto`), another machine's session via `fleetNoteUpload`, the phone via `uploadToSession`, the
+  office via the new `/office/api/session/upload` (the phone's handler behind the office's session). The `wbmedia` scheme
+  now sends `Access-Control-Allow-Origin: *` so a frame can be copied; when a copy can't be read the frame is loaded again
+  with CORS, else it is marked "words only" and goes without a picture. Tests: numbering, counts, trims, the text, delivery
+  with a failed upload, the editor (pin, Esc), the viewer's buttons, send and drop (jsdom). Checked in headless Edge from
+  another origin (the CORS copy path): two notes on a 3 s clip at 0.7 and 1.6 s (with an arrow), one on a picture (with a
+  pen ring), in at 0.5 and out at 2.5, arrived as one prompt with three frames attached, each frame showing the clip's own
+  timestamp. Notes aren't offered in the compare view. Live test owed: in the real app, notes on a `show_media` clip into the
+  desktop composer, sent, and the agent naming the right moments; the same from the phone and the office.)
 - [ ] G1 Churn guard
-- [ ] M2 Notes on a frame
 - [ ] T1 Spike: what can be driven
 - [ ] T2 Project cards in Workbench
 - [ ] T3 The card, read-only

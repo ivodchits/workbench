@@ -70,6 +70,23 @@ export function drawMark(g: CanvasRenderingContext2D, m: Mark): void {
       g.textBaseline = "alphabetic";
       g.fillText(m.text, m.at[0], m.at[1]);
       break;
+    case "pin": {
+      // A dot with its number, ringed in white so it reads on any picture.
+      const [x, y] = m.at;
+      g.beginPath();
+      g.arc(x, y, m.size, 0, Math.PI * 2);
+      g.fillStyle = m.color;
+      g.fill();
+      g.lineWidth = Math.max(2, m.size / 6);
+      g.strokeStyle = "#ffffff";
+      g.stroke();
+      g.fillStyle = "#ffffff";
+      g.font = `bold ${Math.round(m.size * 1.15)}px "Segoe UI", Arial, sans-serif`;
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText(String(m.n), x, y + m.size * 0.05);
+      break;
+    }
   }
   g.restore();
 }

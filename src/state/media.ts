@@ -6,10 +6,11 @@
 import { useSyncExternalStore } from "react";
 
 import { mediaInfo, mediaList, mediaUrl, onMediaShown, type MediaInfo } from "../ipc/media";
-import { openPath, revealPath, saveShownPicture } from "../ipc/os";
+import { openPath, revealPath, savePastedImage, saveShownPicture } from "../ipc/os";
 import { openPanelBeside } from "./dock";
-import { focusComposer, insertIntoDraft } from "./composer";
+import { focusComposer, imageToken, insertIntoDraft } from "./composer";
 import type { MediaRef, ViewerActions } from "../transcript/media";
+import { deliverNotes, type NoteOut } from "../transcript/notes";
 import type { MediaSource } from "../transcript/render";
 import { flash } from "../util/flash";
 
@@ -20,6 +21,8 @@ export function refOf(info: MediaInfo, src: (id: string) => string = mediaUrl): 
     src: info.state === "gone" ? "" : src(info.id),
     label: info.name,
     id: info.id,
+    // Named to the agent in a note on a frame (M2), as the file it showed.
+    path: info.path,
     size: info.size,
     note: info.state === "gone" ? "file gone" : info.state === "changed" ? "changed since it was shown" : undefined,
     gone: info.state === "gone",
@@ -88,10 +91,26 @@ export function pickInto(instanceId: string): (text: string) => void {
   };
 }
 
+/** A marked frame saved to the paste folder, as the composer's token. */
+async function pastedToken(png: Blob): Promise<string> {
+  return imageToken(await savePastedImage(new Uint8Array(await png.arrayBuffer()), "png"));
+}
+
+/** Notes on frames (M2) into session `instanceId`'s draft, not sent: each marked
+ *  frame through `upload` (this machine's paste folder unless told otherwise). */
+export function notesInto(instanceId: string, upload: (png: Blob, name: string) => Promise<string | null> = pastedToken): (out: NoteOut) => void {
+  return (out) =>
+    void deliverNotes(out, upload, (text) => {
+      insertIntoDraft(instanceId, text);
+      focusComposer(instanceId);
+    }).catch(fail("add the notes"));
+}
+
 /** What the viewer offers for session `instanceId`'s files. */
 export function desktopActions(instanceId: string): ViewerActions {
   return {
     pick: pickInto(instanceId),
+    notes: notesInto(instanceId),
     open: (ref) => void pathOf(ref).then((p) => (p ? openPath(p) : undefined)).catch(fail("open it")),
     reveal: (ref) => void reveal(ref).catch(fail("show it")),
     popOut: (ref) => ref.id && openMediaPanel(instanceId, ref.id, ref.label),

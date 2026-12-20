@@ -50,11 +50,16 @@ export async function uploadToSession(instanceId: string, blob: Blob, name: stri
   }
 }
 
+/** An upload as the prompt names it: a picture's token, else the file's path. */
+export function fileRef(f: SessionFile): string {
+  return f.kind === "image" ? `[image ${f.file}]` : f.file;
+}
+
 /** The prompt that sends `body` with `files`: the files' paths, then the
  *  pictures' tokens. */
 export function promptWith(body: string, files: readonly SessionFile[]): string {
   const paths = files.filter((f) => f.kind === "file").map((f) => `Attached file: ${f.file}`);
-  const images = files.filter((f) => f.kind === "image").map((f) => `[image ${f.file}]`);
+  const images = files.filter((f) => f.kind === "image").map(fileRef);
   return [body.trim(), paths.join("\n"), images.join(" ")].filter(Boolean).join("\n\n");
 }
 

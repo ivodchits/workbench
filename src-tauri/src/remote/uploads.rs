@@ -15,6 +15,9 @@
 //!   prompt so Claude can read it. Files there older than [`KEEP_DAYS`] are
 //!   removed on the next upload.
 //!
+//! The office sends the same way (`POST /office/api/session/upload`), behind its
+//! own session.
+//!
 //! The phone names an instance only, never a path: the folder is the registry's,
 //! and the file name is cleaned to one path component. A session on another
 //! machine (an SSH project) has no folder here, so it is refused.
@@ -86,6 +89,11 @@ pub(super) async fn session_upload(
     if let Err(refusal) = authed(&state, bearer(&headers).as_deref(), &client_addr(peer, &headers)) {
         return refusal;
     }
+    upload(&state, q, body).await
+}
+
+/// An upload from a caller already let in: the phone, or the office's own session.
+pub(super) async fn upload(state: &RemoteState, q: UploadQuery, body: Bytes) -> Response {
     if body.is_empty() {
         return refuse(StatusCode::BAD_REQUEST, "the file is empty");
     }

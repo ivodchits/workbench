@@ -23,6 +23,7 @@ import { createFeed, type Feed } from "../transcript/feed";
 import { createRenderer, markListening, type TranscriptRenderer } from "../transcript/render";
 import { withPick } from "../transcript/compare";
 import { attachMediaViewer } from "../transcript/media";
+import { deliverNotes } from "../transcript/notes";
 import { phoneActions, phoneMedia } from "./media";
 import { listenPrefix, listenRequest, listeningTo } from "../assistant/listen";
 import type { ReaderView } from "../assistant/reader";
@@ -32,7 +33,7 @@ import { releaseDuckMic } from "./duck";
 import { $, el } from "./dom";
 import { phaseOf } from "./format";
 import { pastedName, readyImage, SESSION_IMAGE_MAX } from "./images";
-import { createStaging, promptWith, uploadToSession } from "./sessionFiles";
+import { createStaging, fileRef, promptWith, uploadToSession } from "./sessionFiles";
 import { outbox } from "./link";
 import { micAvailable, MAX_SECONDS, record, type Recording } from "./mic";
 import { action, api, ApiError, openSocket, ready } from "./net";
@@ -542,14 +543,21 @@ export function initTranscript(link: (text: string) => void, terminal: () => voi
   switchToTerminal = terminal;
   const s = scroller();
   // A picture's thumbnail opens the viewer over the transcript (improvement plan S1).
-  // A pick from the compare view (M1) lands in the composer, not sent.
+  // A pick from the compare view (M1) lands in the composer, not sent; so do notes
+  // on frames (M2), each marked frame sent up first as a picture for the prompt.
+  const intoComposer = (said: string) => {
+    const text = $<HTMLTextAreaElement>("tx-text");
+    text.value = withPick(text.value, said);
+    if (current) drafts.set(current, text.value);
+    fitComposer();
+  };
   attachMediaViewer(s, $("tx-view"), {
     ...phoneActions(),
-    pick: (said) => {
-      const text = $<HTMLTextAreaElement>("tx-text");
-      text.value = withPick(text.value, said);
-      if (current) drafts.set(current, text.value);
-      fitComposer();
+    pick: intoComposer,
+    notes: (out) => {
+      const id = current;
+      if (!id) return;
+      void deliverNotes(out, async (png, name) => fileRef(await uploadToSession(id, png, name)), intoComposer);
     },
   });
   s.addEventListener(

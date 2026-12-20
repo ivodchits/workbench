@@ -1510,3 +1510,71 @@ video.wb-media-panel-fit {
   display: block;
   cursor: zoom-out;
 }
+
+/* ── notes on a frame (M2), over the viewer ──────────────────────────────── */
+
+/* With the notes' buttons the bar may not fit a phone: it wraps, the label first. */
+.wb-media-bar {
+  flex-wrap: wrap;
+}
+
+.wb-media-bar .wb-media-label {
+  flex-basis: 120px;
+}
+
+.wb-note-editor {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  background: var(--wb-bg);
+  outline: none;
+}
+
+.wb-note-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.wb-note-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+.wb-note-ask {
+  display: flex;
+  gap: 4px;
+  padding: 4px 6px;
+  border-top: 1px solid var(--wb-border);
+  background: var(--wb-panel);
+}
+
+.wb-note-ask[hidden] {
+  display: none;
+}
+
+.wb-note-ask-label {
+  flex: 1;
+  display: flex;
+}
+
+.wb-note-ask-input {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--wb-border);
+  background: var(--wb-bg);
+  color: var(--wb-text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.wb-note-ask-input:focus {
+  outline: none;
+  border-color: var(--wb-accent);
+}
