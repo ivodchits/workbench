@@ -6,6 +6,10 @@
 // Every call says what it is for in `x-wb-purpose`, which the proxy records in the
 // ledger and strips before forwarding. The main thread sends `thread`: at the budget
 // cap that is what the proxy refuses while Haiku primitives keep running.
+//
+// `structured` (and `oneShot` over it) goes through the router the app installs
+// (`setStructuredRoute`, efficiency plan S1, `router.ts`), which may answer on the
+// subscription instead; `apiStructured` is the API call itself.
 
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
@@ -48,6 +52,15 @@ export function capMessage(err: unknown): string | null {
   return body.error.message ?? "Duck's monthly API budget is used up.";
 }
 
+/** A reply that came but can't be used: refused, or cut off before its JSON ended. */
+export class UnusableReply extends Error {}
+
+/** `err` is a reply that can't be used: refused, cut off, not JSON, or not
+ *  fitting its schema. A failed call (the network, the budget) is not. */
+export function unusable(err: unknown): boolean {
+  return err instanceof UnusableReply || err instanceof z.ZodError || err instanceof SyntaxError;
+}
+
 /** A short, human message for any error from a call. */
 export function errorMessage(err: unknown): string {
   if (err instanceof Anthropic.APIError) {
@@ -85,15 +98,21 @@ export function outputSchema(schema: z.ZodType): Record<string, unknown> {
 export interface StructuredRequest<S extends z.ZodType> {
   model: string;
   system: string;
-  input: string;
+  /** Text, or content blocks when there's an image. */
+  input: string | Anthropic.Messages.ContentBlockParam[];
   maxTokens: number;
   think: boolean;
+  /** The API's effort; `low` when absent. */
+  effort?: "low" | "medium";
+  /** Mark the system prompt for caching: the same for many calls in a row. */
+  cacheSystem?: boolean;
   /** The call's `x-wb-purpose`. */
   purpose: string;
   schema?: S;
   signal?: AbortSignal;
-  /** Told the call's model and the API's usage when it returns (AM7.1). */
-  onUsage?: (model: string, usage: Anthropic.Messages.Usage) => void;
+  /** Told the call's model and usage when it returns (AM7.1), and where it ran:
+   *  usage on the subscription is no API spend. */
+  onUsage?: (model: string, usage: Anthropic.Messages.Usage, backend: "api" | "subscription") => void;
 }
 
 /** The setting that turns up-front thinking off for `model`. Claude Sonnet 5.5
@@ -102,7 +121,7 @@ export function noThinking(model: string): "disabled" | "between_tools" {
   return model.startsWith("claude-sonnet-5-5") ? "between_tools" : "disabled";
 }
 
-export async function structured<S extends z.ZodType = z.ZodString>(
+export async function apiStructured<S extends z.ZodType = z.ZodString>(
   r: StructuredRequest<S>,
 ): Promise<z.infer<S>> {
   const c = await getClient();
@@ -114,22 +133,37 @@ export async function structured<S extends z.ZodType = z.ZodString>(
     {
       model: r.model,
       max_tokens: r.maxTokens,
-      system: r.system,
+      system: r.cacheSystem ? [{ type: "text", text: r.system, cache_control: { type: "ephemeral" } }] : r.system,
       thinking: { type: r.think ? "adaptive" : noThinking(r.model) },
-      output_config: { effort: "low", ...(format && { format }) },
+      output_config: { effort: r.effort ?? "low", ...(format && { format }) },
       messages: [{ role: "user", content: r.input }],
     },
     { ...purpose(r.purpose), signal: r.signal },
   );
-  r.onUsage?.(msg.model, msg.usage);
-  if (msg.stop_reason === "refusal") throw new Error(`${r.purpose}: refused`);
+  r.onUsage?.(msg.model, msg.usage, "api");
+  if (msg.stop_reason === "refusal") throw new UnusableReply(`${r.purpose}: refused`);
   // Cut-off JSON won't parse; cut-off text (a title) is still usable.
-  if (msg.stop_reason === "max_tokens" && r.schema) throw new Error(`${r.purpose}: the reply was cut off`);
+  if (msg.stop_reason === "max_tokens" && r.schema) throw new UnusableReply(`${r.purpose}: the reply was cut off`);
   const text = msg.content
     .flatMap((b) => (b.type === "text" ? [b.text] : []))
     .join("")
     .trim();
   return (r.schema ? r.schema.parse(JSON.parse(text)) : text) as z.infer<S>;
+}
+
+/** Where `structured` sends a call: the router, once the app installs it. */
+type StructuredRoute = <S extends z.ZodType>(r: StructuredRequest<S>) => Promise<z.infer<S>>;
+let route: StructuredRoute | null = null;
+
+/** Install (or, with null, remove) the router `structured` goes through. */
+export function setStructuredRoute(r: StructuredRoute | null): void {
+  route = r;
+}
+
+/** One call with structured output, on the API or the subscription as the
+ *  router decides; on the API until one is installed. */
+export function structured<S extends z.ZodType = z.ZodString>(r: StructuredRequest<S>): Promise<z.infer<S>> {
+  return route ? route(r) : apiStructured(r);
 }
 
 /**

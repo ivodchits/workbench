@@ -605,7 +605,25 @@ T6 (localization first; the rest as T3 and T4 land)
   room (another machine's says where it is). Keys in `panels/inboxView.ts`. Seen in the dev app: the column
   beside the dock, empty. Live test owed: a question, a permission and three finished turns in two projects
   dealt with from the panel by keyboard.)
-- [ ] S1 The subscription route for every API call
+- [x] S1 The subscription route for every API call (2026-12-20: the list is `assistant/routes.ts` (`PURPOSES`:
+  each entry's ledger purposes, needs and route), checked against every purpose sent in `routes.test.ts` and
+  `state/officePurposes.test.ts`. Own switches: Duck's threads (and `compact`, M3's `brainPolicy`), a run's orchestrator
+  (AM3.2's chip). API only: API workers (they are the API's stand-in for a worker session near the limits) and the key's
+  test call. The phone brain uses the phone's own key, not Duck's proxy, so it isn't here. Every other purpose has one
+  setting (Duck's `routes`, default `auto`): autopilot reviews, judge and delegate, session summaries, titles and memory,
+  speech, the day log, office games. `structured()` goes through the router (`assistant/router.ts`, installed in
+  `index.ts`; `apiStructured` is the API call); the office's four modules now call `structured()` too, with
+  `unusable()` for a reply that came but can't be used. `auto` follows the ledger's cap (read at most every 30 s) and a
+  402 from the proxy at once; on the subscription a call waits a minute at a time past `limits.ts`'s pause line (90%
+  5-hour, 85% week); at the cap with the subscription busy, Haiku goes to the API (the proxy still admits it) and the rest
+  waits. Subscription calls: `src-tauri/src/assistant/oneshot.rs`, up to 2 warm `claude -p` per model (`--tools ""`,
+  no settings, no session kept, `--effort low`), each call one message (instructions, input, the zod schema as JSON
+  Schema; images kept as blocks), then `/clear`; idle 10 min stops one. One retry on a reply that doesn't parse or fit.
+  `assistant_subscription_usage` gained `purpose` (migration v25; brain turns are `thread` or `autonomous`); the usage
+  popover's "where calls run" table shows each entry's setting, API spend and subscription use this month. Live, through
+  the real CLI with the pool's arguments: a summary (Haiku, 1.3 s cold) and an autopilot review (Sonnet, 2.4 s) met their
+  schemas first time. Seen in the dev app: the table. Live test owed: one autopilot review and one summary in the app with
+  their route set to subscription, the subscription column showing them.)
 - [ ] I3 Plain-language summaries
 - [ ] I4 The inbox on the phone
 - [ ] I5 The inbox in the office

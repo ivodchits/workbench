@@ -13,7 +13,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
-import { capMessage, errorMessage, getClient, outputSchema, purpose } from "../assistant/client";
+import { capMessage, errorMessage, structured, unusable } from "../assistant/client";
 import { PRIMITIVE_MODEL } from "../assistant/prompt";
 import { readFile } from "../ipc/fs";
 import { NO_SPANISH, type SpanishAsk, type SpanishInfo, type SpanishReply, type WordOfDay } from "../remote/spanish";
@@ -157,26 +157,20 @@ export function spanishProjectId(tutors: RemoteTutors): string | null {
 const pick = <T>(xs: readonly T[]): T => xs[Math.floor(Math.random() * xs.length)] ?? xs[0];
 
 async function wordOfDay(l: Learner, recent: readonly string[], today: string): Promise<WordOfDay> {
-  const client = await getClient();
-  const msg = await client.messages.create(
-    {
-      model: PRIMITIVE_MODEL,
-      max_tokens: MAX_TOKENS,
-      system: SYSTEM,
-      thinking: { type: "disabled" },
-      output_config: {
-        effort: "low",
-        format: { type: "json_schema", schema: outputSchema(WordSchema) },
-      },
-      messages: [{ role: "user", content: input(l, recent, today, pick(THEMES)) }],
-    },
-    purpose(PURPOSE),
-  );
-  if (msg.stop_reason === "refusal") throw new Error("the model declined");
-  if (msg.stop_reason === "max_tokens") throw new Error("the reply was cut off");
-  const text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
-  const parsed = WordSchema.safeParse(JSON.parse(text));
-  const word = parsed.success ? cleanWord(parsed.data) : null;
+  // On the API or the subscription, as the office's route says (S1).
+  const raw = await structured({
+    model: PRIMITIVE_MODEL,
+    maxTokens: MAX_TOKENS,
+    system: SYSTEM,
+    input: input(l, recent, today, pick(THEMES)),
+    think: false,
+    purpose: PURPOSE,
+    schema: WordSchema,
+  }).catch((e: unknown) => {
+    if (unusable(e)) return null;
+    throw e;
+  });
+  const word = raw ? cleanWord(raw) : null;
   if (!word) throw new Error("no word came back");
   return word;
 }

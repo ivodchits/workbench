@@ -187,6 +187,7 @@ pub fn run() {
         .manage(assistant::headless::HeadlessManager::default())
         // Duck's subscription brains (step M3).
         .manage(assistant::subscription_brain::BrainManager::default())
+        .manage(std::sync::Arc::new(assistant::oneshot::OneShotPool::default()))
         // Account-wide usage-limit snapshot, fed by the managed statusline (step 3.2).
         // Managed up front so the ingest route can write it before setup completes.
         .manage(statusline::LimitsState::default())
@@ -416,6 +417,7 @@ pub fn run() {
             assistant::subscription_brain::brain_interrupt,
             assistant::subscription_brain::brain_kill,
             assistant::subscription_brain::brain_tool_result,
+            assistant::oneshot::subscription_oneshot,
             window::window_open_torn,
             fleet::fleet_status,
             fleet::fleet_view_list,

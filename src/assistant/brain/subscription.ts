@@ -117,6 +117,7 @@ export function createBrainHost(workspace: () => Promise<string>): BrainHost {
         tools,
         opts.effort ?? BRAIN_EFFORT,
         opts.model,
+        opts.role ? "autonomous" : "thread",
       ),
     send: brainSend,
     interrupt: brainInterrupt,

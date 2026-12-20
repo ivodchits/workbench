@@ -540,6 +540,12 @@ pub(super) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (run_id, name, seq)
     );
     "#,
+    // v24 -> v25 (efficiency plan S1): what a subscription row was for, as
+    // `assistant_usage.purpose` says it for the API. The rows before it were the
+    // subscription brain's turns.
+    r#"
+    ALTER TABLE assistant_subscription_usage ADD COLUMN purpose TEXT NOT NULL DEFAULT 'thread';
+    "#,
 ];
 
 #[cfg(test)]

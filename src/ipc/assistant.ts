@@ -7,6 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import type { ReplayCall } from "../assistant/trust/replay";
+import type { OneShotContent, SubscriptionAnswer } from "../assistant/router";
 
 export interface ProxyInfo {
   /** `http://127.0.0.1:<port>/anthropic`, the SDK's `baseURL`. */
@@ -44,6 +45,8 @@ export interface Spend {
   /** This month's subscription-brain turns at their API price (step M3): spared,
    *  not spent. */
   savedUsd: number;
+  /** `savedUsd` by purpose (S1): what each kind of call ran on the subscription. */
+  savedByPurpose: Bucket[];
   /** The YouTube Data API units today's searches used (step H3), of the 10,000
    *  free a day. */
   youtubeUnitsToday: number;
@@ -70,6 +73,10 @@ export const setKey = (key: string): Promise<KeyStatus> =>
   invoke("assistant_key_set", { key });
 export const clearKey = (): Promise<KeyStatus> => invoke("assistant_key_clear");
 export const getSpend = (): Promise<Spend> => invoke("assistant_spend");
+/** One call on the subscription (S1, `oneshot.rs`): `content` to `model` (an API
+ *  model id), kept in the subscription ledger under `purpose`. */
+export const subscriptionOneShot = (model: string, content: OneShotContent, purpose: string): Promise<SubscriptionAnswer> =>
+  invoke("subscription_oneshot", { model, content, purpose });
 /** Today's spend (local day) on calls made for `purpose`. */
 export const spendToday = (purpose: string): Promise<number> => invoke("assistant_spend_today", { purpose });
 export const setBudget = (limits: Limits): Promise<Limits> =>

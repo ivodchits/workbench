@@ -19,7 +19,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
-import { capMessage, errorMessage, getClient, outputSchema, purpose } from "../assistant/client";
+import { capMessage, errorMessage, structured, unusable } from "../assistant/client";
 import { BACKFILL_DAYS, dayOf, type Entry } from "../assistant/daylog";
 import { projectKey } from "../assistant/daylogSource";
 import { normalizeRemote } from "../assistant/remotes";
@@ -271,50 +271,19 @@ export async function standup(deps: StandupDeps): Promise<StandupResult> {
   return { day: dayKey(from), when, reports: got };
 }
 
-async function report(input: string): Promise<RawReport | null> {
-  const client = await getClient();
-  const msg = await client.messages.create(
-    {
-      model: PRIMITIVE_MODEL,
-      max_tokens: MAX_TOKENS,
-      // The same for every project, so the calls after the first read it cached.
-      system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
-      thinking: { type: "disabled" },
-      output_config: {
-        effort: "low",
-        format: { type: "json_schema", schema: outputSchema(ReportSchema) },
-      },
-      messages: [{ role: "user", content: input }],
-    },
-    purpose(PURPOSE),
-  );
-  if (msg.stop_reason === "refusal" || msg.stop_reason === "max_tokens") return null;
-  const text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
-  const parsed = ReportSchema.safeParse(JSON.parse(text));
-  return parsed.success ? parsed.data : null;
+/** One Haiku call, on the API or the subscription as the office's route says
+ *  (S1); null when the reply can't be used. */
+function ask<S extends z.ZodType>(system: string, input: string, maxTokens: number, schema: S, cacheSystem = false): Promise<z.infer<S> | null> {
+  return structured({ model: PRIMITIVE_MODEL, system, cacheSystem, input, maxTokens, think: false, purpose: PURPOSE, schema }).catch((e: unknown) => {
+    if (unusable(e)) return null;
+    throw e;
+  });
 }
 
-async function speak(input: string): Promise<LogTeams | null> {
-  const client = await getClient();
-  const msg = await client.messages.create(
-    {
-      model: PRIMITIVE_MODEL,
-      max_tokens: 1200,
-      system: LOG_SYSTEM,
-      thinking: { type: "disabled" },
-      output_config: {
-        effort: "low",
-        format: { type: "json_schema", schema: outputSchema(LogTeamsSchema) },
-      },
-      messages: [{ role: "user", content: input }],
-    },
-    purpose(PURPOSE),
-  );
-  if (msg.stop_reason === "refusal" || msg.stop_reason === "max_tokens") return null;
-  const text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
-  const parsed = LogTeamsSchema.safeParse(JSON.parse(text));
-  return parsed.success ? parsed.data : null;
-}
+// The same system prompt for every project, so the calls after the first read it cached.
+const report = (input: string): Promise<RawReport | null> => ask(SYSTEM, input, MAX_TOKENS, ReportSchema, true);
+
+const speak = (input: string): Promise<LogTeams | null> => ask(LOG_SYSTEM, input, 1200, LogTeamsSchema);
 
 /** The log this machine has a copy of (the main's, or its own on the main). */
 const dayLog: StandupLog = {

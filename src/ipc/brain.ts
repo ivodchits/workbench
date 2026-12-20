@@ -35,7 +35,9 @@ export const brainSpawn = (
   tools: McpTool[],
   effort: string,
   model?: "sonnet" | "opus",
-): Promise<{ resumed: boolean }> => invoke("brain_spawn", { threadId, workspace, prompt, tools, effort, model: model ?? null });
+  /** What its turns are kept under in the subscription ledger (S1). */
+  purpose: "thread" | "autonomous" = "thread",
+): Promise<{ resumed: boolean }> => invoke("brain_spawn", { threadId, workspace, prompt, tools, effort, model: model ?? null, purpose });
 
 export const brainSend = (threadId: string, text: string): Promise<void> => invoke("brain_send", { threadId, text });
 

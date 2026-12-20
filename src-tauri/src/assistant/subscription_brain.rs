@@ -278,7 +278,9 @@ fn priced(model: &str, result: &Value) -> Option<f64> {
 /// Start thread `thread_id`'s brain in the workspace `workspace`, with Duck's
 /// system prompt `prompt`, the MCP `tools` its server lists and `effort`.
 /// Replaces one already running for the thread. `model` is `sonnet` (the default) or
-/// `opus`, for a mode set to think on the subscription (step D3).
+/// `opus`, for a mode set to think on the subscription (step D3). `purpose` is what
+/// its turns are kept under in the subscription ledger: `thread` (the default) or
+/// `autonomous` for a run's orchestrator.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn brain_spawn(
@@ -290,7 +292,12 @@ pub fn brain_spawn(
     tools: Vec<Value>,
     effort: String,
     model: Option<String>,
+    purpose: Option<String>,
 ) -> Result<BrainSpawned, String> {
+    let purpose = match purpose.as_deref() {
+        Some("autonomous") => "autonomous",
+        _ => "thread",
+    };
     let id = uuid::Uuid::parse_str(&thread_id).map_err(|_| "a thread id is a UUID")?.to_string();
     if !EFFORTS.contains(&effort.as_str()) {
         return Err(format!("unknown effort {effort}"));
@@ -379,7 +386,7 @@ pub fn brain_spawn(
                         model = m.to_string();
                     }
                 }
-                Some("result") => record(&reader_app, &model, &msg),
+                Some("result") => record(&reader_app, &model, &msg, purpose),
                 _ => {}
             }
             if forwarded(&msg) {
@@ -408,10 +415,10 @@ pub fn brain_spawn(
 }
 
 /// Price a turn's `result` into the subscription ledger.
-fn record(app: &AppHandle, model: &str, result: &Value) {
+fn record(app: &AppHandle, model: &str, result: &Value, purpose: &str) {
     let Some(usd) = priced(model, result) else { return };
     let Some(ctx) = app.try_state::<Arc<Assistant>>() else { return };
-    let saved = super::budget::record_saved(&super::lock(&ctx), super::now_ms(), model, usd);
+    let saved = super::budget::record_saved(&super::lock(&ctx), super::now_ms(), model, usd, purpose);
     if let Err(e) = saved {
         eprintln!("duck: recording a subscription turn failed: {e}");
     }

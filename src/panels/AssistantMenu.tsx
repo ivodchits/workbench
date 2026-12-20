@@ -1,8 +1,9 @@
 // Assistant menu (step A1): the status-bar control for Duck's API access. Shows this
 // month's API spend against the cap; the popover holds the key (stored in Windows
 // Credential Manager, never shown), a one-token test call through the proxy, the
-// spend by model and purpose, and the budget limits. Talking to Duck is the drawer's
-// job (step A3, the Duck button in the title bar).
+// spend by model, the budget limits, and where each kind of call runs (efficiency
+// plan S1): its setting, and this month's API spend and subscription use. Talking to
+// Duck is the drawer's job (step A3, the Duck button in the title bar).
 // Mirrors the AppearanceMenu's upward popover so it sits naturally in the status bar.
 //
 // Entering the key here works, but the recommended way is `cmdkey` in your own
@@ -21,6 +22,9 @@ import {
   type KeyStatus,
   type Spend,
 } from "../ipc/assistant";
+import { BRAIN_POLICIES } from "../assistant/brain/policy";
+import { PURPOSES, ROUTE_SETTINGS, type PurposeEntry, type RouteSetting } from "../assistant/routes";
+import { setDuckSettings, useDuckState } from "./Assistant/duckState";
 
 const usd = (n: number) => (n < 1 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`);
 
@@ -115,7 +119,7 @@ function AssistantMenu() {
             bottom: 22,
             left: 0,
             zIndex: 200,
-            width: 340,
+            width: 380,
             maxHeight: "80vh",
             overflowY: "auto",
             background: "var(--wb-panel)",
@@ -130,6 +134,8 @@ function AssistantMenu() {
             <>
               <Divider />
               <SpendSection spend={spend} />
+              <Divider />
+              <RoutesSection spend={spend} />
               <Divider />
               <BudgetSection spend={spend} onSaved={() => void refresh()} />
             </>
@@ -303,10 +309,110 @@ function SpendSection({ spend }: { spend: Spend }) {
         <Note tone="error">Past the soft limit ({usd(soft)}).</Note>
       ) : null}
       <Buckets title="by model" rows={spend.byModel} />
-      <Buckets title="by purpose" rows={spend.byPurpose} />
     </>
   );
 }
+
+const SETTING_WORDS: Record<RouteSetting, string> = { auto: "auto", api: "API", subscription: "subscription" };
+
+/** Each entry's share of a month's buckets: the sum over its purposes. */
+const shareOf = (rows: Bucket[], e: PurposeEntry) => rows.filter((b) => e.purposes.includes(b.key)).reduce((n, b) => n + b.costUsd, 0);
+
+/** Where each kind of call runs (S1): its setting, its API spend and what it ran
+ *  on the subscription this month (priced as the API would have). */
+function RoutesSection({ spend }: { spend: Spend }) {
+  const settings = useDuckState().settings;
+  if (!settings) return null;
+  const routes = settings.routes;
+  const known = new Set(PURPOSES.flatMap((e) => e.purposes));
+  const other = spend.byPurpose.filter((b) => !known.has(b.key)).reduce((n, b) => n + b.costUsd, 0);
+  const money = (n: number) => (n > 0.0005 ? usd(n) : "–");
+  const control = (e: PurposeEntry) => {
+    if (e.route.kind === "setting")
+      return (
+        <select
+          aria-label={`${e.label}: where it runs`}
+          value={routes[e.id] ?? "auto"}
+          onChange={(ev) => setDuckSettings({ routes: { ...routes, [e.id]: ev.target.value as RouteSetting } })}
+          style={routeSelect}
+        >
+          {ROUTE_SETTINGS.map((s) => (
+            <option key={s} value={s}>
+              {SETTING_WORDS[s]}
+            </option>
+          ))}
+        </select>
+      );
+    // Duck's threads keep M3's switch, and it reads the same three ways.
+    if (e.id === "thread")
+      return (
+        <select
+          aria-label={`${e.label}: where it runs`}
+          value={settings.brainPolicy}
+          onChange={(ev) => setDuckSettings({ brainPolicy: ev.target.value as (typeof BRAIN_POLICIES)[number] })}
+          style={routeSelect}
+        >
+          {BRAIN_POLICIES.map((s) => (
+            <option key={s} value={s}>
+              {SETTING_WORDS[s]}
+            </option>
+          ))}
+        </select>
+      );
+    return <span style={{ ...routeSelect, border: "none", color: "var(--wb-textFaint)" }}>{e.route.kind === "api" ? "API only" : "per run"}</span>;
+  };
+  const why = (e: PurposeEntry) =>
+    `${e.about}: ${e.needs}.\n${
+      e.route.kind === "setting"
+        ? "auto: the API until Duck's monthly cap, then your subscription. On the subscription it waits when a window is near its limit."
+        : e.route.kind === "own"
+          ? e.route.where
+          : `Stays on the API: ${e.route.why}.`
+    }`;
+  return (
+    <>
+      <SectionLabel>where calls run · this month</SectionLabel>
+      <div style={{ padding: "2px 12px" }}>
+        <div style={{ display: "flex", gap: 6, color: "var(--wb-textFaint)", fontSize: 10 }}>
+          <span style={{ flex: 1 }} />
+          <span style={money1}>API</span>
+          <span style={money1}>subs.</span>
+          <span style={{ width: 84 }} />
+        </div>
+        {PURPOSES.map((e) => (
+          <div key={e.id} style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--wb-textDim2)", lineHeight: 1.7 }}>
+            <span title={why(e)} style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {e.label}
+            </span>
+            <span style={money1}>{money(shareOf(spend.byPurpose, e))}</span>
+            <span style={money1}>{money(shareOf(spend.savedByPurpose, e))}</span>
+            {control(e)}
+          </div>
+        ))}
+        {other > 0.0005 && (
+          <div style={{ display: "flex", gap: 6, color: "var(--wb-textFaint)", lineHeight: 1.7 }}>
+            <span style={{ flex: 1 }}>other</span>
+            <span style={money1}>{usd(other)}</span>
+            <span style={money1} />
+            <span style={{ width: 84 }} />
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+const money1: React.CSSProperties = { width: 46, textAlign: "right", flex: "none" };
+
+const routeSelect: React.CSSProperties = {
+  width: 84,
+  flex: "none",
+  background: "var(--wb-bg)",
+  border: "1px solid var(--wb-border)",
+  color: "var(--wb-textDim2)",
+  font: "10px var(--wb-mono)",
+  padding: "0 2px",
+};
 
 function Buckets({ title, rows }: { title: string; rows: Bucket[] }) {
   if (rows.length === 0) return null;

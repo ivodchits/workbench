@@ -16,7 +16,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
-import { capMessage, errorMessage, getClient, outputSchema, purpose } from "../assistant/client";
+import { capMessage, errorMessage, structured, unusable } from "../assistant/client";
 import { MAIN_MODEL, PRIMITIVE_MODEL } from "../assistant/prompt";
 import { gitLog } from "../ipc/git";
 import { GUESTS, PEOPLE, ROSTER, TEAM_NAMES } from "../office/roster";
@@ -406,29 +406,26 @@ async function writeScene(req: ChatterRequest, model: keyof typeof MODELS): Prom
     recent: [...recent],
     today: Math.random() < TODAY_CHANCE ? pick(speakers) : undefined,
   });
-  const client = await getClient();
-  const msg = await client.messages.create(
-    {
-      model: MODELS[model],
-      max_tokens: MAX_TOKENS,
-      system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
-      // Haiku writes these well without thinking; Sonnet can't turn it off, so low
-      // effort keeps it short.
-      ...(model === "haiku" && { thinking: { type: "disabled" as const } }),
-      output_config: {
-        effort: "low",
-        format: { type: "json_schema", schema: outputSchema(SceneSchema) },
-      },
-      messages: [{ role: "user", content: input }],
+  let tokens = 0;
+  // Haiku writes these well without thinking, and Sonnet keeps them short at low
+  // effort. On the API or the subscription, as the office's route says (S1).
+  const raw = await structured({
+    model: MODELS[model],
+    system: SYSTEM,
+    cacheSystem: true,
+    input,
+    maxTokens: MAX_TOKENS,
+    think: false,
+    purpose: PURPOSE,
+    schema: SceneSchema,
+    onUsage: (_model, u) => {
+      tokens = budgetTokens(u);
     },
-    purpose(PURPOSE),
-  );
-  const tokens = budgetTokens(msg.usage);
-  if (msg.stop_reason === "refusal") return { scene: null, error: "the model declined", tokens };
-  if (msg.stop_reason === "max_tokens") return { scene: null, error: "the scene was cut off", tokens };
-  const text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
-  const parsed = SceneSchema.safeParse(JSON.parse(text));
-  const scene = parsed.success ? cleanScene(parsed.data, speakers) : null;
+  }).catch((e: unknown) => {
+    if (unusable(e)) return null;
+    throw e;
+  });
+  const scene = raw ? cleanScene(raw, speakers) : null;
   if (scene?.topic) remember(recent, scene.topic, RECENT_MAX);
   return scene ? { scene, tokens } : { scene: null, error: "the scene didn't fit the office", tokens };
 }

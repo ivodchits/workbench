@@ -11,7 +11,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
-import { capMessage, errorMessage, getClient, outputSchema, purpose } from "../assistant/client";
+import { capMessage, errorMessage, structured, unusable } from "../assistant/client";
 import { MAIN_MODEL } from "../assistant/prompt";
 import { DRAW_H, DRAW_W, MARKERS, type DuckStroke, type PictionaryReply, type PictionaryRequest, type PictionaryResult } from "../remote/pictionary";
 import { cleanText } from "./officeChatter";
@@ -140,35 +140,36 @@ export function content(req: PictionaryRequest, category = pick(CATEGORIES)) {
   ];
 }
 
-/** `json` read by `schema` and cleaned; null when it doesn't fit. */
-function parsed<S extends z.ZodType>(schema: S, json: unknown, clean: (raw: z.infer<S>) => PictionaryResult | null) {
-  const p = schema.safeParse(json);
-  return p.success ? clean(p.data) : null;
-}
+/** A reply that can't be used is no result. */
+const unfit = (e: unknown) => {
+  if (unusable(e)) return null;
+  throw e;
+};
+
+/** One call, on the API or the subscription as the office's route says (S1). */
+const ask = <S extends z.ZodType>(schema: S, guess: boolean, req: PictionaryRequest) =>
+  structured({
+    model: MAIN_MODEL,
+    maxTokens: guess ? 2_000 : 12_000,
+    system: guess ? GUESS_SYSTEM : DRAW_SYSTEM,
+    input: content(req),
+    // A drawing that reads needs some thought about its shapes; a guess, little.
+    think: !guess,
+    effort: guess ? "low" : "medium",
+    purpose: PURPOSE,
+    schema,
+  }).catch(unfit);
 
 async function play(req: PictionaryRequest): Promise<PictionaryReply> {
   const guess = req.kind === "guess";
-  const schema = guess ? GuessSchema : DrawSchema;
-  const client = await getClient();
-  const msg = await client.messages.create(
-    {
-      model: MAIN_MODEL,
-      max_tokens: guess ? 2_000 : 12_000,
-      system: guess ? GUESS_SYSTEM : DRAW_SYSTEM,
-      output_config: {
-        // A drawing that reads needs some thought about its shapes; a guess, little.
-        effort: guess ? "low" : "medium",
-        format: { type: "json_schema", schema: outputSchema(schema) },
-      },
-      messages: [{ role: "user", content: content(req) }],
-    },
-    purpose(PURPOSE),
-  );
-  if (msg.stop_reason === "refusal") return { result: null, error: "the model declined" };
-  if (msg.stop_reason === "max_tokens") return { result: null, error: "the reply was cut off" };
-  const text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
-  const json: unknown = JSON.parse(text);
-  const result = guess ? parsed(GuessSchema, json, cleanGuess) : parsed(DrawSchema, json, cleanDrawing);
+  let result: PictionaryResult | null;
+  if (guess) {
+    const raw = await ask(GuessSchema, true, req);
+    result = raw ? cleanGuess(raw) : null;
+  } else {
+    const raw = await ask(DrawSchema, false, req);
+    result = raw ? cleanDrawing(raw) : null;
+  }
   return result ? { result } : { result: null, error: guess ? "no guess came back" : "the drawing didn't fit the board" };
 }
 

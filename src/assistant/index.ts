@@ -43,6 +43,7 @@ import {
   attachPrune,
   onUsage,
   replayCalls,
+  subscriptionOneShot,
   type Spend,
   type UsageRecord,
 } from "../ipc/assistant";
@@ -52,7 +53,8 @@ import { listMonitors, saveScreenshot, screenshot } from "../ipc/screen";
 import { badgeText, createAutopilot, ipcAutopilotBackend, type AutopilotManager } from "./autopilot";
 import { createDecisionsLog, ipcDecisionsLogBackend, sessionOfRow, trustEntry } from "./decisionsLog";
 import { ipcPlanStore } from "./generatedPlan";
-import { capMessage, errorMessage, getClient, oneShot, structured } from "./client";
+import { apiStructured, capMessage, errorMessage, getClient, oneShot, setStructuredRoute, structured } from "./client";
+import { createRouter, sleepFor } from "./router";
 import {
   CAPTURE_SYSTEM,
   CaptureOut,
@@ -278,6 +280,8 @@ const TIDY_CHECK_MS = 5 * 60_000;
 const DAYLOG_CALL_MS = 5 * 60_000;
 /** The daily log (J1), on the core where Duck's main is. */
 let dayLog: DayLog | null = null;
+/** How long a reading of Duck's monthly cap holds, for the router (S1). */
+const CAP_FRESH_MS = 30_000;
 /** How often routines (step L4) check what's due. */
 const ROUTINE_CHECK_MS = 60_000;
 /** A thread a surface showed this recently counts as open there (L4). */
@@ -1512,6 +1516,25 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
   const s = createThreadStore(onlyThreads(ipcBackend, (t) => t.mode !== ORCHESTRATOR_MODE.id));
   await s.load();
   const settings = await loadSettings();
+  // Every `structured` call runs where its purpose's setting says: the API or your
+  // subscription (efficiency plan S1). The cap is read at most every half minute.
+  let capRead: { at: number; capped: Promise<boolean> } | null = null;
+  setStructuredRoute(
+    createRouter({
+      setting: (id) => settings.get().routes[id] ?? "auto",
+      monthCapped: () => {
+        if (!capRead || Date.now() - capRead.at > CAP_FRESH_MS)
+          capRead = { at: Date.now(), capped: getSpend().then((s) => s.capReached, () => false) };
+        return capRead.capped;
+      },
+      limits: () => localPort.usageLimits(),
+      now: Date.now,
+      sleep: sleepFor,
+      api: apiStructured,
+      subscription: subscriptionOneShot,
+    }).call,
+  );
+  scope.add(() => setStructuredRoute(null));
   // Without its store, trust falls back to W2's cards rather than keeping Duck off.
   const trust = await createTrustStore(ipcTrustBackend).catch((e: unknown) => {
     console.error("duck: trust didn't load; every consequential call asks", e);
@@ -1585,13 +1608,15 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
     port: d.fleetPort,
     backend: ipcAutopilotBackend,
     journal: decisionsLog,
-    // A run's shepherd's calls are counted on its run (AM7.1).
+    // A run's shepherd's calls on the API are counted on its run (AM7.1).
     call: ({ run, ...r }) =>
       structured({
         ...r,
         ...(run && {
-          onUsage: (model, u) =>
-            void runStore.addUsage(run.runId, "shepherd", fromApi(u, callCost(model, u))).catch((e: unknown) => console.warn("autonomous: a shepherd's usage wasn't recorded", e)),
+          onUsage: (model, u, backend) => {
+            if (backend !== "api") return;
+            void runStore.addUsage(run.runId, "shepherd", fromApi(u, callCost(model, u))).catch((e: unknown) => console.warn("autonomous: a shepherd's usage wasn't recorded", e));
+          },
         }),
       }),
     readFile,

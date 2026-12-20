@@ -126,6 +126,8 @@ pub struct Spend {
     /// This month's turns on the subscription brain (step M3), priced as the API
     /// would have: credits spared, not spent.
     pub saved_usd: f64,
+    /// `saved_usd` by purpose (S1): what each kind of call ran on the subscription.
+    pub saved_by_purpose: Vec<Bucket>,
     /// The YouTube Data API units today's searches used (step H3), of the 10,000
     /// free a day.
     pub youtube_units_today: i64,
@@ -153,11 +155,12 @@ pub fn quota_today(conn: &Connection, service: &str) -> rusqlite::Result<i64> {
     )
 }
 
-/// Record one subscription-brain turn (step M3) at its API price.
-pub fn record_saved(conn: &Connection, ts: i64, model: &str, api_usd: f64) -> rusqlite::Result<()> {
+/// Record one turn or call on the subscription (steps M3, S1) at its API price,
+/// under what it was for.
+pub fn record_saved(conn: &Connection, ts: i64, model: &str, api_usd: f64, purpose: &str) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO assistant_subscription_usage (ts, model, api_usd) VALUES (?1, ?2, ?3)",
-        rusqlite::params![ts, model, api_usd],
+        "INSERT INTO assistant_subscription_usage (ts, model, api_usd, purpose) VALUES (?1, ?2, ?3, ?4)",
+        rusqlite::params![ts, model, api_usd, purpose],
     )?;
     Ok(())
 }
@@ -169,10 +172,10 @@ pub fn spend(conn: &Connection, limits: Limits) -> rusqlite::Result<Spend> {
         |r| r.get(0),
     )?;
     let month_usd = month_to_date(conn)?;
-    let buckets = |column: &str| -> rusqlite::Result<Vec<Bucket>> {
+    let buckets = |column: &str, table: &str, cost: &str| -> rusqlite::Result<Vec<Bucket>> {
         let mut stmt = conn.prepare(&format!(
-            "SELECT {column}, COUNT(*), SUM(cost_usd) FROM assistant_usage
-             WHERE ts >= {MONTH_START} GROUP BY {column} ORDER BY SUM(cost_usd) DESC"
+            "SELECT {column}, COUNT(*), SUM({cost}) FROM {table}
+             WHERE ts >= {MONTH_START} GROUP BY {column} ORDER BY SUM({cost}) DESC"
         ))?;
         let rows = stmt.query_map([], |r| {
             Ok(Bucket {
@@ -196,8 +199,9 @@ pub fn spend(conn: &Connection, limits: Limits) -> rusqlite::Result<Spend> {
         youtube_units_today: quota_today(conn, "youtube")?,
         today_usd,
         month_usd,
-        by_model: buckets("model")?,
-        by_purpose: buckets("purpose")?,
+        by_model: buckets("model", "assistant_usage", "cost_usd")?,
+        by_purpose: buckets("purpose", "assistant_usage", "cost_usd")?,
+        saved_by_purpose: buckets("purpose", "assistant_subscription_usage", "api_usd")?,
         limits,
         soft_reached: month_usd >= limits.hard_cap_usd * limits.soft_ratio,
         cap_reached: month_usd >= limits.hard_cap_usd,
@@ -275,11 +279,15 @@ mod tests {
         let db = DuckDb::open_in_memory().unwrap();
         let conn = db.conn.lock().unwrap();
         let now = now_ms();
-        record_saved(&conn, now, "claude-sonnet-5-5", 0.25).unwrap();
-        record_saved(&conn, now, "claude-sonnet-5-5", 0.5).unwrap();
-        record_saved(&conn, now - 40 * 86_400_000, "claude-sonnet-5-5", 9.0).unwrap();
+        record_saved(&conn, now, "claude-sonnet-5-5", 0.25, "thread").unwrap();
+        record_saved(&conn, now, "claude-haiku-5-5", 0.5, "summary").unwrap();
+        record_saved(&conn, now, "claude-haiku-5-5", 0.125, "summary").unwrap();
+        record_saved(&conn, now - 40 * 86_400_000, "claude-sonnet-5-5", 9.0, "thread").unwrap();
         let s = spend(&conn, Limits::default()).unwrap();
-        assert!((s.saved_usd - 0.75).abs() < 1e-9);
+        assert!((s.saved_usd - 0.875).abs() < 1e-9);
+        assert_eq!(s.saved_by_purpose[0].key, "summary");
+        assert_eq!(s.saved_by_purpose[0].calls, 2);
+        assert_eq!(s.saved_by_purpose.len(), 2);
         assert_eq!(s.month_usd, 0.0);
         assert!(!s.soft_reached);
     }

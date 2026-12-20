@@ -7,6 +7,7 @@ import { getPref, setPref } from "../ipc/prefs";
 import { DEFAULT_ANNOUNCE, type AnnounceSettings, type SpeakWhen } from "./announce";
 import { DUCK_PERMISSION_MODES, EFFORTS, SESSION_MODELS } from "../util/models";
 import { BRAIN_POLICIES, type BrainPolicy } from "./brain/policy";
+import { cleanRoutes, type RouteSettings } from "./routes";
 import { DEFAULT_FIREFOX, siteOf, type FirefoxSettings } from "./browser";
 
 /** A worker task's tier (step D1): how much model and effort it gets. */
@@ -261,6 +262,9 @@ export interface DuckSettings {
   /** Which brain answers (step M3): `auto` moves to the subscription when the API
    *  credits run low and back when they allow; `api` / `subscription` pin one. */
   brainPolicy: BrainPolicy;
+  /** Where each kind of API call runs (efficiency plan S1, `routes.ts`): an
+   *  entry's id to `api`, `subscription` or `auto` (the default). */
+  routes: RouteSettings;
   /** The built-in modes whose threads think on your subscription (step D3, an
    *  experiment): `chat`, `duck`. Your own modes say so in their skill. */
   sessionModes: string[];
@@ -315,6 +319,7 @@ export const DEFAULT_SETTINGS: DuckSettings = {
   compactAt: 100_000,
   google: DEFAULT_GOOGLE,
   brainPolicy: "auto",
+  routes: {},
   sessionModes: [],
   sessionModel: "sonnet",
   home: null,
@@ -381,6 +386,7 @@ export function cleanSettings(raw: unknown): Partial<DuckSettings> {
   const compact = whole(r.compactAt, 900_000);
   if (compact !== undefined) out.compactAt = compact === 0 ? 0 : Math.max(COMPACT_MIN, compact);
   if (BRAIN_POLICIES.includes(r.brainPolicy as BrainPolicy)) out.brainPolicy = r.brainPolicy as BrainPolicy;
+  if (r.routes && typeof r.routes === "object") out.routes = cleanRoutes(r.routes);
   if (Array.isArray(r.sessionModes))
     out.sessionModes = [...new Set(r.sessionModes.filter((m): m is string => m === "chat" || m === "duck"))];
   if (r.sessionModel === "sonnet" || r.sessionModel === "opus") out.sessionModel = r.sessionModel;

@@ -56,6 +56,7 @@ pub mod drive;
 pub mod sheets;
 pub mod steam;
 pub mod subscription_brain;
+pub mod oneshot;
 mod threads;
 mod timings;
 mod trust;
