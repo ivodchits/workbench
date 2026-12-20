@@ -461,6 +461,81 @@ actions, usable by you and by Claude.
   - What would Tristan need to add for a small supported command surface? Draft the message
     to him; you send it.
 - **Done when:** each action below is marked: works now, needs Tristan, or not possible.
+- **Findings (2026-12-20, from the code and read-only requests; Unity was closed):**
+  - **ADMIN_TOOL is compiled in your Editor:** the define is on every platform group in
+    `ProjectSettings.asset:897-919`. Admin Tool code has no asmdef, so it is in Assembly-CSharp;
+    only non-admin builds strip it (`AdminToolBuildProcessor.cs:49-53`). Its saved sign-in is
+    DPAPI-encrypted JSON under `%USERPROFILE%\AppData\LocalLow\TinyWizard\<product>\` (AWS SSO,
+    GitHub, Jenkins token). The Editor's copies, under "Overclash", were renewed on 17 Dec.
+    They are readable only by your Windows user, which the Editor runs as. Silent restore exists
+    (`AccountBase.TryAutoSignIn`, `allowInteractive:false`) but has no static entry point, and
+    two instances (the window and a script) could race on a token refresh.
+  - **Without the window:** the stores and providers have no UI code. The conditional manifest
+    write is S3 If-Match, with a 412 turned into `RemoteRevisionConflictException`
+    (`StaticDataProvider.PutManifestAsync`, `RegionDataProvider.PublishManifestAsync`). Data
+    files are created with If-None-Match. `VersionUploadValidation` is public and static. The
+    rest is in UI classes and can't be called without the window: the read-merge-put-retry loop,
+    undo, the Jenkins start, and the image-tag orchestration (`VersionUploadBehaviour`,
+    `BuildParametersOverlay`). Gap: `PutVersionSettingsAsync` writes with no If-Match. The
+    `builds.start` permission is marked "not yet wired in UI".
+  - **Static Data Manager:** not usable for writes under the rules. It uses static AWS keys
+    from `TitleData/Editor/awsconfig.json`, which skips the Admin Tool's permissions; that file
+    is **tracked in git**, as is `ExternalTools/StaticDataTool/awsconfig.json`. It also
+    confirms in a modal dialog, has no remote-unchanged check, and uploads the manifest *before*
+    the data files. Its refusal of a taken name checks names only.
+  - **"Development" is Sandbox.** The game client's Sandbox and Staging configs read the
+    **same** static data root and the same regions file (`EnvironmentConfig-*.asset:16-18`).
+    So a Sandbox manifest write is also seen by Staging builds (Q10).
+  - **Readable with no Editor and no sign-in** (checked): the data manifest
+    (`https://d1t3wiqmms2fwo.cloudfront.net/Manifest.json`; live
+    `https://data.cdn.live.twbr.tinywizard.dev/Manifest.json`), the regions file (backend
+    gateway and matchmaking per full version, with enabled/maintenance/outOfDate), and whether a
+    data version is uploaded (HEAD `StaticData_<v>.json`: 200 exists, 403 missing). The game
+    version (`bundleVersion`) and the repo manifest (`TitleData/Resources/Manifest.json`) come
+    from the repo. `tools/devharness/twdev/regions.py` already reads the regions and can be
+    reused. Jenkins refuses anonymous reads (403), so build status needs the Admin Tool's
+    sign-in. The image tags are in a GitHub repo and need GitHub sign-in.
+  - **Pipeline:** `com.unity.pipeline` 1.0 is installed. While Unity is open it serves loopback
+    HTTP on 7800-7849, and `unity command script eval` runs any C#. Its token file must not be
+    read or printed. The `unity` CLI isn't on this machine, and calling it was not tried
+    (Unity closed).
+
+  | Action | Verdict |
+  |---|---|
+  | Card reads: versions, manifest repo vs remote, data uploaded, regions, dev behind | **Works now**, no Editor |
+  | Build status | **Needs Tristan** (or the Pipeline plus his session wiring); Jenkins needs sign-in |
+  | Download a data version | **Works now**, public GET |
+  | Make the next data version locally | **Works now**, local files (T4's script) |
+  | Map a game version (Sandbox manifest) | **Needs Tristan**: the conditional write exists, the session entry point doesn't. Until then the card prepares it and opens the Admin Tool's Versions tab |
+  | Upload a data version to Sandbox | **Needs Tristan**: the Admin Tool only copies Sandbox to Staging/Live, and the only uploader is the Static Data Manager's static keys. Until then T4's fallback applies: prepare it and open the Static Data Manager for your click |
+  | Backend and match server state | Regions **work now**; version settings and image tags **need Tristan** |
+  | Start a Sandbox backend build | **Needs Tristan** (`builds.start` not wired, no Sandbox guard) |
+  | Set a Sandbox version's image tags | **Needs Tristan** |
+  | Any write to Staging or Live | **Not possible** here, by rule 3 |
+
+  - **Live checks owed, with Unity open:** install the `unity` CLI, check that a Pipeline
+    `script eval` can see the Admin Tool's types, and that a silent restore of the saved
+    sign-in succeeds there. Both are reads; no upload.
+  - **Draft message to Tristan** (you send it):
+
+    > Hi Tristan, I'd like to drive a few Admin Tool actions from a script in the Editor (through
+    > Unity Pipeline), so I can check a branch's release state without opening the window. I
+    > want to reuse your sign-in and permission checks rather than add a second uploader. Would
+    > you be up for a small static surface, Sandbox only, something like:
+    > 1. `AdminToolSession.TryRestoreSilentlyAsync()`: the saved sign-in plus roles, no prompt,
+    >    and one session shared with the window so token refreshes don't race.
+    > 2. `GetVersionState(version)`: manifest entry, region entry, version settings and image
+    >    tags.
+    > 3. `GetBuildStatus(queueOrBuild)` and `StartBackendBuild(branch, version)`, gated on
+    >    `builds.start` and refused off Sandbox.
+    > 4. `SetImageTags(version, backend, match)`, with your expected-SHA check.
+    > 5. `PutManifest(manifest, etag)`, which returns the conflict instead of merging. Could
+    >    `PutVersionSettingsAsync` get an If-Match too?
+    > 6. `UploadStaticData(version, file)`: If-None-Match into Sandbox, so the Static Data
+    >    Manager's committed keys aren't needed.
+    >
+    > Every write would still be confirmed by me in a before/after view. Happy to write the
+    > first draft as a PR for you to review if that's easier.
 
 ### Step T2 — Project cards in Workbench
 - **Goal:** A generic card any project can define. No TinyWizard code in Workbench.
@@ -533,6 +608,7 @@ Q1–Q8 were answered on 2026-12-20; the answers are settled decisions 7–13.
 | # | Question | Proposed answer |
 |---|---|---|
 | Q9 | Does the home server run Workbench, which the fleet needs (F7's Linux build, F8's windowless instance)? | Yes, so the fleet plan's F7 and F8 come next after this plan. Until then W1 works whenever any machine at home is on. |
+| Q10 | The game client's Sandbox and Staging read the same static data manifest and regions file, so a "development only" manifest write also reaches Staging builds. Is that acceptable for the card's writes? | Yes, but the before/after view says "also seen by Staging builds" on every manifest change. |
 
 ## Order
 
@@ -753,7 +829,12 @@ T6 (localization first; the rest as T3 and T4 land)
   refusal text, the offer rules, the size words, the edit store, and the group in the tab (jsdom). LFS copies aren't tested (no
   git-lfs in the tests). Live test owed: in TinyWizard with Unity open, set up the note, restore real font noise, bring it back,
   and switch branches through the one-click restore; the turn-end notice after a session's turn.)
-- [ ] T1 Spike: what can be driven
+- [x] T1 Spike: what can be driven (2026-12-20; findings, the verdict per action and the
+  message to Tristan are under Step T1. Reads need no Editor; every write needs Tristan's small
+  surface, with T4's open-the-window fallback until then. Q10 opened. Live checks owed with
+  Unity open: the `unity` CLI, a Pipeline `script eval` seeing the Admin Tool, a silent
+  restore of the saved sign-in. Security note for you: two files of static AWS keys are
+  tracked in the team repo.)
 - [ ] T2 Project cards in Workbench
 - [ ] T3 The card, read-only
 - [ ] T4 Static data actions
