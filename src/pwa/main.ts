@@ -32,6 +32,7 @@ import { initNotes, openNotes } from "./notes";
 import { initPush, takeLaunchInstance } from "./push";
 import type { RemoteSnapshot } from "../remote/protocol";
 import { load, saver } from "./store";
+import { initWake, takeWakeLaunch, wakeLaunch } from "./wake";
 
 /** How often the waiting view asks whether the desktop has decided. */
 const WAIT_POLL_MS = 2000;
@@ -134,7 +135,10 @@ async function showApp(): Promise<void> {
     if (!focusItem(id)) openConsole(id);
   };
   initPush(openPushed);
-  initDuck({ console: (id) => openConsole(id), refused: lostAccess });
+  initWake();
+  initDuck({ console: (id) => openConsole(id), refused: lostAccess, wake: () => void wakeLaunch() });
+  // Opened by the "Wake" shortcut (W1): the machine there is to wake.
+  if (takeWakeLaunch()) void wakeLaunch();
   const runs = initAutonomous({ refused: lostAccess });
   // Opened by tapping a decision's push (AM6.2): that project's run screen.
   const runLaunch = takeLaunchRun();

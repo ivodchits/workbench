@@ -64,6 +64,19 @@ header { display: flex; align-items: center; justify-content: space-between; gap
   min-height: 38px; max-width: 38vw; padding: 4px 6px; font: 13px var(--wb-mono);
   color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
 }
+/* Machines that are off, with wake (efficiency plan W1). */
+.wake-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.wake-list[hidden] { display: none; }
+.wake-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px;
+  border: 1px solid var(--line); border-radius: 8px; font-size: 14px;
+}
+.wake-name { font-weight: 600; }
+.wake-state { color: var(--dim); flex: 1; }
+.wake-row[data-state="busy"] .wake-state { color: var(--accent); }
+.wake-row[data-state="on"] .wake-state { color: var(--done); }
+.wake-btn { min-height: 38px; padding: 6px 14px; color: var(--accent); border-color: var(--accent); }
+.wake-note { flex-basis: 100%; color: var(--needs); font-size: 13px; }
 #conn.live { color: var(--done); }
 #conn.off { color: var(--needs); }
 #conn.wait { color: var(--dim); }

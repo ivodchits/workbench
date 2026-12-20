@@ -485,6 +485,8 @@ pub struct PhoneInstance {
     pub main: bool,
     /// The machine answering.
     pub here: bool,
+    /// It may be woken and has said its network address (efficiency plan W1).
+    pub wakeable: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1074,9 +1076,16 @@ impl Fleet {
                 online: up(&m.id),
                 main: main.as_deref() == Some(m.id.as_str()),
                 here: m.id == inner.me,
+                wakeable: m.id != inner.me && m.lan.is_some() && cfg.wake.contains(&m.id),
             })
             .collect();
         PhoneFleet { here: inner.me.clone(), main, pinned: cfg.pin.is_some(), instances }
+    }
+
+    /// Machine `id` is linked to this one (or is it).
+    pub fn is_up(&self, id: &str) -> bool {
+        let inner = self.inner.lock().unwrap();
+        id == inner.me || inner.links.contains_key(id)
     }
 
     /// This machine's fleet id.

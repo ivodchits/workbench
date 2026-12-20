@@ -2,6 +2,7 @@
     <string name="app_name">Workbench</string>
     <string name="main_activity_title">Workbench</string>
     <string name="tile_label">Talk to Duck</string>
+    <string name="wake_tile_label">Wake a machine</string>
     <string name="widget_description">Talk to Duck, and what needs you</string>
     <string name="widget_idle">Tap to open Duck</string>
     <string name="widget_talk">Talk</string>

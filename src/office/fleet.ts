@@ -17,12 +17,15 @@
 
 import type { RemoteInstance, RemoteProject, RemoteSnapshot } from "../remote/protocol";
 import { fleetRail } from "../state/fleetRail";
+import type { WakeMachine } from "../pwa/wakeState";
 
 /** What the office server adds to the snapshot when there are other machines. */
 export interface OfficeFleet {
   /** This machine's name. */
   here: string;
   peers: { machine: string; name: string; snapshot: RemoteSnapshot }[];
+  /** Every other machine, on or off, for the sidebar's wake buttons (W1). */
+  machines?: WakeMachine[];
 }
 
 export type OfficeFrame = RemoteSnapshot & { fleet?: OfficeFleet };

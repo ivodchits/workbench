@@ -67,6 +67,7 @@ mod relay;
 mod server;
 mod transcript;
 mod uploads;
+mod wake;
 
 /// The biggest file a session takes from the phone or another machine.
 pub fn uploads_max() -> usize {

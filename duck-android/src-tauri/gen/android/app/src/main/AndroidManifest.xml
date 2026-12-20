@@ -102,6 +102,17 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+        <!-- Wake a machine that's off (efficiency plan W1). -->
+        <service
+            android:name=".WakeTile"
+            android:icon="@drawable/ic_wake"
+            android:label="@string/wake_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <receiver android:name=".DuckWidget" android:exported="false">
             <intent-filter>

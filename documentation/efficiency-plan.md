@@ -671,7 +671,25 @@ T6 (localization first; the rest as T3 and T4 land)
   to the list as the desktop would): `I`, `2`, `1`, `R` with text and Enter, `N`, `L`, `X`, `Esc` sent exactly the six actions, and
   each item left as the next one's worker opened in the sidebar. Live test owed: the same keys in the dev office against real
   sessions, with one item on another machine of the fleet.)
-- [ ] W1 Wake from the phone
+- [x] W1 Wake from the phone (`remote/wake.rs`: `POST /api/fleet/wake {id}`, paired devices only, hands the wake to `Fleet::wake`,
+  which sends from here when this machine is on the sleeper's LAN, else asks one that is (F4.1). It answers at once (202 with who sent
+  it, 409 with why none went), then watches the machine's link for 90 s and pushes "desktop is on" when it's up (tag `wake-<id>`; a
+  second tap doesn't watch twice). `/api/fleet` gained `wakeable` per machine (allowed, LAN known, not the one answering;
+  `Fleet::is_up` beside it). The office has the same route behind its session (`/office/api/fleet/wake`), and its frame now lists every
+  other machine, on or off, as `fleet.machines`. The rows are shared: `pwa/wakeState.ts` (pure: off → wake → "waking…" → "on" for
+  15 s once its link is up, or "didn't come up" after 90 s, or "couldn't wake" with the reason; try again on both) and
+  `pwa/wakeList.ts` (the DOM). Phone: a list under the header (`pwa/wake.ts`) that asks for `/api/fleet` every 3 s while a machine
+  wakes. Office: a "Machines" section in the sidebar under the link (`office/machines.ts`); a woken machine's snapshot brings the fresh
+  frame. One tap: **one** "Wake a machine" shortcut in the manifest (`/?wake=1`), not one per machine as planned. The manifest is
+  served without a token, so per-machine names would show to anyone with the address, and an installed app rarely re-reads it. It
+  and the Android app's new Quick Settings tile (`WakeTile`, launch `wake`) wake the one machine that's off and may be woken, read from
+  a fresh list, else show the list. Duck's `wake_machine` already ran through `Fleet::wake` at the main, from the phone too, so
+  it's unchanged. Tests: an unpaired (or waiting) device refused before anything is sent; the relay picked (the fleet test: the server
+  at home sends for the laptop away, and the phone's list says `wakeable` on whichever machine it asks); the watch timing out; the
+  row steps (TS). Headless Edge against a fake Workbench (the built phone page and office): wake → waking… → on in both, the
+  shortcut's one-tap wake, and a failed wake's reason. Live test owed: from the phone off the home network, with the laptop or
+  server on, the desktop wakes from sleep and the push arrives; F4.1's soft-off (S5) check (BIOS Wake on LAN on, ErP/deep sleep off,
+  wired Ethernet, maybe Windows' Fast Startup off); the tile in a new APK build.)
 - [ ] G2 Repo cleanup
 - [ ] G1 Churn guard
 - [ ] M1 Compare

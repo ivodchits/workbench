@@ -240,6 +240,7 @@ fn router(state: Arc<RemoteState>, port: u16) -> Router {
         .route("/office/api/session", post(start_session))
         .route("/office/api/state", get(api_state))
         .route("/office/api/action", post(api_action))
+        .route("/office/api/fleet/wake", post(api_wake))
         .route("/office/api/stats", get(api_stats))
         .route("/office/api/prefs", get(get_prefs).put(put_prefs))
         .route("/office/api/ws", get(api_ws))
@@ -391,7 +392,9 @@ fn prefs_ok(body: &[u8]) -> Option<String> {
 
 /// The office's snapshot frame (fleet plan F9.3): this machine's snapshot, and the
 /// other machines' beside it as `fleet: { here, peers: [{machine, name, snapshot}] }`,
-/// so the page puts everyone on one floor. Just this machine's with no peers.
+/// so the page puts everyone on one floor. Beside them, `machines`: every other
+/// machine, on or off, for the sidebar's wake buttons (efficiency plan W1). Just this
+/// machine's with no other machine.
 pub(super) fn frame(state: &RemoteState, local: &str) -> String {
     let Some(view) = state.app.try_state::<Arc<crate::fleet::view::FleetView>>() else {
         return local.to_string();
@@ -400,11 +403,24 @@ pub(super) fn frame(state: &RemoteState, local: &str) -> String {
     let Some(fleet) = crate::fleet::get(&state.app) else {
         return local.to_string();
     };
-    compose(local, &fleet.id(), |m| fleet.name_of(m), &peers)
+    let machines: Vec<Value> = fleet
+        .phone_list()
+        .instances
+        .into_iter()
+        .filter(|m| !m.here)
+        .map(|m| json!({ "id": m.id, "name": m.name, "kind": m.kind, "online": m.online, "wakeable": m.wakeable }))
+        .collect();
+    compose(local, &fleet.id(), |m| fleet.name_of(m), &peers, machines)
 }
 
-fn compose(local: &str, me: &str, name_of: impl Fn(&str) -> Option<String>, peers: &[(String, String)]) -> String {
-    if peers.is_empty() {
+fn compose(
+    local: &str,
+    me: &str,
+    name_of: impl Fn(&str) -> Option<String>,
+    peers: &[(String, String)],
+    machines: Vec<Value>,
+) -> String {
+    if peers.is_empty() && machines.is_empty() {
         return local.to_string();
     }
     let Ok(mut v) = serde_json::from_str::<Value>(local) else {
@@ -418,7 +434,7 @@ fn compose(local: &str, me: &str, name_of: impl Fn(&str) -> Option<String>, peer
         })
         .collect();
     if let Some(obj) = v.as_object_mut() {
-        obj.insert("fleet".into(), json!({ "here": name_of(me).unwrap_or_default(), "peers": list }));
+        obj.insert("fleet".into(), json!({ "here": name_of(me).unwrap_or_default(), "peers": list, "machines": machines }));
     }
     v.to_string()
 }
@@ -459,6 +475,19 @@ async fn api_action(State(state): State<Arc<RemoteState>>, headers: HeaderMap, b
         }
         Err(_) => StatusCode::BAD_REQUEST.into_response(),
     }
+}
+
+/// Wake a machine that's off, from the sidebar's machine list (efficiency plan W1):
+/// as the phone's `/api/fleet/wake`, behind the office's session.
+async fn api_wake(State(state): State<Arc<RemoteState>>, headers: HeaderMap, body: Bytes) -> Response {
+    let access = if state.office.valid(bearer(&headers).as_deref()) {
+        super::Access::Granted("office".into())
+    } else {
+        super::Access::Denied
+    };
+    let app = state.app.clone();
+    let (status, v) = super::wake::answer(access, &body, |id| super::wake::start(app, id)).await;
+    (status, Json(v)).into_response()
 }
 
 async fn api_ws(ws: WebSocketUpgrade, State(state): State<Arc<RemoteState>>, headers: HeaderMap) -> Response {
@@ -668,14 +697,19 @@ mod tests {
     #[test]
     fn the_frame_carries_the_other_machines_beside_this_ones() {
         let local = r#"{"instances":[{"id":"a"}]}"#;
-        assert_eq!(compose(local, "me", |_| None, &[]), local);
+        assert_eq!(compose(local, "me", |_| None, &[], vec![]), local);
         let names = |m: &str| Some(if m == "me" { "desktop".to_string() } else { "laptop".to_string() });
-        let out: Value = serde_json::from_str(&compose(local, "me", names, &[("L".into(), r#"{"instances":[]}"#.into())])).unwrap();
+        let out: Value = serde_json::from_str(&compose(local, "me", names, &[("L".into(), r#"{"instances":[]}"#.into())], vec![])).unwrap();
         assert_eq!(out["instances"][0]["id"], "a");
         assert_eq!(out["fleet"]["here"], "desktop");
         assert_eq!(out["fleet"]["peers"][0]["machine"], "L");
         assert_eq!(out["fleet"]["peers"][0]["name"], "laptop");
         assert_eq!(out["fleet"]["peers"][0]["snapshot"]["instances"], json!([]));
+        // A machine that's off is still listed, for its wake button (W1).
+        let off = json!({ "id": "D", "name": "desktop", "online": false, "wakeable": true });
+        let out: Value = serde_json::from_str(&compose(local, "me", names, &[], vec![off.clone()])).unwrap();
+        assert_eq!(out["fleet"]["peers"], json!([]));
+        assert_eq!(out["fleet"]["machines"], json!([off]));
     }
 
     #[test]

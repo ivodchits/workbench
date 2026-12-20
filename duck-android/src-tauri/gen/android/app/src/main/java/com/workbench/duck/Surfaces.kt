@@ -1,6 +1,6 @@
 // Duck's ways in besides the app icon (R4): the Quick Settings tile, which turns
-// conversation mode on and off, and the home-screen widget, a talk button and a
-// status line. The widget shows what the page last told it (`widget_status`):
+// conversation mode on and off; the wake tile (efficiency plan W1); and the
+// home-screen widget, a talk button and a status line. The widget shows what the page last told it (`widget_status`):
 // the app can't ask the desktop by itself, so the line says how old it is.
 
 package com.workbench.duck
@@ -37,6 +37,26 @@ class DuckTile : TileService() {
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     if (Build.VERSION.SDK_INT >= 34)
       startActivityAndCollapse(PendingIntent.getActivity(this, 2, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+    else @Suppress("DEPRECATION") startActivityAndCollapse(intent)
+  }
+}
+
+/** Wake a machine that's off (efficiency plan W1): opens the page, which wakes the
+ *  one machine there is to wake, or shows the list. */
+class WakeTile : TileService() {
+  override fun onStartListening() {
+    qsTile?.apply {
+      state = Tile.STATE_INACTIVE
+      updateTile()
+    }
+  }
+
+  override fun onClick() {
+    val intent = Intent(this, MainActivity::class.java)
+      .putExtra(MainActivity.LAUNCH, "wake")
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    if (Build.VERSION.SDK_INT >= 34)
+      startActivityAndCollapse(PendingIntent.getActivity(this, 3, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
     else @Suppress("DEPRECATION") startActivityAndCollapse(intent)
   }
 }

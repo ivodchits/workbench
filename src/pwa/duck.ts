@@ -248,7 +248,11 @@ let retry: ReturnType<typeof setTimeout> | null = null;
 let wantThread: string | null = null;
 let stopDuck: (() => void) | null = null;
 let stuck = true;
-let deps: { console: (instanceId: string) => void; refused: () => void } = { console: () => {}, refused: () => {} };
+let deps: { console: (instanceId: string) => void; refused: () => void; wake: () => void } = {
+  console: () => {},
+  refused: () => {},
+  wake: () => {},
+};
 // R3: what a shortcut or a share asked for.
 /** Open on a new thread once the threads are known, not the last one. */
 let fresh = false;
@@ -2136,6 +2140,7 @@ export function initDuck(d: typeof deps): void {
     listen: listenOnce,
     talk: talkFromApp,
     open: () => openDuck(),
+    wake: () => deps.wake(),
     pushed: (to) => {
       if (to.threadId) openDuck(to.threadId);
       else if (to.instanceId) deps.console(to.instanceId);

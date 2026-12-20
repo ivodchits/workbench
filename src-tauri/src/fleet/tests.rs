@@ -681,8 +681,13 @@ async fn a_machine_thats_off_is_woken_from_its_network() {
     // Not allowed yet.
     let err = laptop.wake("desk").await.unwrap_err();
     assert!(err.contains("isn’t set to be woken"), "{err}");
+    let phone_says = |f: &Arc<Fleet>| f.phone_list().instances.iter().find(|i| i.id == "desk").map(|i| (i.online, i.wakeable));
+    assert_eq!(phone_says(&laptop), Some((false, false)));
     laptop.set_wakeable("desk", true);
     until("allowed on the server", || server.status().config.wake.contains(&"desk".to_string())).await;
+    // The phone's list offers it a wake button (W1), on whichever machine it asks.
+    assert_eq!(phone_says(&server), Some((false, true)));
+    assert!(!laptop.is_up("desk") && laptop.is_up(&laptop.id()));
 
     // From the laptop, away: the server, at home, sends it.
     let said = laptop.wake("desk").await.unwrap();

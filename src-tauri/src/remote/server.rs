@@ -26,6 +26,8 @@
 //! - `GET /api/state` — the latest webview snapshot (auth: `Authorization: Bearer`).
 //!   Also how a phone learns where it stands: 401 for an unknown token, 403 while it
 //!   waits for approval.
+//! - `GET /api/fleet`, `POST /api/fleet/wake` — the fleet's machines, and waking one
+//!   that's off (fleet plan F2.1, efficiency plan W1, [`super::wake`]). Auth: bearer.
 //! - `GET /api/ws` — WebSocket: pushes the snapshot on connect and on every change, and
 //!   accepts inbound action messages (auth: the token as a `wb-token.<token>`
 //!   subprotocol beside `wb` — a browser can't set an `Authorization` header on a
@@ -115,6 +117,7 @@ async fn run(listener: std::net::TcpListener, state: Arc<RemoteState>) -> std::i
         .route("/share", post(share_lost))
         .route("/api/state", get(api_state))
         .route("/api/fleet", get(api_fleet))
+        .route("/api/fleet/wake", post(super::wake::api_wake))
         .route("/api/ws", get(api_ws))
         .route("/api/action", post(api_action))
         .route("/api/sessions", get(api_sessions))

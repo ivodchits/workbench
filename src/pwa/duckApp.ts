@@ -36,6 +36,8 @@ export interface AppHooks {
   talk(): void;
   /** Open Duck. */
   open(): void;
+  /** The wake tile (efficiency plan W1): wake the machine there is to wake. */
+  wake(): void;
   /** A tapped push: open what it names. */
   pushed(to: { instanceId?: string; threadId?: string }): void;
   /** Conversation mode was stopped outside the page (the tile, the notification). */
@@ -69,6 +71,8 @@ export function initApp(h: AppHooks): void {
         return h.talk();
       case "open":
         return h.open();
+      case "wake":
+        return h.wake();
       case "push":
         return h.pushed(l);
     }

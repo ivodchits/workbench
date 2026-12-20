@@ -117,6 +117,7 @@ import { pictionaryGame } from "./games/pictionary/whiteboard";
 import { boardScreen } from "./games/screen";
 import type { GameProp } from "./games/props";
 import { TEST_DECKS, drillGame } from "./games/drill/drill";
+import { createMachineList, type MachineList } from "./machines";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#office")!;
 const stage = document.querySelector<HTMLElement>("#stage")!;
@@ -205,6 +206,8 @@ const linkEl = document.querySelector<HTMLElement>("#link")!;
 const statsEl = document.querySelector<HTMLElement>("#stats")!;
 const roomsEl = document.querySelector<HTMLElement>("#rooms")!;
 const inboxLinkEl = document.querySelector<HTMLElement>("#inbox-link")!;
+const machinesEl = document.querySelector<HTMLElement>("#machines")!;
+let machineList: MachineList | null = null;
 let snapshot: Parameters<typeof officeSnapshot>[0] | null = null;
 const pickRoom = (id: string, team: Parameters<typeof setRoom>[1]) => {
   setRoom(id, team);
@@ -216,9 +219,11 @@ const link = connect(
     if (state.kind !== "live") {
       snapshot = null;
       inboxLinkEl.replaceChildren();
+      machinesEl.hidden = true;
       return statsEl.replaceChildren();
     }
     snapshot = state.snapshot;
+    machineList?.update(state.machines);
     officeSnapshot(state.snapshot);
     tutors.update(state.snapshot);
     control.update(state.snapshot);
@@ -237,6 +242,7 @@ const link = connect(
     showStatsNow();
   },
 );
+machineList = createMachineList(machinesEl, link);
 const panel = createPanel(document.querySelector<HTMLElement>("#session")!, link, () => select(null));
 const hireForm = createHireForm(document.querySelector<HTMLElement>("#hire")!, link, {
   close: () => select(null),

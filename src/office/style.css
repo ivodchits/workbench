@@ -2934,3 +2934,47 @@ body.below #side {
 #inbox-link:empty {
   display: none;
 }
+
+/* The machine list (efficiency plan W1): machines that are off, with wake. */
+#machines .wake-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+#machines .wake-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+#machines .wake-state {
+  flex: 1;
+  color: var(--muted);
+}
+
+#machines .wake-row[data-state="busy"] .wake-state {
+  color: var(--duck);
+}
+
+#machines .wake-row[data-state="on"] .wake-state {
+  color: var(--done);
+}
+
+#machines .wake-btn {
+  font: inherit;
+  color: var(--duck);
+  background: var(--night);
+  border: 1px solid var(--duck);
+  border-radius: 4px;
+  padding: 1px 8px;
+  cursor: pointer;
+}
+
+#machines .wake-note {
+  flex-basis: 100%;
+  color: var(--needs);
+  font-size: 12px;
+}

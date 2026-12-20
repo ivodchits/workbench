@@ -17,6 +17,8 @@ export interface FleetInstance {
   online: boolean;
   main: boolean;
   here: boolean;
+  /** It may be woken while off (efficiency plan W1); absent from an older desktop. */
+  wakeable?: boolean;
 }
 
 export interface PhoneFleet {

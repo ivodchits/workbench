@@ -18,7 +18,8 @@
     {"name": "Talk to Duck", "short_name": "Talk", "description": "Conversation mode, one tap away", "url": "/?duck=talk", "icons": [{"src": "/icon-talk-96.png", "sizes": "96x96", "type": "image/png"}]},
     {"name": "Ask Duck", "short_name": "Ask", "description": "Type or say a question", "url": "/?duck=chat", "icons": [{"src": "/icon-chat-96.png", "sizes": "96x96", "type": "image/png"}]},
     {"name": "New task", "short_name": "Task", "description": "Give Duck something to get done", "url": "/?duck=task", "icons": [{"src": "/icon-task-96.png", "sizes": "96x96", "type": "image/png"}]},
-    {"name": "What needs me?", "short_name": "Needs me", "description": "What's waiting for you", "url": "/?duck=status", "icons": [{"src": "/icon-status-96.png", "sizes": "96x96", "type": "image/png"}]}
+    {"name": "What needs me?", "short_name": "Needs me", "description": "What's waiting for you", "url": "/?duck=status", "icons": [{"src": "/icon-status-96.png", "sizes": "96x96", "type": "image/png"}]},
+    {"name": "Wake a machine", "short_name": "Wake", "description": "Turn on the machine that's off", "url": "/?wake=1", "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"}]}
   ],
   "share_target": {"action": "/share", "method": "POST", "enctype": "multipart/form-data", "params": {"title": "title", "text": "text", "url": "url", "files": [{"name": "files", "accept": ["image/*", "application/pdf", ".pdf"]}]}}
 }

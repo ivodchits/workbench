@@ -118,10 +118,10 @@ export function setAppSettings(s: Partial<AppSettings>): Promise<AppSettings> {
 // ── ways in ──
 
 /** Why the app opened: the assistant gesture (`assist`), the tile (`talk`), the
- *  widget (`listen`, `open`); `screen` carries the text of what was on screen;
- *  `push` is a tapped push, with the card or Duck thread it names. */
+ *  widget (`listen`, `open`), the wake tile (`wake`); `screen` carries the text of
+ *  what was on screen; `push` is a tapped push, with the card or Duck thread it names. */
 export type AppLaunch =
-  | { kind: "assist" | "talk" | "listen" | "open" }
+  | { kind: "assist" | "talk" | "listen" | "open" | "wake" }
   | { kind: "screen"; app: string; text: string }
   | { kind: "push"; instanceId?: string; threadId?: string };
 

@@ -12,7 +12,7 @@ import org.json.JSONObject
 // launch (`Launches`).
 class MainActivity : TauriActivity() {
   companion object {
-    /** The intent extra naming why it opened: assist, talk, listen, open, push. */
+    /** The intent extra naming why it opened: assist, talk, listen, open, push, wake. */
     const val LAUNCH = "duck.launch"
   }
 

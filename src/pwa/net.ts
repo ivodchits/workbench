@@ -300,7 +300,7 @@ function open(): void {
 
 /** Ask for the fleet's machines (fleet plan F2.1, `fleetList.ts`) and keep the
  *  list: Duck's app's loader opens whichever machine answers, the main first. */
-async function keepFleet(): Promise<void> {
+export async function keepFleet(): Promise<void> {
   try {
     const res = await fetch("/api/fleet", {
       headers: { Authorization: "Bearer " + credential() },

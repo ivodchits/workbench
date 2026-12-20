@@ -16,6 +16,7 @@ import type { TutorDeckAnswer, TutorDeckRequest, TutorFileAnswer, TutorFileReque
 import type { RemoteAction, RemoteSnapshot } from "../remote/protocol";
 import type { ChatterState } from "./chatter";
 import { mergeFleet, toMachine, transcriptParams, type OfficeFrame } from "./fleet";
+import type { WakeMachine } from "../pwa/wakeState";
 
 const API = "/office/api";
 const SESSION_KEY = "wb-office-session";
@@ -24,7 +25,8 @@ const RETRY_MAX = 10_000;
 
 export type LinkState =
   | { kind: "connecting" }
-  | { kind: "live"; snapshot: RemoteSnapshot }
+  /** `machines`: the fleet's other machines, for the sidebar's wake buttons (W1). */
+  | { kind: "live"; snapshot: RemoteSnapshot; machines: WakeMachine[] }
   /** Workbench is unreachable (quit, restarting); retrying. */
   | { kind: "offline" }
   /** No session, or one Workbench no longer knows (it restarted): open the office from Workbench again. */
@@ -170,7 +172,7 @@ export function connect(
         const data = JSON.parse(String(e.data)) as Partial<RemoteSnapshot> & { type?: string; projectId?: string };
         if (data.type === "notes") {
           if (typeof data.projectId === "string") onNotes?.(data.projectId);
-        } else if (Array.isArray(data.instances)) onState({ kind: "live", snapshot: mergeFleet(data as OfficeFrame) });
+        } else if (Array.isArray(data.instances)) onState({ kind: "live", snapshot: mergeFleet(data as OfficeFrame), machines: (data as OfficeFrame).fleet?.machines ?? [] });
       } catch {
         // Not JSON: nothing like that is sent.
       }
