@@ -1,39 +1,63 @@
 # Workbench
 
-A cross-platform (Windows + Linux) desktop **cockpit for supervising multiple Claude Code
-agents across multiple projects**, with light editing built in.
-
-Workbench is a supervision/orchestration workbench — not an IDE. You register projects, spin
-up one or more Claude Code agents per project, and watch a single screen that answers one
-question at a glance: **where is my attention needed?** You can drop into a shell or edit a
-file without leaving the app.
+A desktop cockpit (Windows first, Linux planned) for supervising many Claude Code agents
+across many projects. It answers one question at a glance: **where is my attention
+needed?** Light editing, git and shells are built in, so you rarely leave it.
 
 ## Status
 
-🏗️ **Phase 0 — spike.** Step 0.1 (scaffold) done: a themed Tauri 2 + React/TS + Vite
-window titled "Workbench" with the planned repo layout in place. Next: the PTY↔webview
-bridge (0.2).
+**3.2.2.** In daily use. What's there:
 
-### Develop
+- **Sessions:** Claude Code in real terminals, with a transcript view and composer, choice
+  cards for questions and permissions, queued prompts, per-session effort, and resume.
+- **Review:** diffs with inline comments to the agent, a full Git panel, project notes, and
+  pictures and clips that agents show (`show_media`).
+- **Project toolbar:** per-project buttons and fields that run your scripts, defined in a
+  file.
+- **Duck:** an assistant with voice, memory, plan autopilot, worker sessions and a trust
+  policy for answering prompts.
+- **The phone:** a web app and an Android app, with sessions, Duck, notifications and
+  notes.
+- **The fleet:** several machines as one. Sessions, media and notes cross between them,
+  and an off machine can be woken.
+- **Autonomous mode:** an orchestrator keeps worker sessions busy on a project and brings
+  you only the decisions it shouldn't make alone.
+- **The office:** the same sessions as a pixel-art office in the browser, with Duck, games
+  and tutors.
+
+Being built now: the [efficiency plan](documentation/efficiency-plan.md).
+
+## Develop
 
 ```sh
-npm install          # one-time
+npm install          # once
 npm run tauri:dev    # run the app
-npm run tauri:build  # produce a bundle
+npm run tauri:build  # build the installer
+npm test             # the frontend tests (vitest)
 ```
 
-Both build the phone's remote page (`src/pwa/`) first. To run `cargo` directly in
-`src-tauri/` on a fresh clone, run `npm run build:pwa` once beforehand.
+Both Tauri commands build the phone's page (`src/pwa/`) and the office (`src/office/`)
+first. To run `cargo` directly in `src-tauri/` on a fresh clone or worktree, run
+`npm ci`, `npm run build:pwa` and `npm run build:office` once beforehand. The Android app
+lives in `duck-android/`.
 
 ## Documentation
 
-- [**Design document**](documentation/claude-code-workbench-design.md) — architecture,
-  data model, UI, and settled decisions.
-- [**Development plan**](documentation/claude-code-workbench-development-plan.md) — the
-  step-by-step build plan (each step sized for a single Claude Code pass).
+- [Design](documentation/claude-code-workbench-design.md) and the original
+  [development plan](documentation/claude-code-workbench-development-plan.md): the
+  architecture, the settled decisions and the Definition of Done every step follows.
+- Plans, one per area: [improvements](documentation/workbench-improvement-plan.md),
+  [Git panel](documentation/git-panel-improvement-plan.md),
+  [Duck](documentation/assistant-plan.md), [office](documentation/office-plan.md),
+  [fleet](documentation/fleet-plan.md), [autonomous mode](documentation/autonomous-plan.md),
+  [tutors](documentation/tutors-plan.md), [profiles](documentation/profiles-plan.md),
+  [efficiency](documentation/efficiency-plan.md). Finished tracks are moved to
+  [`documentation/archive/`](documentation/archive/).
+- [Duck's architecture](documentation/duck-architecture.md): how the assistant's code fits
+  together.
 
-## Stack (planned)
+## Stack
 
-Tauri 2 (Rust core + system webview) · React/TS frontend · `dockview` panels ·
-`portable-pty` ↔ `xterm.js` terminals · CodeMirror 6 editor · SQLite state ·
-`axum` local hook server.
+Tauri 2 (Rust core, system webview) · React and TypeScript · `dockview` panels ·
+`portable-pty` with `xterm.js` · CodeMirror 6 · SQLite · an `axum` server for hooks and the
+phone.
