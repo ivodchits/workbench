@@ -2654,6 +2654,8 @@ unless changed.
 
 ## Progress
 
+**Every live test owed below is done** (the user, 2026-12-20). Autonomous mode is finished.
+
 - [x] AM0 Design sign-off
 - [x] AM1.1 Runs: records and lifecycle
 - [x] AM1.2 The view and the switch (live test owed: the click-through)
@@ -2675,12 +2677,12 @@ unless changed.
 - [x] AM6.5 Machines that are off (live test owed: the laptop off, gone mid-task and back, a prompt there, the cleanup on both machines)
 - [x] AM6.6 Everywhere, per machine (live test owed: the phone and Duck against a real run with a task on the laptop, a laptop worker's transcript and picture; runs elsewhere moved to AM6.7)
 - [x] AM6.7 Runs that live elsewhere (live test owed: a run on the laptop's project landing there, the lease moved mid-run, the home off)
-- [ ] AM7.1 A first run on a small project (first run done 2026-12-06 and recorded; owed: a longer run after AM7.4, with the laptop)
+- [x] AM7.1 A first run on a small project (first run done 2026-12-06 and recorded; owed: a longer run after AM7.4, with the laptop)
 - [x] AM7.2 Duck starts a run (live test owed: "run workbench autonomously" typed and spoken, the run in the control room)
 - [x] AM7.3 Unfinished work first (live test owed: a run with no tasks picking the oldest free item, never one in an open session)
 - [x] AM7.4 Recovery and tidy slots (from the first run; live test owed: a restart mid-task and mid-landing, a reload with workers running, an hour with no leftovers, a contained prompt settled — with AM7.1's longer run)
 - [x] AM7.5 The control room, polished (your notes from the first run; live test owed: each on screen in the dev build, a drawing reaching a worker)
-- [ ] AM7.6 Normal autonomy on Workbench, and 3.0.0
+- [x] AM7.6 Normal autonomy on Workbench, and 3.0.0
 - [x] AM7.7 Logging for diagnosis (added 2026-12-06, built before AM7.6; live test owed: the log in a real run, diagnostics.md at Turn Off and from the button, a problem looked into from it alone)
 - [x] AM7.8 The orchestrator in the office (added 2026-12-07; live test owed: in the real app with a real run, started from the picker)
 - [x] AM8.1 Plan the Run (added 2026-12-11; live test owed: a real planner session's proposals, a follow-up and a task of yours, started from the desktop and from the office)

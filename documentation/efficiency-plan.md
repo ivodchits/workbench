@@ -1,0 +1,586 @@
+# Efficiency — Development Plan
+
+> **Status: design agreed (2026-12-20).** Nothing is built yet. Phase H goes first, with
+> you; then autopilot (see "Order").
+
+Less time spent by hand between an agent finishing and the next useful thing happening.
+From the review of git history and 389 sessions (mostly 2026-11-09 to 2026-12-20).
+
+Steps follow the main plan's format and its Definition of Done
+(`claude-code-workbench-development-plan.md`). The improvement plan's guardrails apply.
+
+## Why
+
+| What was measured | Number | Answered by |
+|---|---|---|
+| Compactions run by hand | 471; 155 of the 470 with a next prompt were followed by little more than "continue" | N1, N2 |
+| Wait for you after a turn over 5 min | median 7 min; 36% waited 10 min to 3 h | I1–I5 |
+| Media shown in one VFX session | 301 posts over 406 prompts, about 157 of them small tweaks | M1, M2 |
+| TinyWizard stashes holding only font, material or `.asset` files | 15 of 19 | G1 |
+| TinyWizard sessions touching localization / dev merges / static data | 19 / 18 / 12 of 63 | T1–T6 |
+| Merged branches left in Neon, besides `main` | 72 | G2 |
+
+Counts that come from prompt wording are approximate.
+
+**Compact or start fresh?** Measured on the same sessions:
+
+| | After `/compact` | New session |
+|---|---|---|
+| Context on the first call (median) | 80k tokens | 56k tokens |
+| Wait before it starts (median) | 44 s | none |
+
+So fresh saves about 25k tokens of context on each following call, plus the compaction.
+Against that, a fresh session re-reads the files it needs, which these numbers don't
+count. N2 makes the two comparable on real steps before either becomes the default.
+
+## Settled decisions (2026-12-20)
+
+1. All the review's proposals go ahead.
+2. The inbox shows **needs you** as well as **done**, like the autonomous mode's decisions
+   and feed.
+3. Plain-language summaries in the inbox are a feature you can toggle.
+4. The TinyWizard card also covers the Static Data Manager and the Admin Tool, for you and
+   for Claude, with skills.
+5. Autonomous mode is done, live tests included. No new autonomous features here.
+6. **The office gets no features of its own here.** What is added to the regular app is
+   mirrored there in most cases. Each step says whether it is.
+7. **Next ▸ compacts by default** until N2's numbers say otherwise (Q1).
+8. **The inbox is a column on the right of the window**, not a dock panel. It belongs to no
+   project and stays as you switch. That side is barely used, and Duck's drawer opens on the
+   left (Q2).
+9. **An autonomous run is one row in the inbox** that opens its control room (Q3). In the
+   office, the inbox is a window opened from the sidebar (Q5).
+10. **Everything that calls the API can use the subscription instead** (Q4, S1).
+    Autonomous runs use a lot of the API budget, and they don't run often.
+    - Each kind of call can be set to API, subscription or auto. Auto uses the API until
+      Duck's monthly cap, then the subscription.
+    - Summaries have **no daily cap**. They respect only the total limits: Duck's monthly
+      cap on the API, the 5-hour and weekly windows on the subscription.
+    - This replaces the main plan's old "never headless on the subscription" guardrail,
+      which M3 and D4 already moved past.
+11. **The churn guard never restores by itself** (Q6).
+12. **The TinyWizard card writes to development only.** Claude prepares a change and you
+    confirm each one (Q7).
+13. **`claude-home` keeps local git only** (Q8). It's where Claude runs for small things
+    that belong to no project, with sub-projects such as `apartment-hunt`.
+14. **A machine can be turned on from the phone** (W1). The home server will be on all the
+    time and can send the wake packet.
+
+| Feature | Office | Phone |
+|---|---|---|
+| Next button (N1) | yes, in a worker's chat | yes |
+| Inbox (I1–I5) | yes (I5) | yes (I4) |
+| Media compare (M1, M2) | no: too small a window for it | no |
+| Churn guard, cleanup (G1, G2) | no | no |
+| Project cards (T2) | no | later, read-only |
+| Waking a machine (W1) | the sidebar's machine list | yes: the main reason for it |
+
+---
+
+## Phase H — Housekeeping (with you, not on autopilot)
+
+These touch other repos or publish something, so each is confirmed as it's done.
+
+### Step H1 — Repos made safe
+- **Build:**
+  - **Demiurge:** check no session is mid-change in the main checkout. Commit the 323
+    untracked `.uid` files (`.gitignore` says they belong in git), leaving the five other
+    untracked files for you. Then push `main`, 106 commits ahead of the local
+    `origin/main` on 2026-12-20. Fetch first.
+  - **claude-home:** `git init` with local history only, no remote. Ignore `listings.db`,
+    logs, `__pycache__`, `.mcp.json`, `settings.local.json` and the nested `whatsapp-mcp`
+    clone. Sub-projects such as `apartment-hunt` stay folders in it. Read what's left for
+    personal data before the first commit.
+- **Done when:** both repos have a clean status, and Demiurge's `origin/main` equals `main`.
+
+### Step H2 — Global rules for both profiles
+- **Build:** a short `CLAUDE.md` in `~/.claude` and `~/.claude-tinywizard`:
+  - Scripts with quotes or backslashes are written to a file and run, never put in a
+    heredoc (108 failed commands). Python runs with `PYTHONUTF8=1`.
+  - Visual work: offer up to three variants at once, shown side by side, with the values
+    you'd tune named. Clips are trimmed to the action.
+  - A finished plan step ends with the plan ticked and the next step named, so a fresh
+    session can start from the file.
+- **Done when:** a new session in each profile shows the file as loaded.
+
+### Step H3 — Plans that are cheap to read
+- **Build:**
+  - Move finished tracks of `assistant-plan.md` (580 KB) and `workbench-improvement-plan.md`
+    (211 KB) to `documentation/archive/`, leaving goals, settled decisions, open steps and
+    an index with links. No text is rewritten.
+  - The same for Demiurge's `Phase_8_Godot_Shell.md` (728 KB), in a Demiurge session. Its
+    section numbers are addresses: keep them.
+  - `README.md` still says "Phase 0 — spike": bring it up to date.
+- **Done when:** every moved section is reachable from its old file, and links resolve.
+
+---
+
+## Phase N — The next step in one click
+
+### Step N1 — Accept, compact, next
+- **Goal:** One action for "good, compact, carry on".
+- **Depends on:** Q1.
+- **Build:**
+  - A split button beside send, shown when the session is at rest:
+
+    ```
+    [ type a note for the next step (optional)…               ]
+                              effort ▾   [ send ]  [ next ▸ | ▾ ]
+                                                     ├ compact, then next   (default)
+                                                     ├ fresh context, then next   (N2)
+                                                     └ next, keep the context
+    ```
+  - The prompt is your usual phrase ("proceed to the next step", editable) plus the note.
+    `/compact` gets a focus line naming the plan and the finished step, when known.
+  - **Order matters.** Between `/compact` being typed and `PreCompact` arriving, the session
+    still looks at rest, so `promptDelivery`'s queue watch could send the prompt early. The
+    sequence waits for the compaction to start and then end, the way autopilot's
+    `compactSession` does. Share that code; don't write a second one.
+  - While it runs, the composer says "compacting, then: …" with cancel. A failed or
+    interrupted compaction puts the prompt back in the field.
+  - Not offered on a session that autopilot or a run is driving.
+  - A command in the palette and a key (a free chord, chosen in the step).
+  - **Office and phone:** the same action through the remote protocol, so another machine's
+    sessions have it too.
+- **Key files:** `src/panels/PromptComposer.tsx`, `src/panels/promptDelivery.ts`,
+  `src/state/remoteActions.ts`, `src/remote/protocol.ts`, `src/office/panel.ts`,
+  `src/pwa/console.ts`.
+- **Done when:** one click on a resting session compacts it and starts the next step with
+  the note in the prompt. Tests cover: the early-send race, cancel, a failed compaction, and
+  a question that opens meanwhile (nothing is typed into it).
+
+### Step N2 — Fresh context per step
+- **Goal:** A new context for each plan step, without leaving the tab, and a fair comparison
+  with compacting.
+- **Depends on:** N1, Q1.
+- **Build:**
+  - "Fresh context, then next" sends `/clear`, waits for the session to rotate
+    (`SessionEnd` with reason `clear`; no `SessionStart` follows) and for the prompt box,
+    then sends a prompt that stands alone: the plan's path, the next step's id, your note,
+    and "check git status first".
+  - The plan and step come from what the session read (`autopilotSources.ts`). With no plan
+    found, the note is required and the button says why.
+  - Refused, with the reason, while background work is still running.
+  - **Autopilot** gets the same choice per run: compact as reviewed (today), always fresh,
+    or keep. Fresh applies only after a step reviewed as finished, never to a fix-up.
+  - **The comparison:** for each step, the kind of start, tokens by type, turns and minutes,
+    added to the autopilot step log.
+- **Key files:** `src/assistant/autopilot.ts`, `src/assistant/autopilotSources.ts`,
+  `src/state/status.ts`, `src/panels/promptDelivery.ts`.
+- **Done when:** an autopilot run on this plan does two steps fresh and two compacted, and
+  the log shows both kinds' numbers. The tab, title and history (Ctrl+Shift+R) survive the
+  rotation.
+
+---
+
+## Phase I — The inbox
+
+One place for everything waiting on you, across projects and machines.
+
+```
+┌ inbox ───────────── 2 need you · 5 done ─ [summaries ✓] ┐
+│ ● Plan the arena modes        demiurge · waiting 12 min  │
+│   Which store keeps the ratings?                         │
+│   [ per account ] [ per character ]   type your own…     │
+├──────────────────────────────────────────────────────────┤
+│ ○ Mob visuals                 demiurge · done 34 min ago │
+│   The cave bodies have three head shapes now. Tests      │
+│   pass. It wants you to pick one before the next kit.    │
+│   ▣ ▣ ▣        4 files changed      ▸ its full reply     │
+│   reply…                    [ open ] [ later ] [ next ▸ ]│
+└──────────────────────────────────────────────────────────┘
+```
+
+### Step I1 — What's waiting
+- **Goal:** A tested list of items that survives a restart.
+- **Build:**
+  - `src/state/inbox.ts`, pure at its core. Items: **needs you** (question, permission,
+    plan), **done**, and **stopped on an error**. Each has its session, machine, since when,
+    the last reply, media shown this turn and whether files changed.
+  - **Order:** needs you first, then done; longest wait first in each.
+  - **An item leaves** when you answer or prompt that session from anywhere, or dismiss it.
+    A new turn replaces the session's item. "Later" puts it at the end until its next turn
+    or for an hour.
+  - **Left out:** shells, Duck's workers and sessions autopilot is driving, until one is
+    paused for you. An autonomous run is one row ("3 decisions") that opens its control
+    room; its decisions aren't copied (Q3).
+  - **Other machines:** from the fleet snapshot, the same rules. Dismissals sync, so an item
+    handled on the laptop is gone here.
+- **Key files:** `src/state/status.ts`, `src/state/pendingChoice.ts`,
+  `src/state/fleetView.ts`, `src/state/latestActivity.ts`.
+- **Done when:** tests cover every way in and out, a restart, and two machines.
+
+### Step I2 — The panel
+- **Goal:** Clear everything waiting without visiting each session.
+- **Depends on:** I1, N1.
+- **Build:**
+  - **A column on the right of the window**, outside the dock. It doesn't change when you
+    switch projects.
+    - Resizable, and it can be folded to a thin strip with the counts.
+    - Its width and fold persist, like Duck's drawer's (which opens on the left).
+    - The dock gets the rest of the width: the column never covers it.
+    - Opened and folded by a key and the palette. Below a narrow window width it folds by
+      itself.
+  - **Cards** look like `DecisionPanel`'s. Needs-you answers reuse `ChoiceCard`, and go
+    through `remoteActions`. A prompt that can only be answered in the terminal says so and
+    opens it.
+  - Done cards: media in the transcript's viewer, the diff, the full reply folded, a reply
+    field, and **next ▸** from N1.
+  - **Keys:** ↑/↓ move, Enter opens the session, R replies, N is next, L is later, X
+    dismisses. Permission answers need a click or their number, never Enter.
+  - After an answer, the next item is selected.
+- **Key files:** new `src/panels/Inbox.tsx`, `src/panels/ChoiceCard.tsx`,
+  `src/panels/Autonomous/RunMedia.tsx`, `src/state/layout.ts`, `src/keyboard/`.
+- **Done when:** a question, a permission and three finished turns in two projects are all
+  dealt with from the panel by keyboard.
+
+### Step S1 — The subscription route for every API call
+- **Goal:** Anything Workbench sends to the API can run on the subscription instead, so
+  autonomous runs keep the API budget.
+- **Build:**
+  - **The list first.** Every purpose that reaches the API through Duck's proxy: Duck's
+    threads, the orchestrator, autopilot and shepherd reviews, summaries, the Haiku
+    primitives, and any other. Write down for each what it needs (structured output, tools,
+    speed), and whether a subscription route already exists (M3's brain, AM3.2's switch).
+  - **One setting per purpose:** API, subscription or auto. Auto is the API until Duck's
+    monthly cap, then the subscription. The existing switches keep their own rules
+    (AM3.2's daily cap for runs) and appear in the same list.
+  - **One-shot calls on the subscription** (summaries, reviews, primitives): a warm headless
+    Claude Code process per model, with a fresh conversation for each call. That keeps
+    context from one call out of the next, without a start-up per call. Structured output
+    goes through the same zod schemas, with one retry on a reply that doesn't parse.
+  - **Limits:** on the subscription a purpose waits at the pause line of the 5-hour or
+    weekly window (`limits.ts`), and then falls back to the API if its setting allows. No
+    daily cap for summaries.
+  - What stays on the API only, if anything (a call too slow to start, say), is named with
+    the reason.
+  - The settings and each purpose's spend this month are in Duck's usage view.
+- **Key files:** `src/assistant/client.ts` (`oneShot`), `src/assistant/brain/`,
+  `src/assistant/routing.ts`, `src-tauri/src/assistant/budget.rs`,
+  `src/autonomous/limits.ts`, `src/assistant/autopilot.ts`.
+- **Done when:** with a fake ledger and fake processes, each purpose follows its setting.
+  Auto switches at the monthly cap, and a subscription call waits at the window's line.
+  Live: one autopilot review and one summary run on the subscription, with the output
+  schema met.
+
+### Step I3 — Plain-language summaries
+- **Goal:** Know what happened without reading the whole reply.
+- **Depends on:** I2, S1.
+- **Build:**
+  - Extend `assistant/summarize.ts`, don't add a second mechanism. A new shape for the
+    inbox: what happened (one to three short sentences, no file names or jargon unless you
+    need them to decide), what it wants from you, and anything that failed or was skipped.
+  - **Sonnet** by default here, Haiku selectable. One call per finished turn rather than one
+    long-lived conversation: that would carry every project's history into each summary.
+  - The route is S1's: on its own setting, with no daily cap, within the total limits.
+  - For a question or plan: what is being decided and what each option means, under the
+    original text, never instead of it. Permissions aren't summarized: you see the exact
+    command.
+  - The toggle is in the panel's header, with a per-project off switch. Short replies
+    (under about 600 characters) are shown as they are, with no call.
+  - A summary is marked as one, and the full reply is one click away. No summary (off, over
+    budget, failed): the reply's last paragraph.
+  - It shows in Duck's usage as its own purpose.
+- **Key files:** `src/assistant/summarize.ts`, `src/assistant/port.ts`,
+  `src/panels/Inbox.tsx`.
+- **Done when:** ten real turns, one with a failed test and one with a skipped step, are
+  summarized without hiding either. The cost per summary is written down here.
+
+### Step I4 — The inbox on the phone
+- **Depends on:** I2 (I3 for summaries).
+- **Build:** the same list as the dashboard's first view: answer, reply, next, later. A push
+  opens its item. Both apps read the same list, so handling it in one clears the other.
+- **Key files:** `src/pwa/dashboard.ts`, `src/pwa/choice.ts`, `src/remote/protocol.ts`.
+- **Done when:** a question answered on the phone leaves the desktop's panel, and the other
+  way round.
+
+### Step I5 — The inbox in the office
+- **Depends on:** I2, Q5.
+- **Build:** the same list in a window of its own, opened from the sidebar; picking an item
+  selects its worker. The office's answer cards and chat are reused.
+- **Key files:** `src/office/panel.ts`, `src/office/askCard.ts`, `src/office/sidebar.ts`.
+- **Done when:** the I2 check passes in the office, in the headless Chrome driver.
+
+---
+
+## Phase M — Judging visuals faster
+
+### Step M1 — Compare
+- **Goal:** Choose between variants without flipping back and forth.
+- **Build:**
+  - In the viewer, "compare" puts two to four items side by side: the same zoom and pan for
+    pictures, one play/pause, seek and speed for clips. Loop is on by default.
+  - A/B: hold a key to swap two pictures in place.
+  - `show_media` gains an optional `group` and a short `variant` name per file, so an agent
+    can send A/B/C ready to compare. Without it, you tick the thumbnails.
+  - "Pick B" puts "I pick B (name)" in the composer, not sent.
+- **Key files:** `src/transcript/media.ts`, `src/panels/MediaTray.tsx`,
+  `src-tauri/src/media/`, `src/ipc/media.ts`.
+- **Done when:** three clips of different lengths play in step and loop, and a pick lands in
+  the composer.
+
+### Step M2 — Notes on a frame
+- **Goal:** Point at what's wrong instead of describing where it is.
+- **Depends on:** M1.
+- **Build:**
+  - Pause and click to pin a note, or draw (the sketch pad's tools). Several notes make one
+    prompt.
+  - What the agent gets: the file's path, the time in seconds, the position, your words and
+    the marked frame as a picture.
+  - Trim marks on a clip: "only this part matters".
+- **Key files:** `src/transcript/media.ts`, `src/drawing/`, `src/state/composer.ts`.
+- **Done when:** two notes on one clip and one on a picture arrive as a single prompt with
+  the frames attached, and the agent names the right moments.
+
+---
+
+## Phase G — Git without the noise
+
+### Step G1 — Churn guard
+- **Goal:** Editor noise never blocks a branch switch or ends up in a stash.
+- **Depends on:** Q6.
+- **Build:**
+  - Path patterns per project, kept with the project's notes. For TinyWizard, proposed from
+    the 19 stashes: `*SDF*.asset`, `AvenirNext-*.asset`, `UI_RewardFX_*.mat`,
+    `*_atlas_*.asset`.
+  - The Git panel's working tree gets a **noise** group, folded, with "restore all".
+  - Offered when a turn ends with only noise left, and before a checkout, merge or pull that
+    it would block.
+  - **It never restores by itself.** You also make real font changes: the list shows each
+    file's size of change, and anything staged, or edited by a tool call in an open session,
+    isn't counted as noise.
+  - Restored files are first saved as a patch in the app's data folder for 14 days. Git LFS
+    files are saved as copies.
+  - Old stashes: one that holds only noise is marked, and can be dropped after a look.
+- **Key files:** `src/panels/Git/StatusTab.tsx`, `src-tauri/src/git/mod.rs`,
+  `src-tauri/src/git/watch.rs`.
+- **Done when:** in a scratch repo, noise is restored and brought back from the saved copy,
+  a real font edit stays, and a checkout blocked only by noise goes through after one click.
+
+### Step G2 — Repo cleanup
+- **Goal:** Old branches and worktrees go in one look.
+- **Build:**
+  - "Clean up…" in the Git panel lists, with the reason for each: branches merged into the
+    default branch, branches whose upstream is gone, worktrees with nothing unlanded, and
+    worktrees in temp folders. Also, for information, unpushed commits and stashes by age.
+  - Merged ones are ticked. "Upstream gone" isn't: TinyWizard squash-merges or rebases some
+    PRs, so git can't say they landed. It shows the commits that would be lost.
+  - In use is never offered: an open session, a run's slot, uncommitted files.
+  - A removed branch's name and commit are kept in a list for 30 days, with "bring back".
+  - A worktree's `node_modules` junction is removed before the worktree, or the main
+    checkout's is emptied.
+  - Across projects: one line per repo with something to clean or push.
+- **Key files:** `src-tauri/src/git/mod.rs` (`clear_slot`'s checks), new
+  `src/panels/Git/CleanupDialog.tsx`.
+- **Done when:** Neon's merged agent branches go in one action, one is brought back, and a
+  worktree with a junction leaves the main `node_modules` whole.
+
+---
+
+## Phase W — Waking a machine from the phone
+
+### Step W1 — Wake from the phone
+- **Goal:** Turn a fleet machine on from the phone in a tap or two, wherever you are.
+- **Depends on:** nothing to build it; the server joining the fleet (fleet plan F7, F8) for
+  it to work at all hours.
+- **What exists (fleet plan F4.1):**
+  - Each machine records its wired LAN interface, so it can be woken while off.
+  - `Fleet::wake` sends the packet from this machine when it's on the sleeper's network,
+    else asks one that is, and waits up to 90 s for the machine to come back.
+  - Today it's reached only through Duck's `wake_machine` tool and the desktop's fleet
+    menu. The phone has no button.
+- **Build:**
+  - **Remote endpoint:** `POST /api/fleet/wake`, paired devices only. Whatever machine the
+    phone reached relays to one on the sleeper's LAN, which sends the packet. It answers at
+    once, then the phone follows the machine's state.
+  - **Phone:** off machines in the machine list show **wake** (if "can be woken" is on),
+    then "waking…", then "on" when its link is up, or "didn't come up" after the wait, with
+    try again.
+  - **One tap:** a home-screen shortcut per wakeable machine in the web app's manifest
+    ("Wake desktop"), and a quick-settings tile in the Android app. A push says when the
+    machine is up.
+  - Duck's "wake the desktop" (typed or spoken) uses the same endpoint.
+  - **Office:** the sidebar's machine list gets the same button.
+  - Wake only. Shutting down or sleeping a machine from the phone is out of scope.
+- **Key files:** `src-tauri/src/remote/server.rs`, `src-tauri/src/remote/relay.rs`,
+  `src-tauri/src/fleet/mod.rs`, `src/pwa/machine.ts`, `src/pwa/fleetList.ts`,
+  `src-tauri/src/remote/pwa/manifest.webmanifest`, `duck-android/`, `src/office/sidebar.ts`.
+- **Done when:** tests cover an unpaired device refused, the relay picked, and timing out.
+  Live, from the phone off the home network with the laptop or server on: the desktop wakes
+  from sleep. F4.1's soft-off (S5) check is done here too: the BIOS's Wake on LAN on,
+  ErP/deep sleep off, wired Ethernet, possibly Windows' Fast Startup off.
+
+---
+
+## Phase T — The TinyWizard desk
+
+One card for a branch's release state, with the Static Data Manager's and the Admin Tool's
+actions, usable by you and by Claude.
+
+```
+┌ TinyWizard · task/TWTW-5202-SeasonPass ──────── ⟳ 2 min ago ┐
+│ game version   10.76        backend      up, dev            │
+│ static data    000901 ✓ remote    match server  shared dev  │
+│ manifest       10.76 → 000901     repo = remote ✓           │
+│ dev            14 behind · touches Server/ → needs a build  │
+│ Unity          6000.3.26f1, open                            │
+│ [download data] [new data version] [map version…] [upload…] │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**What the code says (2026-12-20):**
+- **Static Data Manager** is a thin window over `AwsStaticDataSource`, which can be driven
+  from outside through the Editor's Pipeline. Its upload refuses a data version that already
+  exists. It then asks in a modal dialog, which blocks the Pipeline, and no check that the
+  manifest is unchanged on the remote was seen in that path.
+- **Admin Tool** (about 54,500 lines, nearly all by Tristan Chambers) signs in to AWS, GitHub
+  and Jenkins. It has per-role permissions, upload checks, undo, conflict handling, and a
+  manifest write that can be conditional on the version it read.
+- The static data and region manifests are public to read, so the card's reads need no
+  sign-in.
+- The `unity` CLI isn't installed. The Pipeline's HTTP API works without it.
+
+**Rules:**
+1. Writes go through the project's own classes. No second uploader with its own keys: that
+   would skip the Admin Tool's permissions.
+2. **Every write is shown first** as a before/after, and needs your click in Workbench, also
+   when Claude asks for it. Claude can prepare one; it can't confirm it.
+3. **Development only.** Staging and live are read-only here (Q7).
+4. A manifest write fails if the remote changed since it was read.
+5. Uploaded data versions are never edited, and `StaticData_*.json` is never committed.
+6. Secrets are never printed, logged or passed as arguments.
+7. Nothing is added to the team repo without you deciding so.
+
+### Step T1 — Spike: what can be driven
+- **Depends on:** Q7. In a session on the TinyWizard profile, with Unity open.
+- **Build:** answer these in writing, with dry runs only and no upload:
+  - Are the Admin Tool's classes compiled in your Editor (the `ADMIN_TOOL` define), and does
+    its saved sign-in work from there?
+  - Can its conditional manifest write and upload checks be called without its window?
+  - Which facts can be read with no Editor: versions, manifests, backend state, Jenkins?
+  - What would Tristan need to add for a small supported command surface? Draft the message
+    to him; you send it.
+- **Done when:** each action below is marked: works now, needs Tristan, or not possible.
+
+### Step T2 — Project cards in Workbench
+- **Goal:** A generic card any project can define. No TinyWizard code in Workbench.
+- **Build:**
+  - The plugin file gains `cards`: a `status` command that prints JSON (rows with a label, a
+    value and a state) and the actions to offer, with a refresh interval.
+  - An action may have `preview`: its output, a before/after list, is shown with confirm and
+    cancel. Confirm runs the action with the preview's one-time id, so what runs is what was
+    shown. If the state changed meanwhile, it's refused and previewed again.
+  - A `plugin_card` MCP tool for sessions: read the card, or ask for an action. Asking opens
+    the same preview for you and waits for the answer.
+  - Status output is data: no HTML, capped in size, and a slow or broken command shows as
+    such. K1's rules on arguments stay.
+- **Key files:** `src-tauri/src/plugins/`, `src/panels/ProjectToolbar.tsx`, new
+  `src/panels/CardPanel.tsx`, the MCP server behind `show_media`.
+- **Done when:** a test project's card refreshes, an action runs only after confirm, a stale
+  preview is refused, and a session's request waits for your click.
+
+### Step T3 — The card, read-only
+- **Depends on:** T1, T2.
+- **Build:** a Python script in the project's synced `scripts/` folder, standard library
+  only: branch and game version, the manifest in the repo against the remote, whether the
+  data is uploaded, the backend's regions, commits behind dev and whether they touch
+  `Server/` or shared models (with the files, as a hint to check), and Unity's version and
+  state. Unknown shows as unknown, never as fine.
+- **Done when:** it matches what you see by hand on three branches, with Unity open and
+  closed.
+
+### Step T4 — Static data actions
+- **Depends on:** T3, and T1's answers.
+- **Build:** download a version; make the next free version from dev's latest with this
+  branch's changes replayed (from the method in the `ftue-data-000893-rebase` note, as a
+  durable script with tests); map a game version; upload. Upload and remote mapping follow
+  the rules above. If T1 finds no safe way to upload, the card prepares everything and opens
+  the Static Data Manager for the last click.
+- **Done when:** a throwaway version goes through the whole path on development, a name that
+  is taken is refused, and a manifest changed in between is refused.
+
+### Step T5 — Admin Tool actions
+- **Depends on:** T4, and Tristan's agreement if T1 says it's needed.
+- **Build:** the version's backend and match server state, build status and links first. Then
+  starting a backend build and setting a version's image tags, each under your own sign-in
+  and role.
+- **Done when:** a development backend build is started from the card and followed to its
+  end.
+
+### Step T6 — The skills
+- **Depends on:** T3 (T4 for the data skill). Can start with localization, which needs neither.
+- **Build:** in the TinyWizard profile's `skills/`, not in the team repo. Each is made from
+  the existing notes, with the scripts kept beside it. Until now they were written to
+  scratchpads and lost.
+  - **localization-import:** compare the sheet with the live one, show conflicts, write, pull
+    into the tables, check every language, list what's new for QA.
+  - **merge-dev:** close Unity, the local package files recipe, merge, resolve, compile
+    check, "does this need a backend build".
+  - **static-data:** the card's actions, and how versions are chosen.
+  - **branch-switch:** noise (G1), Unity closed, switch, the right Unity version reopened.
+  - The notes they replace are cut down to a link.
+  - A worktree for work without Unity (PR reviews, localization checks, backend). The
+    existing `twr-locguards` can be that one.
+- **Done when:** the next real localization sheet and the next real dev merge are done with
+  the skills, and what had to be corrected is written back into them.
+
+---
+
+## Open questions
+
+Q1–Q8 were answered on 2026-12-20; the answers are settled decisions 7–13.
+
+| # | Question | Proposed answer |
+|---|---|---|
+| Q9 | Does the home server run Workbench, which the fleet needs (F7's Linux build, F8's windowless instance)? | Yes, so the fleet plan's F7 and F8 come next after this plan. Until then W1 works whenever any machine at home is on. |
+
+## Order
+
+```
+H1 ─ H2 ─ H3                    with you, first
+N1 ─ N2
+N1 ─ I1 ─ I2 ─ I3 ─ I4 ─ I5
+S1 ─ I3
+M1 ─ M2
+G1     G2
+W1 (live check needs a machine at home on; all hours after F7/F8)
+T1 ─ T3 ─ T4 ─ T5               TinyWizard profile, Unity open
+T2 ─ T3
+T6 (localization first; the rest as T3 and T4 land)
+```
+
+- **Autopilot run 1 (Workbench):** N1, N2, I1, I2, S1. N2's own check uses this run.
+- **Autopilot run 2 (Workbench):** I3, I4, I5, W1, G2.
+- **Autopilot run 3 (Workbench):** G1, M1, M2, T2.
+- **With you:** H1–H3, T1, T4, T5. T3 and T6 can run on autopilot in a TinyWizard session
+  and will stop when they need Unity or a decision.
+- Autopilot stops after five steps unless told otherwise.
+
+## Progress
+
+- [x] Design review: Q1–Q8 answered (2026-12-20)
+- [x] H1 Repos made safe (2026-12-20: Demiurge `dc599be64` pushed, `main` = `origin/main`;
+  five untracked files left for you. claude-home `4d2db64`, no remote.)
+- [x] H2 Global rules for both profiles (2026-12-20; live test owed: a new session in each
+  profile shows the file loaded)
+- [ ] H3 Plans that are cheap to read (2026-12-20: Workbench's two plans split and the
+  README brought up to date; Demiurge's Phase 8 plan still to do, in a Demiurge session)
+- [ ] N1 Accept, compact, next
+- [ ] N2 Fresh context per step
+- [ ] I1 What's waiting
+- [ ] I2 The panel
+- [ ] S1 The subscription route for every API call
+- [ ] I3 Plain-language summaries
+- [ ] I4 The inbox on the phone
+- [ ] I5 The inbox in the office
+- [ ] W1 Wake from the phone
+- [ ] G2 Repo cleanup
+- [ ] G1 Churn guard
+- [ ] M1 Compare
+- [ ] M2 Notes on a frame
+- [ ] T1 Spike: what can be driven
+- [ ] T2 Project cards in Workbench
+- [ ] T3 The card, read-only
+- [ ] T4 Static data actions
+- [ ] T5 Admin Tool actions
+- [ ] T6 The skills
