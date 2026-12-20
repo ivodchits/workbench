@@ -66,7 +66,7 @@ export function openConsole(id: string, on?: View): void {
   setView(on ?? chosen.get(id) ?? "transcript");
 }
 
-function closeConsole(): void {
+export function closeConsole(): void {
   if (!openId) return;
   openId = null;
   hideMirror();

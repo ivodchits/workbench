@@ -16,10 +16,9 @@
 import type { InboxSummarizer, InboxSummaryModel, InboxSummaryRequest } from "../assistant/port";
 import { getInbox, dispatchInbox, type InboxEntry, type InboxRow } from "./inbox";
 import { getInboxPanel, summariesOn, type InboxPanelState } from "./inboxPanel";
+import { SHORT_CHARS } from "./inboxWords";
 import { getChoiceStates, type PendingChoice } from "./pendingChoice";
 
-/** A reply or a decision shorter than this is shown as it is. */
-export const SHORT_CHARS = 600;
 /** Summaries made at once; the rest wait their turn. */
 export const PARALLEL = 2;
 /** The question or plan text sent, at most. */

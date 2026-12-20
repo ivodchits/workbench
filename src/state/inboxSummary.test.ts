@@ -8,7 +8,8 @@ vi.mock("../ipc/media", () => ({ onMediaShown: () => Promise.resolve(() => {}) }
 
 import { EMPTY_INBOX, getInbox, localRows, setInboxForTest, type InboxEntry, type InboxRow, type InboxState } from "./inbox";
 import { initInboxPanel, setInboxSummaries, setProjectSummaries } from "./inboxPanel";
-import { decisionText, PARALLEL, resetInboxSummariesForTest, setInboxSummarizer, SHORT_CHARS, summarizeRows, summaryJob } from "./inboxSummary";
+import { decisionText, PARALLEL, resetInboxSummariesForTest, setInboxSummarizer, summarizeRows, summaryJob } from "./inboxSummary";
+import { SHORT_CHARS } from "./inboxWords";
 import type { PendingChoice } from "./pendingChoice";
 
 const LONG = "A long reply. ".repeat(60);

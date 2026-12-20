@@ -33,6 +33,7 @@ import { onHookEvent, type HookEvent } from "../ipc/hooks";
 import { onMediaShown } from "../ipc/media";
 import type { InboxSummary } from "../assistant/port";
 import type { RemoteRun } from "../remote/protocol";
+import { orderRows } from "./inboxWords";
 import { hookTool } from "./latestActivity";
 import { getChoiceStates, onChoicesChanged, type ChoiceKind, type PendingChoice } from "./pendingChoice";
 import { getLiveStatuses, onStatusTransition, type StatusPhase } from "./status";
@@ -341,13 +342,9 @@ export function localRows(s: InboxState, ctx: LocalContext): InboxRow[] {
   return rows;
 }
 
-const needsYou = (r: InboxRow) => r.kind === "needs_you" || r.kind === "run";
-
-/** The order the list shows: needs you first, then done, longest wait first in
- *  each; items put off for later at the end, until their time is up. */
+/** The list's order (`orderRows`), for merged items. */
 export function orderInbox(items: readonly InboxItem[], now: number): InboxItem[] {
-  const group = (i: InboxItem) => (i.laterUntil !== null && i.laterUntil > now ? 2 : needsYou(i) ? 0 : 1);
-  return [...items].sort((a, b) => group(a) - group(b) || a.since - b.since || a.key.localeCompare(b.key));
+  return orderRows(items, now, (i) => i.key);
 }
 
 export interface MachineRows {
@@ -366,12 +363,6 @@ export function mergeInbox(local: readonly InboxRow[], others: readonly MachineR
     for (const r of m.rows) items.push({ ...r, key: keyOf(m.machine, r), machine: m.machine, machineName: m.machineName });
   }
   return orderInbox(items, now);
-}
-
-/** Counts for the column's header. */
-export function inboxCounts(items: readonly InboxItem[]): { needsYou: number; done: number } {
-  const n = items.filter(needsYou).length;
-  return { needsYou: n, done: items.length - n };
 }
 
 // --- store -------------------------------------------------------------------

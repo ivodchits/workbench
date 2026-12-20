@@ -642,7 +642,20 @@ T6 (localization first; the rest as T3 and T4 land)
   $0.001. Seen in the dev app: the header select, and the "inbox summaries" row in Duck's usage table. Live test owed: ten turns
   finishing in the app, one with a failed test and one with a skipped step, summarized on their cards; a question's summary
   under its card.)
-- [ ] I4 The inbox on the phone
+- [x] I4 The inbox on the phone (`pwa/inbox.ts` draws the shown machine's `RemoteSnapshot.inbox` first on the dashboard, above
+  the session cards, in the desktop's order; `pwa/inboxList.ts` is its pure part. The words and the order are shared with the
+  desktop's panel through the new framework-free `state/inboxWords.ts` (`orderRows`, `inboxCounts`, `sinceWords`,
+  `lastParagraph`, `SHORT_CHARS`, `PARAGRAPH_CHARS`), so both say and sort the same. Needs you: the compact choice card
+  (`pwa/choice.ts`, unused on the dashboard until now) answers by `choose`; a prompt the desktop can't describe shows its line and
+  "terminal"; a question's or plan's summary sits under it, a permission's never. Done or stopped: the summary (marked "summary ·
+  Sonnet") or the reply's last paragraph (marked, "summarizing…" while pending), "▸ its full reply", media count and "files
+  changed", a reply field with send (`prompt`), and open, later, dismiss and next ▸ (`next`, the field as its note). A run: "N
+  decisions waiting" opens its control room. Every action goes to the desktop whose list it is, so an item handled on either side
+  leaves the other with the next snapshot; a reply sent marks the card until its item leaves. A push now opens its item, scrolled
+  to and outlined, or the session's console when it has none. Limit: the phone lists the machine the picker shows, not the whole
+  fleet as the desktop's panel does. Checked by eye in a harness (the real stylesheet and module, a made-up snapshot, headless
+  Edge at 412 px). Live test owed: on a paired phone, a question answered there leaves the desktop's panel and one answered on the
+  desktop leaves the phone's; a push opens its item.)
 - [ ] I5 The inbox in the office
 - [ ] W1 Wake from the phone
 - [ ] G2 Repo cleanup

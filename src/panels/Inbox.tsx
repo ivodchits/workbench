@@ -34,7 +34,8 @@ import { openConsole } from "../state/consoles";
 import { openDiff } from "../state/diffs";
 import { activatePanel, focusActivePanel } from "../state/dock";
 import { fleetActions, fleetMedia } from "../state/fleetMedia";
-import { inboxCounts, type InboxItem } from "../state/inbox";
+import type { InboxItem } from "../state/inbox";
+import { inboxCounts, lastParagraph, sinceWords } from "../state/inboxWords";
 import {
   clampWidth,
   getInboxPanel,
@@ -60,7 +61,7 @@ import { attachMediaViewer, mediaStrip } from "../transcript/media";
 import { flash } from "../util/flash";
 import ChoiceCard from "./ChoiceCard";
 import RemoteChoiceCard from "./RemoteChoiceCard";
-import { keepSelection, inboxKey, lastParagraph, moveSelection, shownSummary, sinceWords, type ShownSummary } from "./inboxView";
+import { keepSelection, inboxKey, moveSelection, shownSummary, type ShownSummary } from "./inboxView";
 import { nextBlocked, startNext } from "./nextStep";
 import { openRemoteConsole, remoteConsolePanelId, sendRemote, useRemoteInstance } from "./remoteSession";
 

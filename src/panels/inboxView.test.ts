@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { InboxSummary } from "../assistant/port";
-import { inboxKey, keepSelection, lastParagraph, moveSelection, PARAGRAPH_CHARS, shownSummary, sinceWords } from "./inboxView";
+import { inboxKey, keepSelection, moveSelection, shownSummary } from "./inboxView";
 
 const key = (k: string, mods: Partial<{ ctrlKey: boolean; altKey: boolean; metaKey: boolean; shiftKey: boolean }> = {}) =>
   inboxKey({ key: k, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
@@ -49,24 +49,6 @@ describe("the list's keys (I2)", () => {
     expect(key("Enter", { altKey: true })).toBeNull();
     expect(key("Enter", { shiftKey: true })).toBeNull();
     expect(key("ArrowDown", { metaKey: true })).toBeNull();
-  });
-});
-
-describe("a card's words (I2)", () => {
-  it("says how long it has waited, by kind", () => {
-    expect(sinceWords({ kind: "needs_you", since: 1000 }, 1000 + 12 * 60)).toBe("waiting 12 min");
-    expect(sinceWords({ kind: "run", since: 1000 }, 1000 + 90 * 60)).toBe("waiting 1 h 30 min");
-    expect(sinceWords({ kind: "done", since: 1000 }, 1000 + 34 * 60)).toBe("done 34 min ago");
-    expect(sinceWords({ kind: "done", since: 1000 }, 1010)).toBe("done just now");
-    expect(sinceWords({ kind: "error", since: 1000 }, 1000 + 3 * 60)).toBe("stopped 3 min ago");
-  });
-
-  it("takes a reply's last paragraph, cut at a word when long", () => {
-    expect(lastParagraph("First.\n\nSecond part.\n  \nNext step: I3.\n")).toBe("Next step: I3.");
-    expect(lastParagraph("one paragraph only")).toBe("one paragraph only");
-    const cut = lastParagraph(`intro\n\n${"word ".repeat(200)}`);
-    expect(cut.endsWith("word…")).toBe(true);
-    expect(cut.length).toBeLessThanOrEqual(PARAGRAPH_CHARS + 1);
   });
 });
 

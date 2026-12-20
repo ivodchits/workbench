@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { InboxSummary } from "../assistant/port";
 import type { HookEnvelope, HookEvent } from "../ipc/hooks";
 import type { RemoteRun } from "../remote/protocol";
+import { inboxCounts } from "./inboxWords";
 
 const bus = vi.hoisted(() => ({
   hooks: [] as ((e: HookEnvelope) => void)[],
@@ -26,7 +27,6 @@ import {
   askOf,
   EMPTY_INBOX,
   getInbox,
-  inboxCounts,
   initInbox,
   keptReply,
   LATER_S,

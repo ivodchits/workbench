@@ -587,6 +587,46 @@ body.offline { --safe-t: calc(env(safe-area-inset-top, 0px) + 34px); }
    it counts from the session's own time). */
 body.offline #list .card .state .phase::after { content: " · cached"; color: var(--dim); font-weight: 400; }
 
+/* ── the inbox (efficiency plan I4): the desktop's, answered here ── */
+#inbox { margin: 12px 0 4px; }
+#inbox.hidden { display: none; }
+#inbox .ihead-row { display: flex; gap: 8px; align-items: baseline; font-size: 13px; color: var(--dim); }
+.icard {
+  border: 1px solid var(--line); border-left: 3px solid var(--done);
+  border-radius: 8px; padding: 10px 12px 10px 13px; margin: 8px 0; font-size: 13px;
+  transition: box-shadow 0.3s;
+}
+.icard.ik-needs_you, .icard.ik-run { border-left-color: var(--needs); }
+.icard.ik-error { border-left-color: var(--wb-delText); }
+.icard.later { opacity: 0.6; }
+.icard.focus { box-shadow: 0 0 0 2px var(--accent); }
+.icard .ihead { display: flex; align-items: baseline; gap: 7px; }
+.icard .iglyph { color: var(--dim); }
+.icard.ik-needs_you .iglyph, .icard.ik-run .iglyph { color: var(--needs); }
+.icard .ititle { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icard .imeta { color: var(--dim); font-size: 12px; white-space: nowrap; }
+.icard .pwa-chc.compact { margin-top: 8px; }
+.icard .iask { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.icard .iask.hidden { display: none; }
+.icard .iask span { flex: 1; min-width: 0; word-break: break-word; }
+.icard .iask button { min-height: 38px; padding: 4px 10px; font-size: 13px; }
+.icard .ibody:not(:empty) { margin-top: 6px; }
+.icard .ireply-text { white-space: pre-wrap; word-break: break-word; max-height: 60vh; overflow-y: auto; }
+.icard .isummary { line-height: 1.45; word-break: break-word; }
+.icard .iwants { margin-top: 4px; }
+.icard .iproblem { margin-top: 4px; color: var(--wb-delText); }
+.icard .iwatch { margin-top: 4px; color: var(--working); }
+.icard .ioptions { margin: 4px 0 0; padding-left: 18px; }
+.icard .imark, .icard .iextra { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin-top: 4px; color: var(--dim); font-size: 12px; }
+.icard button.ilink { min-height: 32px; padding: 2px 4px; border: 0; background: none; color: var(--accent); font-size: 12px; }
+.icard .ireply { display: flex; gap: 6px; margin-top: 8px; }
+.icard .ifield { flex: 1; min-width: 0; min-height: 44px; resize: vertical; font-size: 14px; }
+.icard .isend { padding: 6px 12px; }
+.icard .ibar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.icard .ibar button { flex: 1; min-height: 40px; padding: 4px 8px; font-size: 13px; }
+.icard .ibar .inext { color: var(--accent); border-color: var(--accent); }
+.icard.sent .ireply, .icard.sent .ibar .inext { opacity: 0.5; pointer-events: none; }
+
 /* ── an autonomous run (AM6.2) ─────────────────────────── */
 #runs { margin: 12px 0 4px; font-size: 13px; }
 #runs.hidden { display: none; }

@@ -17,9 +17,10 @@ import "@xterm/xterm/css/xterm.css";
 import "./style.css";
 
 import { initAutonomous, openRun, takeLaunchRun } from "./autonomous";
-import { initConsole, openConsole, updateConsole } from "./console";
+import { closeConsole, initConsole, openConsole, updateConsole } from "./console";
 import { initDashboard } from "./dashboard";
 import { $ } from "./dom";
+import { focusItem, initInbox } from "./inbox";
 import { duckOnStart, initDuck, launchDuck, noteDuckThreads, openDuck, takeLaunchThread } from "./duck";
 import { takeLaunch } from "./launch";
 import { initLink, offerUpdate, setLink } from "./link";
@@ -121,9 +122,18 @@ async function showApp(): Promise<void> {
     newSession: openNewSession,
     notes: openNotes,
   });
+  const inbox = initInbox({
+    console: (id, terminal) => openConsole(id, terminal ? "terminal" : undefined),
+    run: openRun,
+  });
   const newSession = initNewSession(openConsole);
   const notes = initNotes();
-  initPush((id) => openConsole(id));
+  // A push opens its item in the inbox (I4); a session with none, its console.
+  const openPushed = (id: string) => {
+    closeConsole();
+    if (!focusItem(id)) openConsole(id);
+  };
+  initPush(openPushed);
   initDuck({ console: (id) => openConsole(id), refused: lostAccess });
   const runs = initAutonomous({ refused: lostAccess });
   // Opened by tapping a decision's push (AM6.2): that project's run screen.
@@ -136,9 +146,11 @@ async function showApp(): Promise<void> {
   if (duckThread) openDuck(duckThread);
   else if (duckLaunch) void launchDuck(duckLaunch);
   else if (duckOnStart()) openDuck();
-  // Opened by tapping a push (step R6): show that instance once it is known.
+  // Opened by tapping a push (step R6): show that instance's item, or its console,
+  // once it is known.
   let launch = takeLaunchInstance();
   const draw = (snap: RemoteSnapshot) => {
+    inbox(snap);
     dashboard(snap);
     newSession(snap);
     notes.snapshot(snap);
@@ -147,7 +159,7 @@ async function showApp(): Promise<void> {
     if (showsDuck()) noteDuckThreads(snap.duckThreads);
     updateConsole();
     if (launch && snap.instances.some((i) => i.id === launch)) {
-      openConsole(launch);
+      openPushed(launch);
       launch = null;
     }
   };
