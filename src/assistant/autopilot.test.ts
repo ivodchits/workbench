@@ -193,6 +193,8 @@ function setup(
     notice: (_t, text) => notices.push(text),
     now: () => (clock += 1000),
     settleMs: 0,
+    compactRetryMs: [0, 0, 0],
+    compactLookMs: 0,
     every: (_ms, cb) => {
       ticker = cb;
       return () => {
@@ -325,7 +327,8 @@ describe("autopilot", () => {
     const t = setup({ data: { clearError: "Claude Code didn't clear the session" } });
     await start(t, { compactPolicy: "fresh" });
     await flush();
-    expect(t.ap.get("w")).toMatchObject({ state: "paused", why: "the /clear failed (Claude Code didn't clear the session)" });
+    expect(t.ap.get("w")).toMatchObject({ state: "paused", why: "the /clear failed 4 times (Claude Code didn't clear the session)" });
+    expect(t.calls("clearSession")).toHaveLength(4);
     expect(t.calls("sendPrompt")).toEqual([]);
   });
 
@@ -395,8 +398,53 @@ describe("autopilot", () => {
     const u = setup({ data: { compactError: "Claude Code didn't start compacting" } });
     await start(u);
     await flush();
-    expect(u.ap.get("w")).toMatchObject({ state: "paused", why: "the compaction failed (Claude Code didn't start compacting)" });
+    expect(u.ap.get("w")).toMatchObject({ state: "paused", why: "the compaction failed 4 times (Claude Code didn't start compacting)" });
+    expect(u.calls("compactSession")).toHaveLength(4);
     expect(u.calls("sendPrompt")).toEqual([]);
+  });
+
+  it("tries a failed compaction again before pausing, and carries on when a retry goes through", async () => {
+    const t = setup({ data: { compactErrors: ["igor_proart didn't answer in time", "igor_proart didn't answer in time"] } });
+    await start(t);
+    await flush();
+    await flush();
+    expect(t.calls("compactSession")).toHaveLength(3);
+    expect(t.ap.get("w")).toMatchObject({ state: "running" });
+    expect(t.calls("sendPrompt")).toHaveLength(1);
+    const notes = t.ap.get("w")!.log.filter((e) => e.kind === "note").map((e) => e.summary);
+    expect(notes).toContainEqual(expect.stringMatching(/^The compaction failed \(igor_proart didn't answer in time\); trying again in 0 s \(try 2 of 4\)\.$/));
+    expect(notes).toContainEqual(expect.stringContaining("(try 3 of 4)"));
+    expect(last(t.ap.get("w")!.log)).toMatchObject({ kind: "continue", compacted: true });
+  });
+
+  it("doesn't retry a compaction that can't be followed, or one whose session ended", async () => {
+    const t = setup({ data: { compactError: '"workbench" is remote: its compaction can\'t be followed (no hooks).' } });
+    await start(t);
+    await flush();
+    expect(t.calls("compactSession")).toHaveLength(1);
+    expect(t.ap.get("w")).toMatchObject({ state: "paused", why: expect.stringMatching(/^the compaction failed \("workbench" is remote/) });
+  });
+
+  it("waits out a compaction still going after a failure, and counts its end as done", async () => {
+    const t = setup({ data: { compactErrors: ["igor_proart didn't answer in time"] } });
+    const s = t.port.listSessions().find((x) => x.id === "w")!;
+    // The timed-out compaction goes on there after the call failed.
+    const compact = t.port.compactSession.bind(t.port);
+    t.port.compactSession = (id, focus) => {
+      s.compacting = true;
+      return compact(id, focus);
+    };
+    await start(t);
+    await flush();
+    expect(t.calls("compactSession")).toHaveLength(1);
+    expect(t.calls("sendPrompt")).toHaveLength(0);
+    expect(t.ap.get("w")?.doing).toBe("compacting");
+    s.compacting = false;
+    await flush();
+    await flush();
+    expect(t.calls("compactSession")).toHaveLength(1);
+    expect(t.calls("sendPrompt")).toHaveLength(1);
+    expect(t.ap.get("w")!.log.map((e) => e.summary)).toContain("The compaction that timed out finished after all.");
   });
 
   it("waits on a permission prompt without failing", async () => {

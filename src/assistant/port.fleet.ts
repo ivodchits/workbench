@@ -32,6 +32,11 @@ export interface FleetPort extends WorkbenchPort {
 export const REMOTE_START_MS = 20 * 60_000;
 /** How long a branch bundle may take to make, send or fetch. */
 export const REMOTE_BUNDLE_MS = 5 * 60_000;
+/** How long a /compact on another machine may take: that machine follows it for up
+ *  to 15 minutes (`compactAndWait`'s `COMPACT_MAX_MS`), with room for the link. */
+export const REMOTE_COMPACT_MS = 17 * 60_000;
+/** How long a /clear on another machine may take (its own wait is under a minute). */
+export const REMOTE_CLEAR_MS = 3 * 60_000;
 
 /** `remotes()`: the other machines connected now. `localName()`: this machine's
  *  name, once there are others to tell it from. */
@@ -232,8 +237,8 @@ export function createFleetPort(
     attachWorktree: (id, t, opts) => route(bySession(id), "attachWorktree", [id, t, opts], () => local.attachWorktree(id, t, opts)) as never,
     runInShell: (pid, cmd, label) => route(byProject(pid), "runInShell", [pid, cmd, label], () => local.runInShell(pid, cmd, label)) as never,
 
-    compactSession: (id, focus) => route(bySession(id), "compactSession", [id, focus], () => local.compactSession(id, focus)) as never,
-    clearSession: (id) => route(bySession(id), "clearSession", [id], () => local.clearSession(id)) as never,
+    compactSession: (id, focus) => route(bySession(id), "compactSession", [id, focus], () => local.compactSession(id, focus), REMOTE_COMPACT_MS) as never,
+    clearSession: (id) => route(bySession(id), "clearSession", [id], () => local.clearSession(id), REMOTE_CLEAR_MS) as never,
     contextUsed: (id) => route(bySession(id), "contextUsed", [id], () => local.contextUsed(id)) as never,
     readSessionFile(id, path) {
       const r = bySession(id);
