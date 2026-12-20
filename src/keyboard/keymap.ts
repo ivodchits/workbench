@@ -59,6 +59,7 @@ export type CommandId =
   | "speakSelection"
   | "toggleTranscriptView"
   | "copyLastResponse"
+  | "nextStep"
   | "toggleAssistant"
   | "toggleTrust"
   | "toggleSpeak"
@@ -191,6 +192,7 @@ const RAW_BINDINGS: RawBinding[] = [
   // works in either view, since it reads the session's transcript.
   { chord: "Ctrl+Shift+H", command: "toggleTranscriptView", scope: "global", title: "Console: switch between terminal and transcript" },
   { chord: "Ctrl+Shift+Y", command: "copyLastResponse", scope: "global", title: "Console: copy the last response" },
+  { chord: "Ctrl+Alt+N", command: "nextStep", scope: "global", title: "Console: compact, then start the next step (the field is its note)" },
   // Duck's drawer (step A3). Not the planned Ctrl+Space: that is a terminal control
   // code (NUL, readline's set-mark) and PowerShell's MenuComplete, so it fails the
   // global-safety rule below. Ctrl+Shift+Space is free in the shell, the TUI and

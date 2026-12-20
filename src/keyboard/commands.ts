@@ -77,6 +77,7 @@ export function runAction(command: CommandId, arg?: number): void {
     case "speakSelection":
     case "toggleTranscriptView":
     case "copyLastResponse":
+    case "nextStep":
     case "toggleAssistant":
     case "toggleTrust":
     case "toggleSpeak":

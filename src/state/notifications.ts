@@ -253,6 +253,8 @@ let runWorker: (id: string) => boolean = () => false;
 export function setRunWorkerCheck(check: (id: string) => boolean): void {
   runWorker = check;
 }
+/** The session is an autonomous run's worker: the run drives it. */
+export const isRunWorker = (id: string): boolean => runWorker(id);
 
 /** No alert of its own: you're looking at it, it's Duck's worker (step D1), whose
  *  news Duck hears and reports in its thread, or a run's worker (AM7.5), whose

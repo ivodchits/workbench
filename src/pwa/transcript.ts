@@ -211,6 +211,9 @@ function paintStatus(): void {
   const text = $<HTMLTextAreaElement>("tx-text");
   text.placeholder = running ? "message Claude…" : "session not running";
   $("tx-send").textContent = running ? "send" : "start";
+  // Next ▸ (efficiency plan N1) on a resting session; Workbench refuses it on one
+  // autopilot or a run drives. An SSH session's compaction can't be followed.
+  $("tx-next").classList.toggle("hidden", !running || !!it?.compacting || !(phase === "idle" || phase === "done") || (it?.remote ?? false));
   // An SSH session's folder is on the other machine.
   $("tx-attach").classList.toggle("hidden", it?.remote ?? false);
   if (stuck) toEnd();
@@ -604,6 +607,19 @@ export function initTranscript(link: (text: string) => void, terminal: () => voi
     if (document.activeElement === text) e.preventDefault();
   });
   send_.onclick = send;
+  const next = $("tx-next");
+  next.addEventListener("pointerdown", (e) => {
+    if (document.activeElement === text) e.preventDefault();
+  });
+  next.onclick = () => {
+    if (!current) return;
+    action({ type: "next", instanceId: current, text: text.value.trim() });
+    text.value = "";
+    drafts.delete(current);
+    fitComposer();
+    stuck = true;
+    toEnd();
+  };
   const mic = $("tx-mic");
   // Like send, the mic mustn't close the on-screen keyboard.
   mic.addEventListener("pointerdown", (e) => {

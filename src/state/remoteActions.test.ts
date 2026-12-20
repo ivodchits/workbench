@@ -58,6 +58,13 @@ vi.mock("../panels/terminalPool", () => ({
   submitToTerminal: vi.fn(),
   release: (id: string) => calls.push(`release ${id}`),
 }));
+vi.mock("../panels/nextStep", () => ({
+  startNext: (id: string, mode: string, note: string) => {
+    calls.push(`next ${id} ${mode} ${note}`);
+    return id === "busy" ? { ok: false, why: "wait for the turn to finish" } : { ok: true };
+  },
+}));
+vi.mock("../util/flash", () => ({ flash: (text: string) => calls.push(`flash ${text}`) }));
 vi.mock("./diffs", () => ({
   closeDiff: (id: string) => calls.push(`close diff ${id}`),
   diffIdFor: (id: string) => `diff:${id}`,
@@ -436,5 +443,22 @@ describe("removing and resuming from another machine (F9.4)", () => {
     await Promise.resolve();
     expect(calls).toEqual([]);
     expect(instances).toHaveLength(2);
+  });
+});
+
+describe("next from another device", () => {
+  beforeEach(() => {
+    calls.length = 0;
+  });
+
+  it("starts next ▸ compacting by default, keeping the context when asked", () => {
+    handleRemoteAction({ type: "next", instanceId: "i1", text: "mind the office" });
+    handleRemoteAction({ type: "next", instanceId: "i1", mode: "keep" });
+    expect(calls).toEqual(["next i1 compact mind the office", "next i1 keep "]);
+  });
+
+  it("says why it was refused", () => {
+    handleRemoteAction({ type: "next", instanceId: "busy" });
+    expect(calls).toEqual(["next busy compact ", "flash next ▸ from another device: wait for the turn to finish"]);
   });
 });

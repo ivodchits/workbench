@@ -45,6 +45,8 @@ import {
 } from "./remoteCreate";
 import { attachWorktree, provisionWorktree } from "./worktree";
 import { readScreen, release, submitPrompt, submitToTerminal } from "../panels/terminalPool";
+import { startNext } from "../panels/nextStep";
+import { flash } from "../util/flash";
 
 /** Execute one remote action against its target instance. Exported for direct testing
  *  / reuse; `initRemoteActions` wires it to the event stream. */
@@ -59,6 +61,15 @@ export function handleRemoteAction(action: RemoteAction): void {
   }
   if (action.type === "resume") {
     resumeRemote(action.instanceId, action.sessionId);
+    return;
+  }
+  if (action.type === "next") {
+    // A refusal or a failed compaction shows here; the note, if any, is left in
+    // this machine's field for the session.
+    const out = startNext(action.instanceId, action.mode === "keep" ? "keep" : "compact", action.text ?? "", (why) =>
+      flash(`next ▸ from another device: ${why}`),
+    );
+    if (!out.ok) flash(`next ▸ from another device: ${out.why}`);
     return;
   }
   if (action.type === "openFile") {

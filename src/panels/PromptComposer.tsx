@@ -10,6 +10,10 @@
 // the field, to read over and send with ↵ — never sent unseen, since a
 // misheard word in a prompt costs a turn.
 //
+// Next ▸ beside send (efficiency plan N1, `nextStep.ts`) compacts a resting session
+// and starts the next step, the field's text as its note; while the compaction runs
+// the composer says what it will send, with cancel.
+//
 // Bound to another machine's session (`fleet`, fleet plan F9.2) it sends over the
 // fleet instead: the prompt goes to that machine, which pastes it into its console
 // the same way, and there is no effort dropdown: switching it reads the session's
@@ -52,6 +56,8 @@ import { clock } from "../util/dictation";
 import { flash } from "../util/flash";
 import { EFFORTS } from "../util/models";
 import { sendRemote } from "./remoteSession";
+import { NextButton } from "./NextButton";
+import { cancelNext, loadPhrase, runNextFromField, useNextRun, type NextMode } from "./nextStep";
 import { SketchButton } from "./SketchPopover";
 import { cancelNote, dismissNoteError, NOTE_MAX_S, startNote, stopNote, useNoteState } from "./voiceNote";
 
@@ -135,6 +141,8 @@ function PromptComposer({ instanceId, live, typed, effort, onShowTerminal, onSen
   const resting = atRest(live) && !startingUp;
   const working = live?.phase === "working" && !live.compacting;
   const canSend = draft.trim().length > 0;
+  const nextRun = useNextRun(instanceId);
+  useEffect(() => void loadPhrase(), []);
 
   const note = useNoteState();
   const noteHere = note.instanceId === instanceId ? note.phase : "idle";
@@ -302,6 +310,21 @@ function PromptComposer({ instanceId, live, typed, effort, onShowTerminal, onSen
     onSent();
   };
 
+  /** Next ▸: compact (or not) and start the next step, the field as its note. */
+  const next = (mode: NextMode) => {
+    if (fleet) {
+      if (notRunning) {
+        flash("this session isn't running over there — start it first");
+        return;
+      }
+      if (mode === "fresh") return;
+      sendRemote(fleet.machine, { type: "next", instanceId: fleet.instance, mode, text: draft.trim() });
+    } else if (!runNextFromField(instanceId, mode)) return;
+    recalled.current = -1;
+    setDraft(instanceId, "");
+    onSent();
+  };
+
   const interrupt = () => {
     if (fleet) sendRemote(fleet.machine, { type: "interrupt", instanceId: fleet.instance });
     else interruptSession(instanceId);
@@ -429,6 +452,21 @@ function PromptComposer({ instanceId, live, typed, effort, onShowTerminal, onSen
         onPointerDown={onGripDown}
         onDoubleClick={resetFieldPx}
       />
+      {nextRun && (
+        <div className="wb-cmp-queued">
+          <span className="wb-cmp-queued-label">{GLYPH.queue} compacting, then:</span>
+          <span className="wb-cmp-queued-text" title={nextRun.prompt}>
+            {nextRun.prompt.replace(/\s+/g, " ").trim()}
+          </span>
+          <button
+            type="button"
+            onClick={() => cancelNext(instanceId)}
+            title="don't send it: the prompt goes back in the field (the compaction carries on; Esc in the terminal stops it)"
+          >
+            cancel
+          </button>
+        </div>
+      )}
       {queued && (
         <div className="wb-cmp-queued">
           <span className="wb-cmp-queued-label">{GLYPH.queue} queued</span>
@@ -586,6 +624,7 @@ function PromptComposer({ instanceId, live, typed, effort, onShowTerminal, onSen
         <button type="button" className="wb-cmp-send" disabled={!canSend} onClick={send}>
           {resting ? "send" : queued ? "replace queued" : "queue"}
         </button>
+        {resting && !nextRun && !notRunning && <NextButton instanceId={instanceId} fleet={!!fleet} resting={resting} onNext={next} />}
       </div>
     </div>
   );

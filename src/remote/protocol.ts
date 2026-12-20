@@ -191,14 +191,25 @@ export type RemoteActionType =
   | "create"
   | "choose"
   | "delete"
-  | "resume";
+  | "resume"
+  | "next";
 
 /** An action on an existing instance. */
 export interface RemoteInstanceAction {
-  type: Exclude<RemoteActionType, "create" | "choose" | "resume">;
+  type: Exclude<RemoteActionType, "create" | "choose" | "resume" | "next">;
   instanceId: string;
   /** Present for `prompt`. */
   text?: string;
+}
+
+/** Next ▸ (efficiency plan N1): start the next step on a resting session, `text`
+ *  the note under the phrase. `mode` defaults to compacting first; Workbench refuses
+ *  it on a session that's busy or driven by autopilot or a run. */
+export interface RemoteNextAction {
+  type: "next";
+  instanceId: string;
+  text?: string;
+  mode?: "compact" | "keep";
 }
 
 /** Resume one of an instance's conversations (fleet plan F9.4): `sessionId`, or its
@@ -266,6 +277,7 @@ export const openFilePathOk = (p: string): boolean =>
 /** An action message from a remote client, routed to the frontend handler. */
 export type RemoteAction =
   | RemoteInstanceAction
+  | RemoteNextAction
   | RemoteResumeAction
   | RemoteCreateAction
   | RemoteChooseAction

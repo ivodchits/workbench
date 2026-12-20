@@ -34,6 +34,7 @@ import { initViewModes, toggleViewMode } from "./state/viewMode";
 import { getActivePanelId } from "./state/dock";
 import { REMOTE_CONSOLE_PREFIX } from "./panels/remoteSession";
 import { copyLastResponse } from "./panels/consoleCommands";
+import { runNextFromField } from "./panels/nextStep";
 import { useRegistry } from "./state/registry";
 import {
   getActiveProject,
@@ -213,6 +214,15 @@ function App() {
       registerCommand("copyLastResponse", () => {
         const id = getActiveConsoleId();
         if (id) void copyLastResponse(id);
+      }),
+    [],
+  );
+  // Next ▸ (efficiency plan N1) on the console you last focused, its field the note.
+  useEffect(
+    () =>
+      registerCommand("nextStep", () => {
+        const id = getActiveConsoleId();
+        if (id) runNextFromField(id);
       }),
     [],
   );

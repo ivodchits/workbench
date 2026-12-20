@@ -6,7 +6,8 @@
 // `choose`, and the transcript is the desktop's feed and renderer over the office's
 // transcript socket (`pwa/transcriptSource.ts`), which takes the same query as the
 // phone's. Everything acts through the ordinary actions (`prompt`, `choose`,
-// `approve` / `deny`, `interrupt`, `stop`, `start`); Workbench decides what they do.
+// `approve` / `deny`, `interrupt`, `stop`, `start`, and `next`: efficiency plan N1's
+// compact-then-next step); Workbench decides what they do.
 
 import type { RemoteInstance } from "../remote/protocol";
 import { createChoiceCard } from "../pwa/choice";
@@ -64,10 +65,12 @@ export function createPanel(root: HTMLElement, link: Link, onClose: () => void, 
   const interrupt = el("button", "interrupt", "interrupt");
   const stop = el("button", "stop", "stop");
   const send = el("button", "send", "send");
-  for (const b of [close, approve, deny, jump, interrupt, stop, send]) b.type = "button";
+  const next = el("button", "next", "next ▸");
+  for (const b of [close, approve, deny, jump, interrupt, stop, send, next]) b.type = "button";
   interrupt.title = "Esc in the session: stop what it's doing";
+  next.title = "compact, then start the next step; the text is its note";
   const buttons = el("div", "buttons");
-  buttons.append(stop, interrupt, send);
+  buttons.append(stop, interrupt, send, next);
   const composer = el("div", "composer");
   composer.append(text, buttons);
   const free = el("p", "muted free", "No session: drag them onto a free desk to give them one.");
@@ -139,6 +142,7 @@ export function createPanel(root: HTMLElement, link: Link, onClose: () => void, 
     stop.hidden = !i?.live;
     stop.textContent = stopAsked ? "really stop?" : "stop";
     send.textContent = i?.live ? "send" : "start";
+    next.hidden = !i?.live || i.compacting || !(phase === "idle" || phase === "done") || i.remote;
     text.placeholder = i?.live ? "message Claude… (Enter sends, Shift+Enter a new line)" : "session not running";
     if (stuck) toEnd();
   }
@@ -183,6 +187,13 @@ export function createPanel(root: HTMLElement, link: Link, onClose: () => void, 
     }
   });
   send.onclick = submit;
+  next.onclick = () => {
+    if (!current || !link.send({ type: "next", instanceId: current, text: text.value.trim() })) return;
+    text.value = "";
+    drafts.delete(current);
+    stuck = true;
+    toEnd();
+  };
   close.onclick = onClose;
   interrupt.onclick = () => void (current && link.send({ type: "interrupt", instanceId: current }));
   // Stop closes the console: ask once more first.

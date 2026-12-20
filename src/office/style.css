@@ -263,6 +263,11 @@ body {
   color: var(--duck);
 }
 
+#session .next {
+  border-color: var(--duck);
+  color: var(--duck);
+}
+
 :is(#session, #duck, #hire, #notes, #ask, #lesson) .stop {
   margin-right: auto;
   color: var(--needs);

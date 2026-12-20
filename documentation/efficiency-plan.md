@@ -565,7 +565,13 @@ T6 (localization first; the rest as T3 and T4 land)
   profile shows the file loaded)
 - [ ] H3 Plans that are cheap to read (2026-12-20: Workbench's two plans split and the
   README brought up to date; Demiurge's Phase 8 plan still to do, in a Demiurge session)
-- [ ] N1 Accept, compact, next
+- [x] N1 Accept, compact, next (2026-12-20: `panels/nextStep.ts` and `NextButton.tsx`;
+  autopilot's compaction wait moved to `panels/compaction.ts`, now also failing at once on
+  an interrupted compaction. Key Ctrl+Alt+N, since Ctrl+Shift+Enter is the template
+  library's send. Cancel drops the prompt back in the field; the compaction itself carries
+  on. Remote action `next`, in the office's worker chat and the phone's transcript. Live
+  test owed: one click on a resting session compacts it and starts the next step, from
+  the desktop, the office and the phone.)
 - [ ] N2 Fresh context per step
 - [ ] I1 What's waiting
 - [ ] I2 The panel
