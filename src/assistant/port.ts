@@ -66,6 +66,48 @@ export interface ChoiceRef {
   held: boolean;
 }
 
+/** The inbox's summary models (efficiency plan I3): Sonnet by default, Haiku if chosen. */
+export type InboxSummaryModel = "sonnet" | "haiku";
+
+/** A plain-language summary on an inbox item: a finished turn's, or a question's or
+ *  plan's (what is being decided), shown under the original. */
+export type InboxSummary =
+  | {
+      kind: "turn";
+      /** One to three short sentences: what the turn did and where it ended. */
+      happened: string;
+      /** What it wants from you now; null when nothing. */
+      wants: string | null;
+      /** Everything that failed, was skipped or is left unchecked. */
+      problems: string[];
+      model: InboxSummaryModel;
+    }
+  | {
+      kind: "decision";
+      /** What is being decided, and why now. */
+      deciding: string;
+      /** Each option and what choosing it means. */
+      options: { label: string; means: string }[];
+      /** Worth checking before answering: risks, assumptions, what an option rules out. */
+      watch: string[];
+      model: InboxSummaryModel;
+    };
+
+export interface InboxSummaryRequest {
+  instanceId: string;
+  kind: "turn" | "decision";
+  /** When the turn started, epoch seconds; null when unknown (the last stretch is read). */
+  since: number | null;
+  /** The turn's final reply; null when it has none yet (a question mid-turn). */
+  reply: string | null;
+  /** The question with its options, or the plan, as asked; decisions only. */
+  decision: string | null;
+  model: InboxSummaryModel;
+}
+
+/** Makes an inbox item's summary; null when there's nothing to summarize. */
+export type InboxSummarizer = (req: InboxSummaryRequest, signal: AbortSignal) => Promise<InboxSummary | null>;
+
 export interface SessionRef {
   id: string;
   projectId: string;
@@ -463,6 +505,8 @@ export interface WorkbenchPort {
   /** Give the app's done alerts a body maker (the turn's summary headline; null keeps
    *  the last line), or take it back with null. */
   setDoneSummary(fn: ((instanceId: string, reply: string) => Promise<string | null>) | null): void;
+  /** Give the inbox its summary maker (efficiency plan I3), or take it back with null. */
+  setInboxSummarizer(fn: InboxSummarizer | null): void;
 
   // ── the daily log (improvement plan J1) ──
 

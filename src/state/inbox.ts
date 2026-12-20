@@ -20,6 +20,9 @@
 // shows up as soon as its autopilot pauses for you. An autonomous run with open
 // decisions is one row that opens its control room; its decisions aren't copied.
 //
+// A long reply or decision gets a plain-language summary (I3, `inboxSummary.ts`),
+// kept on the item so it rides the snapshot too.
+//
 // The core (`reduceInbox`, `localRows`, `orderInbox`) is pure. The store keeps the
 // items in `localStorage`, so the list survives a restart; a session resumed after
 // it keeps its item until its next turn.
@@ -28,6 +31,7 @@ import { useSyncExternalStore } from "react";
 
 import { onHookEvent, type HookEvent } from "../ipc/hooks";
 import { onMediaShown } from "../ipc/media";
+import type { InboxSummary } from "../assistant/port";
 import type { RemoteRun } from "../remote/protocol";
 import { hookTool } from "./latestActivity";
 import { getChoiceStates, onChoicesChanged, type ChoiceKind, type PendingChoice } from "./pendingChoice";
@@ -35,14 +39,20 @@ import { getLiveStatuses, onStatusTransition, type StatusPhase } from "./status"
 
 /** "Later" holds an item at the end for this long, unless its next turn comes first. */
 export const LATER_S = 3600;
-/** The reply kept with an item; the panel reads the whole of it from the transcript. */
-const REPLY_CHARS = 2000;
+/** The reply kept with an item: its start and its end, so a summary and the last
+ *  paragraph have both. */
+const REPLY_HEAD = 5000;
+const REPLY_TAIL = 3000;
 const ASK_CHARS = 300;
 const KEY = "wb.inbox";
 /** The tools whose use counts as the turn changing files. */
 const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 
 export type InboxKind = "needs_you" | "done" | "error";
+
+/** An item's summary: made, being made, not made (failed; the reply stands), or not
+ *  asked for (null). */
+export type InboxSummaryState = InboxSummary | "pending" | "none" | null;
 
 /** What a needs-you session asks, in a line. */
 export interface InboxAsk {
@@ -63,6 +73,10 @@ export interface InboxEntry {
   edited: boolean;
   /** Held at the end of the list until then (epoch seconds); null when not. */
   laterUntil: number | null;
+  /** When its turn started (epoch seconds), where its summary reads from; null when
+   *  not seen. */
+  turnStart: number | null;
+  summary: InboxSummaryState;
 }
 
 /** What the running turn has done so far. */
@@ -70,6 +84,7 @@ interface Turn {
   media: string[];
   edited: boolean;
   reply: string | null;
+  startedAt: number | null;
 }
 
 export interface InboxState {
@@ -80,12 +95,15 @@ export interface InboxState {
 export const EMPTY_INBOX: InboxState = { entries: {}, turns: {} };
 
 export type InboxEvent =
-  | { type: "hook"; id: string; event: HookEvent }
+  /** `at`: when it was heard, epoch seconds. */
+  | { type: "hook"; id: string; event: HookEvent; at?: number }
   | { type: "phase"; id: string; phase: StatusPhase; reason: string | null; at: number }
   | { type: "media"; id: string; ids: string[] }
   | { type: "ask"; id: string; ask: InboxAsk | null }
   | { type: "dismiss"; id: string }
   | { type: "later"; id: string; at: number }
+  /** A summary for the item that rested at `since`; dropped when the item has moved on. */
+  | { type: "summary"; id: string; since: number; summary: InboxSummaryState }
   /** Forget every session not in `ids` (deleted from the registry). */
   | { type: "keep"; ids: ReadonlySet<string> };
 
@@ -94,7 +112,14 @@ function cut(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-const NEW_TURN: Turn = { media: [], edited: false, reply: null };
+/** A reply as kept: whole when it fits, else its start and its end. */
+export function keptReply(text: string): string {
+  const flat = text.trim();
+  if (flat.length <= REPLY_HEAD + REPLY_TAIL) return flat;
+  return `${flat.slice(0, REPLY_HEAD).trimEnd()}\n\n…\n\n${flat.slice(-REPLY_TAIL).trimStart()}`;
+}
+
+const NEW_TURN: Turn = { media: [], edited: false, reply: null, startedAt: null };
 
 function withEntry(s: InboxState, id: string, entry: InboxEntry | null): InboxState {
   const entries = { ...s.entries };
@@ -108,17 +133,17 @@ function withTurn(s: InboxState, id: string, turn: Turn): InboxState {
   return { ...s, turns: { ...s.turns, [id]: turn } };
 }
 
-function reduceHook(s: InboxState, id: string, event: HookEvent): InboxState {
+function reduceHook(s: InboxState, id: string, event: HookEvent, at: number | null): InboxState {
   const turn = s.turns[id] ?? NEW_TURN;
   switch (event.hook_event_name ?? "") {
     case "UserPromptSubmit":
-      return withTurn(s, id, NEW_TURN);
+      return withTurn(s, id, { ...NEW_TURN, startedAt: at });
     case "PreToolUse":
       return EDIT_TOOLS.has(event.tool_name ?? "") && !turn.edited ? withTurn(s, id, { ...turn, edited: true }) : s;
     case "Stop": {
       const msg = event.last_assistant_message;
       if (typeof msg !== "string" || !msg.trim()) return s;
-      const reply = cut(msg, REPLY_CHARS);
+      const reply = keptReply(msg);
       const next = withTurn(s, id, { ...turn, reply });
       // The status engine may have heard the `Stop` first and made the item already.
       const entry = next.entries[id];
@@ -133,16 +158,20 @@ function reducePhase(s: InboxState, id: string, phase: StatusPhase, reason: stri
   const turn = s.turns[id] ?? NEW_TURN;
   const prev = s.entries[id];
   switch (phase) {
-    case "needs_you":
+    case "needs_you": {
+      const same = prev?.kind === "needs_you";
       return withEntry(s, id, {
         kind: "needs_you",
         since: at,
-        ask: prev?.kind === "needs_you" ? prev.ask : null,
+        ask: same ? prev.ask : null,
         reply: turn.reply,
         media: turn.media,
         edited: turn.edited,
         laterUntil: null,
+        turnStart: turn.startedAt,
+        summary: same && prev.since === at ? prev.summary : null,
       });
+    }
     case "done": {
       const error = reason === "StopFailure";
       return withEntry(s, id, {
@@ -153,6 +182,8 @@ function reducePhase(s: InboxState, id: string, phase: StatusPhase, reason: stri
         media: turn.media,
         edited: turn.edited,
         laterUntil: null,
+        turnStart: turn.startedAt,
+        summary: null,
       });
     }
     case "idle":
@@ -171,7 +202,7 @@ function reducePhase(s: InboxState, id: string, phase: StatusPhase, reason: stri
 export function reduceInbox(s: InboxState, e: InboxEvent): InboxState {
   switch (e.type) {
     case "hook":
-      return reduceHook(s, e.id, e.event);
+      return reduceHook(s, e.id, e.event, e.at ?? null);
     case "phase":
       return reducePhase(s, e.id, e.phase, e.reason, e.at);
     case "media": {
@@ -185,7 +216,13 @@ export function reduceInbox(s: InboxState, e: InboxEvent): InboxState {
       const entry = s.entries[e.id];
       if (entry?.kind !== "needs_you") return s;
       if (entry.ask?.kind === e.ask?.kind && entry.ask?.text === e.ask?.text) return s;
-      return withEntry(s, e.id, { ...entry, ask: e.ask });
+      // Another question: the summary of the last one doesn't fit it.
+      return withEntry(s, e.id, { ...entry, ask: e.ask, summary: entry.ask ? null : entry.summary });
+    }
+    case "summary": {
+      const entry = s.entries[e.id];
+      if (!entry || entry.since !== e.since || entry.summary === e.summary) return s;
+      return withEntry(s, e.id, { ...entry, summary: e.summary });
     }
     case "dismiss":
       return withEntry(s, e.id, null);
@@ -237,6 +274,8 @@ export interface InboxRow {
   /** A run's open decisions; 0 for a session. */
   decisions: number;
   laterUntil: number | null;
+  /** Absent from a machine on a build before I3. */
+  summary?: InboxSummaryState;
 }
 
 /** A row in the merged list. */
@@ -278,6 +317,7 @@ export function localRows(s: InboxState, ctx: LocalContext): InboxRow[] {
       edited: e.edited,
       decisions: 0,
       laterUntil: e.laterUntil,
+      summary: e.summary,
     });
   }
   for (const r of ctx.runs) {
@@ -336,11 +376,20 @@ export function inboxCounts(items: readonly InboxItem[]): { needsYou: number; do
 
 // --- store -------------------------------------------------------------------
 
+/** A kept entry as this build reads it: one saved before I3 has no summary, and a
+ *  summary cut off by the restart is asked for again. */
+function loaded(e: InboxEntry): InboxEntry {
+  const summary = e.summary === undefined || e.summary === "pending" ? null : e.summary;
+  return { ...e, turnStart: e.turnStart ?? null, summary };
+}
+
 function load(): InboxState {
   try {
     const raw = localStorage.getItem(KEY);
-    const entries = raw ? (JSON.parse(raw) as Record<string, InboxEntry>) : {};
-    return { entries: entries && typeof entries === "object" ? entries : {}, turns: {} };
+    const kept = raw ? (JSON.parse(raw) as Record<string, InboxEntry>) : {};
+    if (!kept || typeof kept !== "object") return EMPTY_INBOX;
+    const entries = Object.fromEntries(Object.entries(kept).map(([id, e]) => [id, loaded(e)]));
+    return { entries, turns: {} };
   } catch {
     return EMPTY_INBOX;
   }
@@ -403,7 +452,7 @@ let started = false;
 export function initInbox(): void {
   if (started) return;
   started = true;
-  onHookEvent((env) => dispatchInbox({ type: "hook", id: env.instanceId, event: env.event })).catch(() => {});
+  onHookEvent((env) => dispatchInbox({ type: "hook", id: env.instanceId, event: env.event, at: env.receivedAt })).catch(() => {});
   onStatusTransition((id, phase) => {
     const live = getLiveStatuses().get(id);
     const at = (phase === "needs_you" ? live?.needsSince : null) ?? live?.updatedAt ?? nowS();

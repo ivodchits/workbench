@@ -10,6 +10,10 @@
 //   answered in the terminal. A finished turn shows the start of its reply (the rest
 //   folded), what it showed in the transcript's viewer, a way to its diff, a reply
 //   field and next ▸. An autonomous run is one row that opens its control room.
+// - **Summaries** (I3): a long reply shows its plain-language summary, marked as
+//   one, with the full reply a click away; a question or plan gets what is being
+//   decided under the original. No summary (off, failed, not yet): the reply's last
+//   paragraph. The header picks Sonnet, Haiku or off; a card turns its project off.
 // - **Keys** on the list: ↑/↓ move, Enter opens the session, R replies, N is next,
 //   L is later, X dismisses, Esc goes back to the dock. A prompt's answer is its
 //   digit or a click, never Enter. Answered or dismissed, an item leaves and the one
@@ -23,6 +27,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import "../theme/inbox.css";
 import "../theme/transcript.css";
 
+import type { InboxSummary } from "../assistant/port";
 import type { RemoteAction } from "../remote/protocol";
 import { setActiveProject } from "../state/activeProject";
 import { openConsole } from "../state/consoles";
@@ -36,9 +41,13 @@ import {
   initInboxPanel,
   isFolded,
   setInboxFolded,
+  setInboxSummaries,
   setInboxWidth,
+  setProjectSummaries,
+  SUMMARY_SETTINGS,
   useInboxPanel,
   windowResized,
+  type InboxSummaries,
 } from "../state/inboxPanel";
 import { desktopActions, desktopMedia } from "../state/media";
 import { usePendingChoice } from "../state/pendingChoice";
@@ -51,7 +60,7 @@ import { attachMediaViewer, mediaStrip } from "../transcript/media";
 import { flash } from "../util/flash";
 import ChoiceCard from "./ChoiceCard";
 import RemoteChoiceCard from "./RemoteChoiceCard";
-import { keepSelection, inboxKey, moveSelection, replyExcerpt, sinceWords } from "./inboxView";
+import { keepSelection, inboxKey, lastParagraph, moveSelection, shownSummary, sinceWords, type ShownSummary } from "./inboxView";
 import { nextBlocked, startNext } from "./nextStep";
 import { openRemoteConsole, remoteConsolePanelId, sendRemote, useRemoteInstance } from "./remoteSession";
 
@@ -328,6 +337,19 @@ export default function Inbox() {
           {" · "}
           {counts.done} done
         </span>
+        <select
+          className="wb-inbox-sum"
+          value={panel.summaries}
+          onChange={(e) => setInboxSummaries(e.target.value as InboxSummaries)}
+          title="plain-language summaries of long replies, questions and plans; their route is Duck's 'inbox summaries'"
+          aria-label="summaries"
+        >
+          {SUMMARY_SETTINGS.map((s) => (
+            <option key={s} value={s}>
+              {SUMMARY_LABEL[s]}
+            </option>
+          ))}
+        </select>
         <button type="button" className="wb-inbox-fold" onClick={() => setInboxFolded(true, window.innerWidth)} title="fold (Alt+Shift+I)" aria-label="fold the inbox">
           ▸
         </button>
@@ -374,6 +396,9 @@ interface CardProps {
 
 const GLYPH: Record<InboxItem["kind"], string> = { needs_you: "●", run: "●", done: "○", error: "✕" };
 
+const SUMMARY_LABEL: Record<InboxSummaries, string> = { sonnet: "summaries: Sonnet", haiku: "summaries: Haiku", off: "summaries: off" };
+const MODEL_NAME = { sonnet: "Sonnet", haiku: "Haiku" } as const;
+
 function InboxCard({ item, selected, now, draft, onSelect, onDraft, onReply, onNext, viewerHost }: CardProps) {
   const later = item.laterUntil !== null && item.laterUntil > now;
   return (
@@ -414,11 +439,91 @@ function InboxCard({ item, selected, now, draft, onSelect, onDraft, onReply, onN
 }
 
 function NeedsYou({ item }: { item: InboxItem }) {
+  const panel = useInboxPanel();
   const card = item.machine ? <RemoteChoice item={item} machine={item.machine} /> : <LocalChoice item={item} />;
+  const shown = item.ask?.kind === "permission" ? null : shownSummary(item, panel);
   return (
     <div className="wb-inbox-body">
       {card}
+      {shown?.as === "summary" && shown.summary.kind === "decision" && <DecisionView summary={shown.summary} />}
+      {(shown?.as === "summary" || shown?.as === "pending") && <SummaryMark item={item} shown={shown} />}
       <ItemBar item={item} />
+    </div>
+  );
+}
+
+/** Under the original question or plan: what is being decided, each option's meaning. */
+function DecisionView({ summary }: { summary: Extract<InboxSummary, { kind: "decision" }> }) {
+  return (
+    <div className="wb-inbox-summary">
+      <div>{summary.deciding}</div>
+      {summary.options.length > 0 && (
+        <ul className="wb-inbox-options">
+          {summary.options.map((o, i) => (
+            <li key={i}>
+              <b>{o.label}</b> — {o.means}
+            </li>
+          ))}
+        </ul>
+      )}
+      {summary.watch.map((w, i) => (
+        <div key={i} className="wb-inbox-watch">
+          ! {w}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TurnView({ summary }: { summary: Extract<InboxSummary, { kind: "turn" }> }) {
+  return (
+    <div className="wb-inbox-summary">
+      <div>{summary.happened}</div>
+      {summary.wants && (
+        <div className="wb-inbox-wants">
+          <b>wants:</b> {summary.wants}
+        </div>
+      )}
+      {summary.problems.map((p, i) => (
+        <div key={i} className="wb-inbox-problem">
+          ✕ {p}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The line saying what the card shows (a summary, the last paragraph), with the
+ *  project's own switch, and the full reply's fold when there is one. */
+function SummaryMark({ item, shown, full, onFull }: { item: InboxItem; shown: ShownSummary; full?: boolean; onFull?: () => void }) {
+  const panel = useInboxPanel();
+  const label =
+    shown.as === "summary"
+      ? `summary · ${MODEL_NAME[shown.summary.model]}`
+      : shown.as === "pending"
+        ? "summarizing…"
+        : shown.as === "none"
+          ? "its last paragraph"
+          : null;
+  const project = item.projectName || "this project";
+  return (
+    <div className="wb-inbox-mark">
+      {label && !full && <span className="wb-inbox-mark-label">{label}</span>}
+      {onFull && (
+        <button type="button" className="wb-inbox-link" onClick={onFull}>
+          {full ? "▾ less" : "▸ its full reply"}
+        </button>
+      )}
+      {panel.summaries !== "off" &&
+        (shown.as === "none" && shown.off ? (
+          <button type="button" className="wb-inbox-link wb-inbox-mark-switch" onClick={() => setProjectSummaries(item.projectId, true)} title={`summarize ${project}'s items again`}>
+            off for {project} · turn on
+          </button>
+        ) : shown.as !== "short" ? (
+          <button type="button" className="wb-inbox-link wb-inbox-mark-switch" onClick={() => setProjectSummaries(item.projectId, false)} title={`no summaries for ${project}'s items`}>
+            off for {project}
+          </button>
+        ) : null)}
     </div>
   );
 }
@@ -484,17 +589,20 @@ function Finished({
   onNext: () => void;
   viewerHost: React.RefObject<HTMLDivElement | null>;
 }) {
+  const panel = useInboxPanel();
   const [full, setFull] = useState(false);
   const reply = item.reply ?? "";
-  const excerpt = replyExcerpt(reply);
+  const shown = item.kind === "error" ? ({ as: "short" } as const) : shownSummary(item, panel);
   return (
     <div className="wb-inbox-body">
-      {reply && <div className="wb-inbox-reply">{full ? reply : excerpt.text}</div>}
-      {excerpt.more && (
-        <button type="button" className="wb-inbox-link" onClick={() => setFull((f) => !f)}>
-          {full ? "▾ less" : "▸ its full reply"}
-        </button>
+      {full || shown.as === "short" ? (
+        reply && <div className="wb-inbox-reply">{reply}</div>
+      ) : shown.as === "summary" && shown.summary.kind === "turn" ? (
+        <TurnView summary={shown.summary} />
+      ) : (
+        <div className="wb-inbox-reply">{lastParagraph(reply)}</div>
       )}
+      {shown.as !== "short" && <SummaryMark item={item} shown={shown} full={full} onFull={() => setFull((f) => !f)} />}
       {item.media.length > 0 && <InboxMedia item={item} viewerHost={viewerHost} />}
       {item.edited && (
         <div className="wb-inbox-edited">

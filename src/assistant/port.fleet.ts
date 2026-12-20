@@ -255,6 +255,7 @@ export function createFleetPort(
     onUserBack: (cb) => local.onUserBack(cb),
 
     setDoneSummary: (fn) => local.setDoneSummary(fn),
+    setInboxSummarizer: (fn) => local.setInboxSummarizer(fn),
     // The log asks each machine itself (`daylog.ts`): these are this one's.
     daylogActivity: (req) => local.daylogActivity(req),
     daylogOwnNotes: (since) => local.daylogOwnNotes(since),

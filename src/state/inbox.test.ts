@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { InboxSummary } from "../assistant/port";
 import type { HookEnvelope, HookEvent } from "../ipc/hooks";
 import type { RemoteRun } from "../remote/protocol";
 
@@ -27,6 +28,7 @@ import {
   getInbox,
   inboxCounts,
   initInbox,
+  keptReply,
   LATER_S,
   localRows,
   mergeInbox,
@@ -70,7 +72,7 @@ const fold = (events: InboxEvent[], from: InboxState = EMPTY_INBOX) => events.re
 describe("ways in", () => {
   it("a finished turn is a done item with its reply, the media it showed and whether it edited", () => {
     const s = fold([
-      hook("a", "UserPromptSubmit"),
+      { type: "hook", id: "a", event: event("UserPromptSubmit"), at: 40 },
       hook("a", "PreToolUse", { tool_name: "Edit" }),
       { type: "media", id: "a", ids: ["m1", "m2"] },
       hook("a", "Stop", { last_assistant_message: "  Three head shapes now.  " }),
@@ -84,7 +86,18 @@ describe("ways in", () => {
       media: ["m1", "m2"],
       edited: true,
       laterUntil: null,
+      turnStart: 40,
+      summary: null,
     });
+  });
+
+  it("keeps a long reply's start and end", () => {
+    const long = `${"a".repeat(6000)}\n\nLast paragraph.`;
+    const kept = keptReply(long);
+    expect(kept.length).toBeLessThan(8100);
+    expect(kept.startsWith("aaaa")).toBe(true);
+    expect(kept.endsWith("Last paragraph.")).toBe(true);
+    expect(keptReply("  short  ")).toBe("short");
   });
 
   it("gets the reply when the status engine hears the Stop first", () => {
@@ -152,6 +165,34 @@ describe("ways out", () => {
     expect(later.entries.a.laterUntil).toBe(200 + LATER_S);
     const next = fold([phase("a", "working", 210), phase("a", "done", 300, "Stop")], later);
     expect(next.entries.a.laterUntil).toBeNull();
+  });
+});
+
+describe("summaries (I3)", () => {
+  const turn: InboxSummary = { kind: "turn", happened: "Added the heads.", wants: null, problems: ["a test fails"], model: "sonnet" };
+  const resting = fold([hook("a", "UserPromptSubmit"), phase("a", "done", 100, "Stop")]);
+
+  it("lands on the item that rested when it was asked for, and rides its row", () => {
+    const pending = reduceInbox(resting, { type: "summary", id: "a", since: 100, summary: "pending" });
+    expect(pending.entries.a.summary).toBe("pending");
+    const made = reduceInbox(pending, { type: "summary", id: "a", since: 100, summary: turn });
+    expect(made.entries.a.summary).toEqual(turn);
+    const rows = localRows(made, { instances: [{ id: "a", projectId: "p", title: "a" }], projectName: () => "p", excluded: () => false, runs: [], now: 0 });
+    expect(rows[0].summary).toEqual(turn);
+  });
+
+  it("is dropped when the item has moved on, and goes with the turn", () => {
+    const next = fold([phase("a", "working", 110), phase("a", "done", 200, "Stop")], resting);
+    expect(reduceInbox(next, { type: "summary", id: "a", since: 100, summary: turn })).toBe(next);
+    const made = reduceInbox(resting, { type: "summary", id: "a", since: 100, summary: turn });
+    expect(fold([phase("a", "working", 110), phase("a", "done", 200, "Stop")], made).entries.a.summary).toBeNull();
+  });
+
+  it("a question's stays while the same prompt is up, and goes for another question", () => {
+    let s = fold([phase("q", "needs_you", 50), { type: "ask", id: "q", ask: { kind: "question", text: "Which store?" } }]);
+    s = reduceInbox(s, { type: "summary", id: "q", since: 50, summary: "pending" });
+    expect(reduceInbox(s, phase("q", "needs_you", 50)).entries.q.summary).toBe("pending");
+    expect(reduceInbox(s, { type: "ask", id: "q", ask: { kind: "question", text: "Which colour?" } }).entries.q.summary).toBeNull();
   });
 });
 
@@ -278,6 +319,15 @@ describe("the store", () => {
     send("s3", "Stop", { last_assistant_message: "Tests pass." }, 20);
     vi.resetModules();
     const fresh = await import("./inbox");
-    expect(fresh.getInbox().entries.s3).toMatchObject({ kind: "done", since: 20, reply: "Tests pass." });
+    expect(fresh.getInbox().entries.s3).toMatchObject({ kind: "done", since: 20, reply: "Tests pass.", turnStart: 10 });
+  });
+
+  it("asks again for a summary a restart cut off, and reads a list kept before summaries", async () => {
+    const old = { kind: "done", since: 5, ask: null, reply: "x", media: [], edited: false, laterUntil: null };
+    localStorage.setItem("wb.inbox", JSON.stringify({ old, cut: { ...old, turnStart: 1, summary: "pending" } }));
+    vi.resetModules();
+    const fresh = await import("./inbox");
+    expect(fresh.getInbox().entries.old).toMatchObject({ turnStart: null, summary: null });
+    expect(fresh.getInbox().entries.cut).toMatchObject({ turnStart: 1, summary: null });
   });
 });

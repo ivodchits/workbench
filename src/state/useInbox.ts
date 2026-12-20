@@ -1,6 +1,7 @@
 // The inbox as a list (efficiency plan I1): this machine's rows, as its snapshot
 // publishes them, and every other machine's from its fleet snapshot, in one order.
-// Dismissing or putting off another machine's item is an action sent to it.
+// Dismissing or putting off another machine's item is an action sent to it. This
+// machine's rows are also what its summaries are made for (I3).
 
 import { useEffect, useMemo, useState } from "react";
 
@@ -22,6 +23,8 @@ import {
   type InboxRow,
   type MachineRows,
 } from "./inbox";
+import { useInboxPanel } from "./inboxPanel";
+import { summarizeRows } from "./inboxSummary";
 import { isRunWorker } from "./notifications";
 import { useRegistry } from "./registry";
 
@@ -58,6 +61,8 @@ export function useLocalInboxRows(): InboxRow[] {
 /** Everything waiting on you, here and on the fleet's other machines, in order. */
 export function useInbox(): InboxItem[] {
   const local = useLocalInboxRows();
+  const { summaries, summariesOff, loaded } = useInboxPanel();
+  useEffect(() => summarizeRows(local), [local, summaries, summariesOff, loaded]);
   const fleet = useFleet();
   const views = useFleetViews();
   const [now, setNow] = useState(nowS);

@@ -279,3 +279,74 @@
   letter-spacing: 0.18em;
   text-transform: uppercase;
 }
+
+/* Summaries (efficiency plan I3): marked as one, the full reply a click away. */
+.wb-inbox-sum {
+  flex: 0 0 auto;
+  background: transparent;
+  border: 1px solid var(--wb-border);
+  color: var(--wb-textDim2);
+  font: 10.5px var(--wb-mono);
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.wb-inbox-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  line-height: 1.45;
+  color: var(--wb-text);
+  white-space: pre-wrap;
+}
+
+.wb-inbox-needs_you .wb-inbox-summary {
+  padding-left: 8px;
+  border-left: 1px solid var(--wb-border);
+  color: var(--wb-textDim2);
+}
+
+.wb-inbox-wants b,
+.wb-inbox-options b {
+  color: var(--wb-accent);
+  font-weight: normal;
+}
+
+.wb-inbox-options {
+  margin: 0;
+  padding-left: 14px;
+}
+
+.wb-inbox-problem {
+  color: var(--wb-delText);
+}
+
+.wb-inbox-watch {
+  color: var(--wb-needs);
+}
+
+.wb-inbox-mark {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 10.5px;
+}
+
+.wb-inbox-mark-label {
+  color: var(--wb-textFaint);
+  letter-spacing: 0.06em;
+}
+
+.wb-inbox-mark .wb-inbox-link {
+  font-size: 10.5px;
+}
+
+.wb-inbox-mark-switch {
+  margin-left: auto;
+  color: var(--wb-textFaint) !important;
+}
+
+.wb-inbox-mark-switch:hover {
+  color: var(--wb-accent) !important;
+}

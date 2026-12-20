@@ -109,7 +109,7 @@ import {
   type TrustView,
 } from "./protocol";
 import { loadSettings, type SettingsStore } from "./settings";
-import { createSummarizer, ipcSummaryBackend, Summary } from "./summarize";
+import { createInboxSummarizer, createSummarizer, INBOX_SUMMARY_PURPOSE, ipcSummaryBackend, Summary } from "./summarize";
 import { createTurnMeter } from "./spend";
 import { createTurnClock, statLine, timingStats, type TurnTiming } from "./timings";
 import { createThreadStore, ipcBackend, onlyThreads, type ThreadStore } from "./threads";
@@ -1662,6 +1662,15 @@ async function buildCore(d: CoreDeps, scope: Scope): Promise<Core> {
     return x ? ((await summaries.summarize(x, { reply })).summary?.headline ?? null) : null;
   });
   scope.add(() => localPort.setDoneSummary(null));
+  // The inbox's plain-language summaries (efficiency plan I3): this machine's items,
+  // on their own route setting, with no daily cap.
+  localPort.setInboxSummarizer(
+    createInboxSummarizer({
+      port: localPort,
+      call: (r) => structured({ ...r, maxTokens: 700, think: false, purpose: INBOX_SUMMARY_PURPOSE }),
+    }),
+  );
+  scope.add(() => localPort.setInboxSummarizer(null));
   // Long-term memory (L1), tidied every night (L2).
   const memory = createMemoryHost(() => settings.get().workspace);
   const tidier = createConsolidator({

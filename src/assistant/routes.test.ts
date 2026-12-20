@@ -4,6 +4,7 @@ import { API_WORKER_PURPOSE } from "./apiWorker";
 import { THREAD_PURPOSE } from "./client";
 import { COMPACT_PURPOSE } from "./engine";
 import { PRIMITIVES } from "./prompt";
+import { INBOX_SUMMARY_PURPOSE } from "./summarize";
 import { AUTONOMOUS_PURPOSE } from "../autonomous/pump";
 import { PURPOSES, cleanRoutes, entryOf, pickRoute } from "./routes";
 
@@ -16,6 +17,7 @@ describe("the list of purposes", () => {
       AUTONOMOUS_PURPOSE,
       API_WORKER_PURPOSE,
       DAYLOG,
+      INBOX_SUMMARY_PURPOSE,
       ...Object.keys(PRIMITIVES),
       "autopilot-review",
       "autopilot-question",

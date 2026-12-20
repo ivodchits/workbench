@@ -110,8 +110,9 @@ export interface Prefs {
    *  default phrase. */
   nextPrompt: string;
   /** The inbox column on the right (efficiency plan I2): its width and whether it
-   *  is folded to a strip. */
-  inboxPanel: { width: number; folded: boolean };
+   *  is folded to a strip; its summaries (I3): "off", "sonnet" or "haiku", and the
+   *  projects they're off for. Checked when read. */
+  inboxPanel: { width: number; folded: boolean; summaries?: unknown; summariesOff?: unknown };
 }
 
 export interface AssistantDrawerPrefs {

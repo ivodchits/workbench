@@ -102,6 +102,7 @@ import {
 import { isHeadless, markHeadless } from "../state/headless";
 import { setPromptHold, shouldTell } from "../state/promptHold";
 import { setDoneSummary, setRunWorkerCheck } from "../state/notifications";
+import { setInboxSummarizer } from "../state/inboxSummary";
 import { duckTask, setDuckOwned } from "../state/duckOwned";
 import { addProject, deleteInstance, getRegistry, loadRegistry, onSessionYouStarted, renumberInstances } from "../state/registry";
 import {
@@ -944,6 +945,7 @@ export const localPort: WorkbenchPort = {
     };
   },
   setDoneSummary,
+  setInboxSummarizer,
   daylogActivity: (req) =>
     readActivity(
       {

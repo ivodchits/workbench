@@ -18,7 +18,10 @@ import {
   MIN_WIDTH,
   NARROW_PX,
   setInboxFolded,
+  setInboxSummaries,
   setInboxWidth,
+  setProjectSummaries,
+  summariesOn,
   windowResized,
 } from "./inboxPanel";
 
@@ -48,13 +51,26 @@ describe("the inbox column's place (I2)", () => {
     expect(isFolded(getInboxPanel(), NARROW_PX - 1)).toBe(true);
   });
 
-  it("keeps its width and fold, and reads them back", async () => {
+  it("keeps its width, fold and summaries, and reads them back, checked", async () => {
+    expect(getInboxPanel().loaded).toBe(false);
     setInboxWidth(455.4);
     setInboxFolded(true, 2000);
-    expect(saved.set[saved.set.length - 1]).toEqual({ width: 455, folded: true });
+    expect(saved.set[saved.set.length - 1]).toEqual({ width: 455, folded: true, summaries: "sonnet", summariesOff: [] });
     expect(isFolded(getInboxPanel(), 2000)).toBe(true);
-    saved.value = { width: 512, folded: false };
+    saved.value = { width: 512, folded: false, summaries: "haiku", summariesOff: ["p1", 3] };
     await initInboxPanel();
-    expect(getInboxPanel()).toMatchObject({ width: 512, folded: false });
+    expect(getInboxPanel()).toMatchObject({ width: 512, folded: false, summaries: "haiku", summariesOff: ["p1"], loaded: true });
+  });
+
+  it("summaries: Sonnet by default, Haiku or off, and off per project (I3)", () => {
+    setInboxSummaries("sonnet");
+    setProjectSummaries("p2", false);
+    expect(summariesOn(getInboxPanel(), "p2")).toBe(false);
+    expect(summariesOn(getInboxPanel(), "p3")).toBe(true);
+    setProjectSummaries("p2", true);
+    expect(summariesOn(getInboxPanel(), "p2")).toBe(true);
+    setInboxSummaries("off");
+    expect(summariesOn(getInboxPanel(), "p3")).toBe(false);
+    expect(saved.set[saved.set.length - 1]).toMatchObject({ summaries: "off" });
   });
 });

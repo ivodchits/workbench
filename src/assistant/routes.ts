@@ -80,6 +80,14 @@ export const PURPOSES: readonly PurposeEntry[] = [
     route: SETTING,
   },
   {
+    id: "inbox",
+    label: "inbox summaries",
+    about: "the inbox's plain-language summaries of finished turns, questions and plans",
+    purposes: ["inbox_summary"],
+    needs: "structured output; Sonnet, or Haiku as the column sets it; no daily cap, only the total limits",
+    route: SETTING,
+  },
+  {
     id: "primitives",
     label: "titles and memory",
     about: "thread titles, memory consolidation and Duck's Haiku tasks",

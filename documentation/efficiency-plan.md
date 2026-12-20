@@ -624,7 +624,24 @@ T6 (localization first; the rest as T3 and T4 land)
   the real CLI with the pool's arguments: a summary (Haiku, 1.3 s cold) and an autopilot review (Sonnet, 2.4 s) met their
   schemas first time. Seen in the dev app: the table. Live test owed: one autopilot review and one summary in the app with
   their route set to subscription, the subscription column showing them.)
-- [ ] I3 Plain-language summaries
+- [x] I3 Plain-language summaries (2026-12-20: `assistant/summarize.ts` gained `createInboxSummarizer`: one call per item, standing
+  alone (no chain), reading the turn from its start (`UserPromptSubmit`'s time, kept on the item as `turnStart`) plus the whole
+  final reply. Two shapes (`InboxSummary` in `assistant/port.ts`): a turn's `happened` / `wants` / `problems`, and a question's or
+  plan's `deciding` / `options` (label, what it means) / `watch`, shown under the original card. Permissions and errors aren't
+  summarized; replies and decisions under 600 characters are shown as they are. Purpose `inbox_summary`, its own entry
+  "inbox summaries" in S1's list (default auto, no daily cap). `state/inboxSummary.ts` decides what to summarize from this
+  machine's rows (Duck's and a run's workers left out), two at a time, stops a call whose item moved on, and marks a failure
+  `none` (not asked again); the summary is kept on the item, so it rides the snapshot to the fleet and the phone. Items now keep
+  their reply's first 5000 and last 3000 characters, so the last paragraph survives. Header select: Sonnet (default), Haiku or
+  off; each card with a long reply has "off for <project>" (and "turn on" back); kept in prefs `inboxPanel`. Another machine's
+  summaries are made by that machine by its own setting; here the setting only hides them. Cards: a summary is marked
+  "summary · Sonnet", the full reply one click away; no summary (off, failed, not yet): the last paragraph, marked. Live through
+  the real CLI with the subscription pool's arguments, eleven real turns from this repo's transcripts: every owed check, failed
+  build, uncommitted change and the one failing test (`plugins::draft` in S1's report) was listed in `problems`. **Cost per
+  summary:** Sonnet $0.009–0.047, about $0.02 on average (1.9k–11k tokens in, 150–330 out, 2–3 s from a cold process); Haiku about
+  $0.001. Seen in the dev app: the header select, and the "inbox summaries" row in Duck's usage table. Live test owed: ten turns
+  finishing in the app, one with a failed test and one with a skipped step, summarized on their cards; a question's summary
+  under its card.)
 - [ ] I4 The inbox on the phone
 - [ ] I5 The inbox in the office
 - [ ] W1 Wake from the phone

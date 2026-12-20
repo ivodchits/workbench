@@ -599,6 +599,7 @@ export function fakePort(data: FakePortData = {}): FakePort {
       return Promise.resolve(data.replies?.[id] ?? null);
     },
     setDoneSummary() {},
+    setInboxSummarizer() {},
     async daylogActivity() {
       return { projects: [] };
     },

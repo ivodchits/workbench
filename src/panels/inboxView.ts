@@ -2,7 +2,10 @@
 // list changes, what a key does, and the words on a card.
 
 import { minutesWords } from "../autonomous/decisionWords";
+import type { InboxSummary } from "../assistant/port";
 import type { InboxItem } from "../state/inbox";
+import { summariesOn, type InboxPanelState } from "../state/inboxPanel";
+import { SHORT_CHARS } from "../state/inboxSummary";
 
 /** The selection after the list changed: the same item while it's there; when it
  *  leaves (answered, dismissed), the one that took its place, so the next is ready. */
@@ -65,14 +68,37 @@ export function sinceWords(item: Pick<InboxItem, "kind" | "since">, nowS: number
   }
 }
 
-/** Shown before "its full reply" unfolds it. */
-export const EXCERPT_CHARS = 280;
 
-/** The start of a reply, cut at a word, and whether there is more of it. */
-export function replyExcerpt(reply: string): { text: string; more: boolean } {
-  const flat = reply.trim();
-  if (flat.length <= EXCERPT_CHARS) return { text: flat, more: false };
-  const cut = flat.slice(0, EXCERPT_CHARS);
+/** The last paragraph cut to this, from its start. */
+export const PARAGRAPH_CHARS = 500;
+
+/** A reply's last paragraph: what a long reply shows with no summary. */
+export function lastParagraph(reply: string): string {
+  const parts = reply.trim().split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  const last = parts[parts.length - 1] ?? "";
+  if (last.length <= PARAGRAPH_CHARS) return last;
+  const cut = last.slice(0, PARAGRAPH_CHARS);
   const space = cut.lastIndexOf(" ");
-  return { text: `${(space > EXCERPT_CHARS * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`, more: true };
+  return `${(space > PARAGRAPH_CHARS * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+/** What a card shows of its reply or decision, by the column's summary setting. */
+export type ShownSummary =
+  | { as: "summary"; summary: InboxSummary }
+  | { as: "pending" }
+  /** Too short to want one: shown as it is. */
+  | { as: "short" }
+  /** Off, failed or not made: the reply's last paragraph (a decision: the original only). */
+  | { as: "none"; off: boolean };
+
+export function shownSummary(
+  item: Pick<InboxItem, "kind" | "projectId" | "reply" | "summary">,
+  panel: Pick<InboxPanelState, "summaries" | "summariesOff">,
+): ShownSummary {
+  const on = summariesOn(panel, item.projectId);
+  const s = item.summary ?? null;
+  if (on && s && typeof s === "object" && s.kind === (item.kind === "needs_you" ? "decision" : "turn")) return { as: "summary", summary: s };
+  if (on && s === "pending") return { as: "pending" };
+  if (item.kind !== "needs_you" && (item.reply ?? "").trim().length < SHORT_CHARS) return { as: "short" };
+  return { as: "none", off: !on };
 }

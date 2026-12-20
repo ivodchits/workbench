@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { EXCERPT_CHARS, inboxKey, keepSelection, moveSelection, replyExcerpt, sinceWords } from "./inboxView";
+import type { InboxSummary } from "../assistant/port";
+import { inboxKey, keepSelection, lastParagraph, moveSelection, PARAGRAPH_CHARS, shownSummary, sinceWords } from "./inboxView";
 
 const key = (k: string, mods: Partial<{ ctrlKey: boolean; altKey: boolean; metaKey: boolean; shiftKey: boolean }> = {}) =>
   inboxKey({ key: k, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
@@ -60,12 +61,36 @@ describe("a card's words (I2)", () => {
     expect(sinceWords({ kind: "error", since: 1000 }, 1000 + 3 * 60)).toBe("stopped 3 min ago");
   });
 
-  it("cuts a long reply at a word and says there is more", () => {
-    expect(replyExcerpt("  short reply  ")).toEqual({ text: "short reply", more: false });
-    const long = "word ".repeat(100);
-    const cut = replyExcerpt(long);
-    expect(cut.more).toBe(true);
-    expect(cut.text.endsWith("word…")).toBe(true);
-    expect(cut.text.length).toBeLessThanOrEqual(EXCERPT_CHARS + 1);
+  it("takes a reply's last paragraph, cut at a word when long", () => {
+    expect(lastParagraph("First.\n\nSecond part.\n  \nNext step: I3.\n")).toBe("Next step: I3.");
+    expect(lastParagraph("one paragraph only")).toBe("one paragraph only");
+    const cut = lastParagraph(`intro\n\n${"word ".repeat(200)}`);
+    expect(cut.endsWith("word…")).toBe(true);
+    expect(cut.length).toBeLessThanOrEqual(PARAGRAPH_CHARS + 1);
+  });
+});
+
+describe("what a card shows of its reply", () => {
+  const on = { summaries: "sonnet" as const, summariesOff: [] };
+  const turn: InboxSummary = { kind: "turn", happened: "Fixed it.", wants: null, problems: ["one test fails"], model: "sonnet" };
+  const decision: InboxSummary = { kind: "decision", deciding: "Which store.", options: [], watch: [], model: "haiku" };
+  const long = "x".repeat(700);
+
+  it("shows a summary that fits the item, unless off for all or for its project", () => {
+    const done = { kind: "done" as const, projectId: "p1", reply: long, summary: turn };
+    expect(shownSummary(done, on)).toEqual({ as: "summary", summary: turn });
+    expect(shownSummary(done, { summaries: "off", summariesOff: [] })).toEqual({ as: "none", off: true });
+    expect(shownSummary(done, { summaries: "haiku", summariesOff: ["p1"] })).toEqual({ as: "none", off: true });
+    expect(shownSummary({ kind: "needs_you", projectId: "p1", reply: null, summary: decision }, on)).toEqual({ as: "summary", summary: decision });
+    // A turn's summary on a question (it moved on) isn't shown as the question's.
+    expect(shownSummary({ kind: "needs_you", projectId: "p1", reply: null, summary: turn }, on).as).toBe("none");
+  });
+
+  it("a short reply as it is; a long one with no summary by its last paragraph", () => {
+    expect(shownSummary({ kind: "done", projectId: "p1", reply: "Tests pass.", summary: null }, on)).toEqual({ as: "short" });
+    expect(shownSummary({ kind: "done", projectId: "p1", reply: long, summary: "none" }, on)).toEqual({ as: "none", off: false });
+    expect(shownSummary({ kind: "done", projectId: "p1", reply: long, summary: "pending" }, on)).toEqual({ as: "pending" });
+    // From a machine on a build before I3: no summary field.
+    expect(shownSummary({ kind: "done", projectId: "p1", reply: long }, on)).toEqual({ as: "none", off: false });
   });
 });

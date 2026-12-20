@@ -202,3 +202,70 @@ describe("the inbox panel (I2)", () => {
     expect(h.openControlRoom).toHaveBeenCalledWith("p1");
   });
 });
+
+describe("summaries in the panel (I3)", () => {
+  const long = `${"It did a lot of things. ".repeat(40)}\n\nNext step: I4.`;
+  const turn = { kind: "turn" as const, happened: "Added three head shapes.", wants: "Pick one.", problems: ["One test fails.", "The office wasn't checked."], model: "sonnet" as const };
+
+  it("shows a long reply's summary, marked, with its problems, and the full reply a click away", () => {
+    h.items = [item({ key: "here/s2", kind: "done", instanceId: "s2", reply: long, summary: turn })];
+    draw();
+    const c = card("here/s2");
+    expect(c.textContent).toContain("Added three head shapes.");
+    expect(c.textContent).toContain("wants: Pick one.");
+    expect([...c.querySelectorAll(".wb-inbox-problem")].map((x) => x.textContent)).toEqual(["✕ One test fails.", "✕ The office wasn't checked."]);
+    expect(c.textContent).toContain("summary · Sonnet");
+    expect(c.textContent).not.toContain("It did a lot");
+    const unfold = [...c.querySelectorAll("button")].find((b) => b.textContent === "▸ its full reply")!;
+    act(() => unfold.click());
+    expect(c.textContent).toContain("It did a lot");
+  });
+
+  it("with no summary, a long reply's last paragraph; a short one as it is", () => {
+    h.items = [
+      item({ key: "here/s2", kind: "done", instanceId: "s2", reply: long, summary: "none" }),
+      item({ key: "here/s4", kind: "done", instanceId: "s4", reply: "Tests pass.", summary: null }),
+    ];
+    draw();
+    expect(card("here/s2").querySelector(".wb-inbox-reply")?.textContent).toBe("Next step: I4.");
+    expect(card("here/s2").textContent).toContain("its last paragraph");
+    expect(card("here/s4").querySelector(".wb-inbox-reply")?.textContent).toBe("Tests pass.");
+    expect(card("here/s4").querySelector(".wb-inbox-mark")).toBeNull();
+  });
+
+  it("a card turns its project off; the header turns all off", () => {
+    h.items = [item({ key: "here/s2", kind: "done", instanceId: "s2", reply: long, summary: turn })];
+    draw();
+    const off = () => [...card("here/s2").querySelectorAll("button")].find((b) => b.textContent?.startsWith("off for demiurge"))!;
+    act(() => off().click());
+    expect(card("here/s2").textContent).not.toContain("Added three head shapes.");
+    expect(off().textContent).toBe("off for demiurge · turn on");
+    act(() => off().click());
+    expect(card("here/s2").textContent).toContain("Added three head shapes.");
+    const select = host.querySelector<HTMLSelectElement>(".wb-inbox-sum")!;
+    act(() => {
+      select.value = "off";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(card("here/s2").textContent).not.toContain("Added three head shapes.");
+    act(() => {
+      select.value = "sonnet";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  });
+
+  it("a question's summary under the original, never a permission's", () => {
+    const decision = { kind: "decision" as const, deciding: "Where ratings are kept.", options: [{ label: "per account", means: "one rating shared" }], watch: ["Can't be changed later."], model: "haiku" as const };
+    h.items = [item({ key: "here/s1", kind: "needs_you", instanceId: "s1", ask: { kind: "question", text: "Which store?" }, summary: decision })];
+    draw();
+    const c = card("here/s1");
+    const body = c.querySelector(".wb-inbox-body")!;
+    expect(body.firstElementChild?.classList.contains("wb-chc")).toBe(true);
+    expect(c.textContent).toContain("per account — one rating shared");
+    expect(c.textContent).toContain("! Can't be changed later.");
+    expect(c.textContent).toContain("summary · Haiku");
+    h.items = [item({ key: "here/s1", kind: "needs_you", instanceId: "s1", ask: { kind: "permission", text: "Bash ls" }, summary: decision })];
+    draw();
+    expect(card("here/s1").textContent).not.toContain("Where ratings are kept.");
+  });
+});
