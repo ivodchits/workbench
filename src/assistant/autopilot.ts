@@ -196,6 +196,14 @@ export const AT_REST_REVIEW_MS = 60_000;
 /** A session waiting on its background work rests between turns on purpose: the
  *  watchdog looks again only after this long (the work's end wakes it, normally). */
 export const BACKGROUND_REVIEW_MS = 15 * 60_000;
+/** A failed /compact (or /clear) is tried again after each of these waits before
+ *  the run pauses: four tries over about 3.5 minutes. A remote machine's compaction
+ *  can time out or lose its answer while the machine stays online. */
+export const COMPACT_RETRY_MS = [30_000, 60_000, 120_000] as const;
+/** Before a retry, a compaction still going (the one that timed out) is waited for
+ *  this long, looked at every `COMPACT_LOOK_MS`. */
+const COMPACT_STILL_MS = 15 * 60_000;
+const COMPACT_LOOK_MS = 5_000;
 
 export const COMPACT_POLICIES = ["review", "always", "never", "fresh"] as const;
 /** The context fill (% of the session's window) past which a reviewed turn is
@@ -554,6 +562,10 @@ export interface AutopilotDeps {
   /** How long after a turn's end the transcript is read (its last reply lands in the
    *  file just after the Stop hook). */
   settleMs?: number;
+  /** The waits between a failed compaction's tries (`COMPACT_RETRY_MS`), and how
+   *  often a compaction still going is looked at before one (tests make them 0). */
+  compactRetryMs?: readonly number[];
+  compactLookMs?: number;
   /** Call `cb` every `ms` until the returned stop (the stall and resume checks). */
   every?: (ms: number, cb: () => void) => () => void;
 }
@@ -822,6 +834,8 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
   const { port, backend } = deps;
   const now = deps.now ?? Date.now;
   const settleMs = deps.settleMs ?? 3_000;
+  const compactRetryMs = deps.compactRetryMs ?? COMPACT_RETRY_MS;
+  const compactLookMs = deps.compactLookMs ?? COMPACT_LOOK_MS;
   const all = new Map<string, Autopilot>();
   const listeners = new Set<() => void>();
   /** Sessions whose turn is being reviewed or followed up (a second `done` waits). */
@@ -1170,20 +1184,61 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotManager {
     const entry = { kind: "continue" as const, stepId: verdict.stepId, summary: verdict.summary, reason: verdict.reason, finished: verdict.finished, stats: held.stats };
     if (fresh || compact) {
       update(id, { doing: "compacting" });
-      try {
-        if (fresh) await port.clearSession(id);
-        else await port.compactSession(id, verdict.compactFocus ?? a.compactFocus);
-      } catch (e) {
+      const what = fresh ? "/clear" : "compaction";
+      const failure = await withRetries(id, what, verdict.stepId, () =>
+        fresh ? port.clearSession(id) : port.compactSession(id, verdict.compactFocus ?? a.compactFocus),
+      );
+      if (all.get(id)?.state !== "running" || disposed) return;
+      if (failure) {
         log(id, { ...entry, compacted: false, fresh: fresh ? false : null, prompt: null });
-        pauseFor(id, `the ${fresh ? "/clear" : "compaction"} failed (${errorText(e)})`, null, "");
+        pauseFor(id, `the ${what} failed${failure.tries > 1 ? ` ${failure.tries} times` : ""} (${failure.why})`, null, "");
         return;
       }
-      if (all.get(id)?.state !== "running" || disposed) return;
     }
     const prompt = fresh ? freshPrompt({ plan: a.planPath, finished: verdict.stepId, next: verdict.nextStepId, said: held.prompt }) : held.prompt;
     if (verdict.finished) update(id, { stepStart: { at: now(), start: fresh ? "fresh" : compact ? "compacted" : "kept" } });
     log(id, { ...entry, compacted: compact, fresh: fresh || null, prompt });
     send(id, prompt);
+  }
+
+  /**
+   * A /compact or /clear, tried again after each of `compactRetryMs` before giving
+   * up: null when it went through (or the run stopped running meanwhile: the caller
+   * looks), else the last failure and the tries made. Before a retry, a compaction
+   * still going (the one whose wait timed out, on a remote machine) is waited for,
+   * and its end counts as done. A session that ended, or one whose compaction can't
+   * be followed at all, isn't tried again.
+   */
+  async function withRetries(id: string, what: string, stepId: string | null, run: () => Promise<void>): Promise<{ why: string; tries: number } | null> {
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const live = () => port.listSessions().find((s) => s.id === id);
+    const going = () => all.get(id)?.state === "running" && !disposed;
+    for (let tries = 1; ; tries++) {
+      try {
+        await run();
+        return null;
+      } catch (e) {
+        const why = errorText(e);
+        const s = live();
+        const wait = compactRetryMs[tries - 1];
+        if (wait === undefined || !s || s.phase === "ended" || /can't be followed/.test(why)) return { why, tries };
+        if (!going()) return null;
+        log(id, { kind: "note", stepId, summary: `The ${what} failed (${why}); trying again in ${Math.round(wait / 1000)} s (try ${tries + 1} of ${compactRetryMs.length + 1}).`, reason: null, compacted: null, prompt: null });
+        await sleep(wait);
+        // The one that timed out may still be compacting: let it finish.
+        let saw = false;
+        for (let n = 0; live()?.compacting && n * compactLookMs < COMPACT_STILL_MS; n++) {
+          saw = true;
+          if (!going()) return null;
+          await sleep(compactLookMs);
+        }
+        if (!going()) return null;
+        if (saw && live() && !live()!.compacting && live()!.phase !== "ended") {
+          log(id, { kind: "note", stepId, summary: `The ${what} that timed out finished after all.`, reason: null, compacted: null, prompt: null });
+          return null;
+        }
+      }
+    }
   }
 
   /** What the step that just finished took: its turns and their minutes, and the

@@ -53,7 +53,7 @@ afterEach(() => {
   stops = [];
 });
 
-function fleet(opts: { phase?: SessionPhase; files?: Record<string, string> } = {}) {
+function fleet(opts: { phase?: SessionPhase; files?: Record<string, string>; callMs?: number } = {}) {
   const here = session({ id: "d1", projectId: "pd", title: "1", workingDir: "C:/src/demiurge" });
   const there = session({ id: "776501c8", projectId: "pl", title: "1", phase: opts.phase ?? "working", workingDir: "D:/code/demiurge" });
   const desktop = fakePort({ projects: [project({ id: "pd", name: "demiurge", rootPath: "C:/src/demiurge" })], sessions: [here], transcripts: { d1: [] } });
@@ -67,7 +67,7 @@ function fleet(opts: { phase?: SessionPhase; files?: Record<string, string> } = 
   const port = createFleetPort(desktop, () => "igor-desktop", () => (remote ? [remote] : []));
   const served = serveWorkbench(laptop, "igor_proart", (msg) => queueMicrotask(() => remote?.receive(msg)), 60_000);
   stops.push(() => served.stop());
-  remote = createRemotePort("L", "igor_proart", (msg) => queueMicrotask(() => served.receive(msg)), (n, a) => port.dispatch(n, a));
+  remote = createRemotePort("L", "igor_proart", (msg) => queueMicrotask(() => served.receive(msg)), (n, a) => port.dispatch(n, a), opts.callMs);
   const reviews: Review[] = [];
   const told: string[] = [];
   const ap: AutopilotManager = createAutopilot({
@@ -146,6 +146,23 @@ describe("autopilot on another machine's session", () => {
     setPhase("done");
     await flush();
     expect(callsOf(laptop, "compactSession").map((a) => a[0])).toEqual(["776501c8"]);
+  });
+
+  it("waits for the laptop's compaction longer than a call's usual time", async () => {
+    // A call's usual wait is 20 ms here; the compaction takes 150. Timed out at 20,
+    // it would wait 30 s to retry and send nothing meanwhile.
+    const { ctx, laptop, ap, setPhase } = fleet({ callMs: 20 });
+    const compact = laptop.compactSession.bind(laptop);
+    laptop.compactSession = (id, focus) => compact(id, focus).then(() => new Promise((r) => setTimeout(r, 150)));
+    await flush();
+    await startAutopilot.run(startAutopilot.schema.parse({ session: "776501c8", plan: "docs/plans/Phase_11.md", compact: "always" }), ctx);
+    setPhase("done");
+    await flush();
+    await new Promise((r) => setTimeout(r, 250));
+    await flush();
+    expect(ap.get("776501c8")).toMatchObject({ state: "running" });
+    expect(callsOf(laptop, "compactSession")).toHaveLength(1);
+    expect(callsOf(laptop, "sendPrompt")).toHaveLength(1);
   });
 
   it("says plainly when the plan isn't on the session's machine", async () => {
