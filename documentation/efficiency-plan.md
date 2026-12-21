@@ -588,6 +588,28 @@ actions, usable by you and by Claude.
   state. Unknown shows as unknown, never as fine.
 - **Done when:** it matches what you see by hand on three branches, with Unity open and
   closed.
+- **As built (2026-12-20):** `tw_card.py` in the TinyWizard project's notes `scripts/`
+  (`%APPDATA%\com.workbench.app\notes\ef3fe9ee-…\scripts\`); the plugins.json entry is in its
+  docstring. `status --root <repo>` prints the card (`--text` for a person). It takes 1–2 s.
+  Its rows:
+  - **Branch**, and the **game version** (`bundleVersion`; data is looked up under major.minor).
+  - **Environment**, from `EnvironmentConfig-Current.asset`, which also gives every URL, so
+    nothing is hard-coded.
+  - **Data in repo** (the repo's `Manifest.json`; it also says when a local copy is in
+    Resources, and warns on `UseLocalData`).
+  - **Data on remote**, against the repo. A different mapping is a warn; a missing one is bad.
+    The hint says Sandbox and Staging both read it.
+  - **Uploaded <v>** for each version named (HEAD; 403/404 means no).
+  - **Regions** for the full version: out of date is bad, disabled or maintenance is a warn.
+  - **Dev**: behind and ahead of `origin/dev`, with the fetch age. A fetch over 24 h old adds a
+    note, and "0 behind" then shows as unknown.
+  - **Dev's server changes**: files under `Server/`, `Gateway/`, `Region/Models/` and the backend
+    Dockerfiles, without docs and tests, listed as a hint.
+  - **Unity**: the project's version, whether it's installed in Hub's folders, and open or
+    closed, from `Library/EditorInstance.json` plus a live-process check. A Unity running with
+    no instance file shows as unknown. A wrong running version is bad.
+  - The script never opens Unity's lockfile, which could block the Editor starting.
+  - The one action is **fetch dev** (`git fetch origin dev`). Nothing writes to the project.
 
 ### Step T4 — Static data actions
 - **Depends on:** T3, and T1's answers.
@@ -871,7 +893,16 @@ T6 (localization first; the rest as T3 and T4 land)
   `plugin_card` ask opens the preview and its call waits for the click (check a wait of
   2 minutes or more survives Claude Code's MCP time limit); `--slow` in the status shows
   "didn't answer in 30 s".)
-- [ ] T3 The card, read-only
+- [x] T3 The card, read-only (2026-12-20; the script is `tw_card.py` in TinyWizard's notes
+  `scripts/`, described under Step T3, "As built". Checked against git and the remote by hand
+  on four branches (this task branch, dev, release/softlaunch-2.2, hotfix/modify-4th-match,
+  the last three in throwaway sparse worktrees): versions, both manifests, uploads, regions,
+  behind/ahead and dev's server files all matched. The unknown cases were checked too: no network, a
+  stale `EditorInstance.json`, a process id reused by another program. Owed: plugins.json
+  isn't written yet, because the installed 3.2.2 doesn't know `card` and would show an
+  error. Add it from the script's docstring once a build with T2 is installed. Then the
+  live test: the card in the toolbar, and the Unity row with Unity open (open, the version,
+  and a wrong version shown as bad), plus "fetch dev" clearing the stale-fetch note.)
 - [ ] T4 Static data actions
 - [ ] T5 Admin Tool actions
 - [ ] T6 The skills
