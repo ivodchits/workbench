@@ -668,7 +668,8 @@ actions, usable by you and by Claude.
     existing `twr-locguards` can be that one.
 - **Done when:** the next real localization sheet and the next real dev merge are done with
   the skills, and what had to be corrected is written back into them.
-- **As built so far (2026-12-20):**
+- **As built (2026-12-20):** four skills in `~/.claude-tinywizard/skills/`, each a `SKILL.md` with a
+  standard-library script and its tests in `scripts/`. Every script is a dry run until `--apply`.
   - **localization-import:** `~/.claude-tinywizard/skills/localization-import/`, with `SKILL.md` and
     `scripts/`. It was made from the translation-sheet note, the six dated import notes, and the
     guard, entry-merge and QA notes. That day's scratchpad scripts, found in old session folders,
@@ -687,7 +688,54 @@ actions, usable by you and by Claude.
     Editor steps go through the Pipeline's HTTP API, and the token is never printed. The C# eval
     templates sit beside `loc.py`. The skill holds the Pull-or-Sync rule and every trap the notes
     recorded. `translation-sheet-sync.md` is cut down to a link, kept because 20 notes link to it.
-  - Not started: merge-dev, static-data, branch-switch, and the no-Unity worktree.
+  - **branch-switch:** `switch.py` with `twlocal.py`, which merge-dev shares. Unity's open or closed state
+    comes from the card's own `tw_card.py`, so the card and the skills agree. Its steps:
+    - **status** and **plan BRANCH:** blockers, the noise the target changes (with sizes), the Unity
+      version after, packages added or dropped (Resolve, the Invalid Signature dialog), and a local
+      branch behind its upstream.
+    - **switch:** refused while Unity isn't known to be closed. Changes that aren't noise, and staged
+      noise, block it. Noise in the way is restored only with `--restore-noise`, saved first in
+      Workbench's own `git-noise` format, so the Git panel's "bring back" (G1) lists it.
+    - **The local package files** (skip-worktree, Coplay) are saved as JSON changes and put back on
+      the new version key by key, with the file's own line endings. The old text patch failed on CRLF
+      and on neighbouring lines. If git refuses, they're put back and nothing switched.
+    - **reopen:** the branch's own Unity version from Hub's folders, detached, waiting for the Pipeline.
+    - **worktree REF:** the no-Unity worktree. `twr-locguards` goes detached on `origin/<branch>`,
+      `pr/<n>` or a commit; `--server` adds `/Server/`. Refused when it has changes.
+  - **merge-dev:** `merge.py`. Its steps:
+    - **start:** Unity closed, the local package files kept, `merge --no-ff --no-commit`, and the
+      conflicts listed by kind, each with its step.
+    - **tables:** per `m_Id` (the 17 Dec scratchpad `locmerge.py`, made durable), then the
+      duplicate-key check.
+    - **objects:** scenes and prefabs per fileID. An object both sides changed is shown, and chosen
+      with `--take`. Every local reference must resolve.
+    - **dlls:** takes the side whose `Server/TWBR` source matches, checking the staged LFS pointers.
+    - **local**, **finish** (refused while conflicts, markers or a local-only package line are staged;
+      a one-line message), **abort**.
+    - **server:** does it need a backend build: built server files, client DLLs, the data map,
+      `bundleVersion`.
+    - **compile:** offline `dotnet build` with the sources the csproj files don't list yet. It removes
+      the `Temp/` it made.
+    - **editor-errors:** Editor.log's compile errors, whether the DLL is newer than the last commit,
+      and the import-worker lock.
+  - **static-data:** `sd.py`, read only, over the card's own `tw_data.py` (nothing copied). Its steps:
+    - **status:** the data rows.
+    - **preview** of download, rebase or map.
+    - **chain:** a version's `baseVersion` chain.
+    - **local:** uploaded or not, warning only on a staged `StaticData_*.json` or one this branch added
+      (the team repo tracks dozens from dev's history).
+
+    The writes stay the card's actions, confirmed in Workbench (`plugin_card ask`). The skill holds how
+    versions are chosen, the rules, the upload clicks and the reading recipes.
+  - **The replaced notes are cut down to a link:**
+    - for merge-dev: the skip-worktree merge, table entry merge, scene object merge and feature-merge
+      version notes;
+    - for branch-switch: the close-Unity, version-before-launch, Invalid Signature and import-worker
+      notes;
+    - for static-data: the never-commit, download-via-eval, live-manifest and LiveDataHistory notes.
+
+    The three that hold the user's own rules keep the rule in one line. The originals are backed up in
+    the session scratchpad.
 
 ---
 
@@ -959,10 +1007,26 @@ T6 (localization first; the rest as T3 and T4 land)
 - [ ] T5 Admin Tool actions (blocked, 2026-12-20: waiting on Tristan's answer to the draft
   under Step T1; no reply yet. Not to be marked not possible, and Tristan isn't contacted
   from here. T6 goes first meanwhile.)
-- [ ] T6 The skills (in progress. localization-import was written on 2026-12-20, as described
-  under Step T6. Its 14 unit tests pass. On real data, the new diff gives exactly the 27 UI and
-  432 Data cells written on 17 Dec, plus that day's two English rewordings, which it lists. On 18
-  Dec's dump, it leaves alone four test-language cells the old script would have put back. `check`
-  ran on the real repo: 58 problems, all already there, including three Polish plurals with 3
-  forms. Live test owed: the Editor steps (dump, write, preview, pull, sync) with Unity open, and
-  then the next real sheet. Next: merge-dev, then static-data and branch-switch.)
+- [x] T6 The skills (2026-12-20; all four, described under Step T6, "As built"; 43 unit tests pass:
+  localization-import 14, branch-switch 12, merge-dev 13, static-data 4.
+  - **localization-import, on real data:** the new diff gives exactly the 27 UI and 432 Data cells
+    written on 17 Dec, plus that day's two English rewordings, which it lists. On 18 Dec's dump, it
+    leaves alone four test-language cells the old script would have put back. `check` ran on the real
+    repo: 58 problems, all already there, including three Polish plurals with 3 forms.
+  - **merge-dev, on real history (plumbing only):** replaying 17 Dec's dev merge (84593ac665), the 18
+    UI tables come out byte for byte as committed. The 20 Data tables match once the 14 duplicate keys
+    the check reports are dropped, the same ids that day's session dropped by hand. On 15 Dec's
+    MainMenuScreen merge (7a701d9c2d), `objects` stops on exactly two objects (`GameModesButton`, which
+    dev made a prefab instance, and its PrefabInstance). With dev's side chosen for them, 259 of 261
+    objects match the commit. The other two are prefab instances whose components were re-attached by
+    hand, a step the skill describes.
+  - **On the task branch, read only:** `status`, `plan dev`, `start` (dry run), `server`,
+    `editor-errors`, all of `sd.py`, and `worktree` (dry run). `compile` built Assembly-CSharp in 27 s
+    and left no `Temp/`. The checkout and `twr-locguards` are unchanged.
+  - **Live test owed:**
+    - localization-import's Editor steps (dump, write, preview, pull, sync) with Unity open;
+    - a real switch and `reopen`;
+    - a real dev merge through `finish`, which is the plan's "done when", with corrections written back
+      into the skills;
+    - the next real sheet;
+    - static-data's previews turned into card actions once plugins.json is written (T3/T4's owed item).)
