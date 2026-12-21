@@ -1,0 +1,2 @@
+# Embedded in the app and written out as they are: LF on every platform.
+src-tauri/resources/claude-plugin/** text eol=lf
