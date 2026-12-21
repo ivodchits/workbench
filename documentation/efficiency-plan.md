@@ -620,6 +620,29 @@ actions, usable by you and by Claude.
   the Static Data Manager for the last click.
 - **Done when:** a throwaway version goes through the whole path on development, a name that
   is taken is refused, and a manifest changed in between is refused.
+- **As built (2026-12-20):** `tw_data.py` beside `tw_card.py` (standard library; its docstring
+  has the three plugins.json actions, each with a preview). The card has no fields, so every
+  action works out its target from the state:
+  - **Dev's latest** is the remote's mapping for dev's game version (what dev builds load), or
+    dev's repo mapping if the remote has none. The branch's data is the repo's mapping for its
+    own game version. Their shared base is found by walking both `baseVersion` chains together
+    (byte-range reads, cached under `%LOCALAPPDATA%\tw-static-data`, outside the synced notes).
+  - **download:** the remote's data for this game version into Resources (untracked).
+  - **rebase:** a three-way merge of base → branch onto dev's latest. Lists of objects are
+    matched by `basic.codeName`, `Basic.CodeName`, `codeName`, `name`, `id` or `key.type+value`;
+    number text and the file's CRLF layout are kept. Where both changed a value, the branch's
+    is kept and the preview lists it as a conflict. The name is the next number past every
+    known one, skipping any the remote has (HEAD). It refuses when the branch's changes are
+    already in dev's data, and points to map instead.
+  - **map:** the repo's Manifest.json becomes the remote's plus this entry, keeping entries only
+    the repo has. So the Static Data Manager's "Override remote" changes only the rows the
+    preview marks Remote, with "Staging builds see it too". The preview's state is the remote's
+    ETag; the run refuses if it changed.
+  - **Upload** stays your click in Unity (T1: no allowed uploader). The card's "Upload <v>" row
+    names the window's buttons, and turns bad if the remote manifest changed after map.
+  - Live checkouts are refused. A run without a confirmed preview (`WB_PREVIEW_STATE`) is
+    refused. State between actions (made version, ETag at map) is per machine, in the same
+    folder.
 
 ### Step T5 — Admin Tool actions
 - **Depends on:** T4, and Tristan's agreement if T1 says it's needed.
@@ -903,6 +926,15 @@ T6 (localization first; the rest as T3 and T4 land)
   error. Add it from the script's docstring once a build with T2 is installed. Then the
   live test: the card in the toolbar, and the Unity row with Unity open (open, the version,
   and a wrong version shown as bad), plus "fetch dev" clearing the stale-fetch note.)
-- [ ] T4 Static data actions
+- [x] T4 Static data actions (2026-12-20; `tw_data.py` and `tw_data_test.py` beside
+  `tw_card.py`, described under Step T4, "As built". 20 unit tests pass, including a name
+  taken after the preview and a remote manifest changed since it, both refused. On real data
+  the merge reproduces the uploaded 000896 byte for byte from 000892 → 000895 replayed onto
+  000892-missions-2. Replaying tutorial11 onto 000892 differs from 000893 only where 17 Dec's
+  session decided by hand (Skins, the BattlePass move, environmentKillCreditSeconds) or appended
+  in reverse. On the task branch the card offers map, since 000901 already has 000896's changes.
+  The previews were read on the real repo; none of the three ran. Live test owed, with you: the
+  plugins.json entries (once a build with T2 is installed), then a throwaway version through
+  rebase, map and the Static Data Manager upload on development.)
 - [ ] T5 Admin Tool actions
 - [ ] T6 The skills
