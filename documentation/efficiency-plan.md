@@ -668,6 +668,26 @@ actions, usable by you and by Claude.
     existing `twr-locguards` can be that one.
 - **Done when:** the next real localization sheet and the next real dev merge are done with
   the skills, and what had to be corrected is written back into them.
+- **As built so far (2026-12-20):**
+  - **localization-import:** `~/.claude-tinywizard/skills/localization-import/`, with `SKILL.md` and
+    `scripts/`. It was made from the translation-sheet note, the six dated import notes, and the
+    guard, entry-merge and QA notes. That day's scratchpad scripts, found in old session folders,
+    became the one `loc.py` (standard library). Its steps:
+    - **read:** an .xlsx, or a Numbers file named .xlsx (through numbers-parser in a private venv).
+    - **dump:** the live sheet, read only.
+    - **diff:** compares by column header, not position. It writes only translation cells, and lists
+      English differences, blanked cells, extra keys and test-language cells as decisions, never
+      writes.
+    - **write:** refuses a tab whose target cells changed since the dump.
+    - **testcells**, **english**, **preview** (the project's own `TranslationSheetPlan.Sync`, in
+      full), **pull** and **sync**.
+    - **check:** check-tables' new problems since the import's first check, plus the coverage of
+      every language.
+
+    Editor steps go through the Pipeline's HTTP API, and the token is never printed. The C# eval
+    templates sit beside `loc.py`. The skill holds the Pull-or-Sync rule and every trap the notes
+    recorded. `translation-sheet-sync.md` is cut down to a link, kept because 20 notes link to it.
+  - Not started: merge-dev, static-data, branch-switch, and the no-Unity worktree.
 
 ---
 
@@ -936,5 +956,13 @@ T6 (localization first; the rest as T3 and T4 land)
   The previews were read on the real repo; none of the three ran. Live test owed, with you: the
   plugins.json entries (once a build with T2 is installed), then a throwaway version through
   rebase, map and the Static Data Manager upload on development.)
-- [ ] T5 Admin Tool actions
-- [ ] T6 The skills
+- [ ] T5 Admin Tool actions (blocked, 2026-12-20: waiting on Tristan's answer to the draft
+  under Step T1; no reply yet. Not to be marked not possible, and Tristan isn't contacted
+  from here. T6 goes first meanwhile.)
+- [ ] T6 The skills (in progress. localization-import was written on 2026-12-20, as described
+  under Step T6. Its 14 unit tests pass. On real data, the new diff gives exactly the 27 UI and
+  432 Data cells written on 17 Dec, plus that day's two English rewordings, which it lists. On 18
+  Dec's dump, it leaves alone four test-language cells the old script would have put back. `check`
+  ran on the real repo: 58 problems, all already there, including three Polish plurals with 3
+  forms. Live test owed: the Editor steps (dump, write, preview, pull, sync) with Unity open, and
+  then the next real sheet. Next: merge-dev, then static-data and branch-switch.)
