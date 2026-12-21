@@ -3,7 +3,8 @@
 // text, checkbox) and buttons; a button runs its action in a task panel and shows
 // how the run is going: a spinner while it runs (■ stop for a long action), then
 // ✓ or ✗ with the exit code for a minute. Groups that don't fit fold into "▾ more".
-// A file with problems shows a single "⚠ plugins" item instead.
+// A file with problems shows a single "⚠ plugins" item instead. A plugin with a
+// `card` (step T2) is one item that opens its card (`CardPanel`).
 //
 // What's drawn comes from the project's `plugins.json` as the backend parsed it,
 // re-read whenever the file changes. Nothing here runs a command: a button names
@@ -27,6 +28,7 @@ import {
 } from "../state/pluginModel";
 import { isLive, useTasks, type TaskSession } from "../state/tasks";
 import { answerQuestion, editPlugins, runPluginAction, stopTask, useQuestion } from "./pluginRun";
+import { CardButton, PreviewHost } from "./CardPanel";
 
 /** How long a finished run's ✓ / ✗ stays on its button. */
 const RESULT_MS = 60_000;
@@ -82,6 +84,7 @@ export default function ProjectToolbar() {
     <>
       {body}
       <ConfirmHost />
+      <PreviewHost />
     </>
   );
 }
@@ -136,15 +139,18 @@ function Groups({
     return () => ro.disconnect();
   }, [plugins, values]);
 
-  const group = (p: Plugin) => (
-    <Group key={p.id} projectId={projectId} plugin={p} values={storedValues(projectId, p.id)} />
-  );
+  const group = (p: Plugin, measuring = false) =>
+    p.card ? (
+      <CardButton key={p.id} projectId={projectId} plugin={p} measuring={measuring} />
+    ) : (
+      <Group key={p.id} projectId={projectId} plugin={p} values={storedValues(projectId, p.id)} />
+    );
   const shown = plugins.slice(0, fit);
   const folded = plugins.slice(fit);
   return (
     <div ref={rootRef} style={{ display: "flex", alignItems: "center", flex: "0 0 auto", marginRight: 6 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: GROUP_GAP }}>{shown.map(group)}</div>
-      {folded.length > 0 && <MoreMenu>{folded.map(group)}</MoreMenu>}
+      <div style={{ display: "flex", alignItems: "center", gap: GROUP_GAP }}>{shown.map((p) => group(p))}</div>
+      {folded.length > 0 && <MoreMenu>{folded.map((p) => group(p))}</MoreMenu>}
       <Separator />
       <div
         ref={measureRef}
@@ -153,7 +159,7 @@ function Groups({
         // Off screen and inert, but laid out at full size.
         style={{ position: "fixed", left: -10000, top: 0, visibility: "hidden", pointerEvents: "none", display: "flex", gap: 0 }}
       >
-        {plugins.map(group)}
+        {plugins.map((p) => group(p, true))}
       </div>
     </div>
   );

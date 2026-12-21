@@ -553,6 +553,31 @@ actions, usable by you and by Claude.
   `src/panels/CardPanel.tsx`, the MCP server behind `show_media`.
 - **Done when:** a test project's card refreshes, an action runs only after confirm, a stale
   preview is refused, and a session's request waits for your click.
+- **As built (2026-12-20)** — the format T3 and T4 write to:
+  - A plugin gets `"card": { "status": [argv], "refresh": 60, "timeout": 30 }`
+    (`refresh` 0 = only when asked, else at least 5 s; `timeout` 1–600 s). A card plugin
+    has no fields and may have no actions; its actions are the card's buttons. The status
+    argv takes `{root}`, `{data}` and `{branch}` only.
+  - The status prints `{ "rows": [{ "label", "value", "state": ok|warn|bad|unknown|info,
+    "hint"? }], "offer"?: [action ids], "note"? }`. Up to 60 rows and 64 KB; text is cut
+    and stripped of control characters. A timeout, a failed exit (with the end of stderr)
+    or output not in the format is shown as the card's error.
+  - Any action (a toolbar one too) may have `"preview": [argv]`, same argument rules, not
+    with `long`. The preview gets `WB_PREVIEW_ID` and prints `{ "changes": [{ "label",
+    "before", "after" }], "note"?, "refuse"?, "state"? }`; `refuse` turns confirm off.
+    Confirm (the webview only) runs the preview again with the same id and values. If the
+    output differs or plugins.json changed, it's refused and a fresh preview is shown. The
+    run then gets the previewed values, `WB_PREVIEW_ID` and `WB_PREVIEW_STATE` (the
+    preview's `state`, e.g. an ETag for rule 4's conditional write). A spawn of a previewed
+    action without a confirmed, unspent id is refused. Previews expire after 15 minutes.
+  - `plugin_card` (on the `show_media` MCP server, allowed at launch; sessions in a project
+    with a card are told about it): read (cached status unless older than the refresh, or
+    `fresh`), or `ask` for an action that has a preview. The ask shows the preview in
+    Workbench, marked with the session's name, and waits up to 10 minutes. It answers
+    started, failed, cancelled or withdrawn. A refused or empty preview answers at once.
+  - Code: `src-tauri/src/plugins/card.rs`, `src/panels/CardPanel.tsx`, `src/state/cards.ts`,
+    and the flow in `src/panels/pluginRun.ts`. A demo card with every part of the protocol:
+    `tools/cards/demo_card.py` (its docstring has the plugins.json to paste).
 
 ### Step T3 — The card, read-only
 - **Depends on:** T1, T2.
@@ -835,7 +860,17 @@ T6 (localization first; the rest as T3 and T4 land)
   Unity open: the `unity` CLI, a Pipeline `script eval` seeing the Admin Tool, a silent
   restore of the saved sign-in. Security note for you: two files of static AWS keys are
   tracked in the team repo.)
-- [ ] T2 Project cards in Workbench
+- [x] T2 Project cards in Workbench (2026-12-20; the format is under Step T2, "As built".
+  Tests: the format's card and preview rules; status and preview output, cutting, the digest,
+  a confirmed preview spent once and only for its action, a session told of cancel and
+  expiry, and the runner's output, failure and timeout (Rust); the shared refresh that never
+  overlaps, the worst-row dot and the preview queue (vitest). Live test owed, with the demo
+  card (`tools/cards/demo_card.py`) in a dev project: the card refreshes every 10 s; "bump"
+  shows 0 → 1 and runs only on confirm; edit `demo-state.json` between the preview and the
+  confirm and see it refused and shown again; at 5 the preview refuses; a session's
+  `plugin_card` ask opens the preview and its call waits for the click (check a wait of
+  2 minutes or more survives Claude Code's MCP time limit); `--slow` in the status shows
+  "didn't answer in 30 s".)
 - [ ] T3 The card, read-only
 - [ ] T4 Static data actions
 - [ ] T5 Admin Tool actions

@@ -15,6 +15,16 @@ export interface Plugin {
   label: string | null;
   controls: Control[];
   actions: PluginAction[];
+  /** Drawn as a card of status rows (step T2) instead of a group of buttons. */
+  card: PluginCard | null;
+}
+
+export interface PluginCard {
+  status: string[];
+  /** Seconds between refreshes; 0 = only when asked. */
+  refresh: number;
+  /** Seconds a status or preview may take. */
+  timeout: number;
 }
 
 export type Control =
@@ -38,6 +48,8 @@ export interface PluginAction {
   env: Record<string, string>;
   confirm: string | null;
   long: boolean;
+  /** Runs first; its before/after is confirmed before `run` may go (step T2). */
+  preview: string[] | null;
 }
 
 /** One thing wrong with the file, at its JSON path ("" = the file as a whole). */

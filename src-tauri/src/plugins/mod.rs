@@ -15,7 +15,11 @@
 //! A watcher on the notes root emits `plugins-changed { projectId }` whenever a
 //! project's file changes, however it was written (the editor, Duck, a sync pull),
 //! and the toolbar redraws from a fresh read.
+//!
+//! A plugin with a `card` (step T2) is drawn as a card of status rows instead, and an
+//! action with a `preview` runs only after its before/after is confirmed ([`card`]).
 
+pub mod card;
 pub mod draft;
 pub mod format;
 
@@ -68,9 +72,9 @@ pub struct PluginsView {
     /// The revision of the text read; `None` when there is no file.
     revision: Option<String>,
     /// The parsed file, when it exists and has no problems.
-    file: Option<PluginFile>,
+    pub(crate) file: Option<PluginFile>,
     /// Everything wrong with it; empty when it's fine or absent.
-    problems: Vec<Problem>,
+    pub(crate) problems: Vec<Problem>,
 }
 
 #[derive(Serialize, Clone)]
@@ -275,6 +279,10 @@ pub struct TaskRequest {
     /// ([`STALE`]) when the file changed since, so what runs is what was shown.
     #[serde(default)]
     pub revision: Option<String>,
+    /// The confirmed preview an action with a `preview` runs under (step T2). The
+    /// run takes the values that were previewed, not `values`.
+    #[serde(default)]
+    pub preview_id: Option<String>,
 }
 
 /// A task ready to spawn.
@@ -288,8 +296,10 @@ pub struct TaskCommand {
 }
 
 /// Turn a run request into the command to spawn, reading the file fresh so the
-/// toolbar can't run an action the file no longer has.
-pub fn prepare_task(app: &AppHandle, req: &TaskRequest) -> Result<TaskCommand, String> {
+/// toolbar can't run an action the file no longer has. `spend` is false for a look
+/// at the command (Duck's card): an action with a preview then needs none, and a
+/// confirmed one isn't used up.
+pub fn prepare_task(app: &AppHandle, req: &TaskRequest, spend: bool) -> Result<TaskCommand, String> {
     let root = notes_root(app)?;
     let view = read(&root, &req.project_id)?;
     if req.revision.is_some() && view.revision != req.revision {
@@ -306,11 +316,43 @@ pub fn prepare_task(app: &AppHandle, req: &TaskRequest) -> Result<TaskCommand, S
         .iter()
         .find(|a| a.id == req.action_id)
         .ok_or_else(|| format!("plugin \"{}\" has no action \"{}\"", req.plugin_id, req.action_id))?;
+    if action.preview.is_none() || !spend {
+        return command_for(app, &req.project_id, plugin, action, &req.values);
+    }
+    // What runs is what was shown: the previewed values, under the preview's id.
+    let id = req
+        .preview_id
+        .as_deref()
+        .ok_or_else(|| format!("\"{}\" runs only after its preview is confirmed in Workbench", action.label))?;
+    let card::Spent { values, env, waiter } = card::take_confirmed(app, id, &req.project_id, &plugin.id, &action.id)?;
+    let result = command_for(app, &req.project_id, plugin, action, &values).map(|mut c| {
+        c.env.extend(env);
+        c
+    });
+    if let Some(w) = waiter {
+        let _ = w.send(match &result {
+            Ok(_) => card::Answer::Started,
+            Err(e) => card::Answer::Failed(e.clone()),
+        });
+    }
+    result
+}
 
+/// The command for `action` of `plugin` with `values`: placeholders filled, the
+/// program found, a script wrapped in its interpreter. Also a preview's and a card
+/// status's, given as an action of their own argv.
+pub(crate) fn command_for(
+    app: &AppHandle,
+    project_id: &str,
+    plugin: &format::Plugin,
+    action: &format::Action,
+    values: &HashMap<String, String>,
+) -> Result<TaskCommand, String> {
+    let root = notes_root(app)?;
     let project = {
         let db = app.state::<crate::db::Db>();
         let conn = db.conn.lock().unwrap();
-        crate::registry::get_project(&conn, &req.project_id).map_err(|e| format!("unknown project: {e}"))?
+        crate::registry::get_project(&conn, project_id).map_err(|e| format!("unknown project: {e}"))?
     };
     let project_root = project.root_path.clone();
     let branch = if format::uses(action, "branch") {
@@ -320,10 +362,10 @@ pub fn prepare_task(app: &AppHandle, req: &TaskRequest) -> Result<TaskCommand, S
     };
     let builtins = format::Builtins {
         root: project_root,
-        data: data_dir(&root, &req.project_id)?.to_string_lossy().into_owned(),
+        data: data_dir(&root, project_id)?.to_string_lossy().into_owned(),
         branch,
     };
-    let resolved = format::resolve(plugin, action, &req.values, &builtins)?;
+    let resolved = format::resolve(plugin, action, values, &builtins)?;
     let cwd = PathBuf::from(&resolved.cwd);
     if !cwd.is_dir() {
         return Err(match project.remote_ssh_dest {
@@ -473,7 +515,7 @@ pub struct TaskPreview {
 
 #[tauri::command]
 pub fn plugins_preview(app: AppHandle, task: TaskRequest) -> Result<TaskPreview, String> {
-    let t = prepare_task(&app, &task)?;
+    let t = prepare_task(&app, &task, false)?;
     Ok(TaskPreview { argv: t.shown, cwd: t.cwd.to_string_lossy().into_owned() })
 }
 

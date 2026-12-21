@@ -183,6 +183,7 @@ pub fn run() {
         .manage(pty::PtyManager::default())
         // The secret `show_media`'s per-session tokens come from (S2).
         .manage(media::MediaState::default())
+        .manage(plugins::card::CardState::default())
         // Duck's headless workers (step D4).
         .manage(assistant::headless::HeadlessManager::default())
         // Duck's subscription brains (step M3).
@@ -535,6 +536,11 @@ pub fn run() {
             plugins::plugins_preview,
             plugins::plugins_script_read,
             plugins::plugins_script_write,
+            plugins::card::card_status,
+            plugins::card::card_preview,
+            plugins::card::card_confirm,
+            plugins::card::card_cancel,
+            plugins::card::card_asked,
             plugins::draft::plugins_draft_start,
             plugins::draft::plugins_draft_read,
             plugins::draft::plugins_draft_clear,

@@ -5,9 +5,13 @@
 //
 // Questions go through `askConfirm`, answered by the `ConfirmHost` the toolbar
 // keeps mounted, so the palette and a task panel can ask too.
+//
+// An action with a `preview` (step T2) shows its before/after instead (the
+// `PreviewHost`), and runs only under a preview the user confirmed there.
 
 import { useMemo, useSyncExternalStore } from "react";
 
+import { cardCancel, cardConfirm, cardPreview } from "../ipc/cards";
 import { pluginsInit, type Plugin, type PluginAction } from "../ipc/plugins";
 import { ptyKill } from "../ipc/pty";
 import { getRegistry } from "../state/registry";
@@ -16,6 +20,7 @@ import { setActiveProject, useActiveProject } from "../state/activeProject";
 import { getPluginsView, loadPlugins, storedValues, usePluginsState } from "../state/plugins";
 import { actionTitle, blockingFields, fillForDisplay, runValues, taskIdFor } from "../state/pluginModel";
 import { getTask, isLive, markTaskStopped, startTask } from "../state/tasks";
+import { getPreviewEntry, patchShown, queuePreview, replacePreview } from "../state/cards";
 import { flash } from "../util/flash";
 import { release } from "./terminalPool";
 
@@ -84,6 +89,18 @@ export async function runPluginAction(projectId: string, pluginId: string, actio
     return;
   }
   const title = actionTitle(plugin, action);
+  if (action.preview) {
+    if (isLive(getTask(taskIdFor(projectId, plugin.id, action.id)))) {
+      flash(`${title} is still running; wait for it to end`);
+      return;
+    }
+    try {
+      queuePreview(await cardPreview(projectId, plugin.id, action.id, runValues(plugin, stored)));
+    } catch (e) {
+      flash(`${title}: ${String(e)}`);
+    }
+    return;
+  }
   if (action.confirm && !(await askConfirm(fillForDisplay(action.confirm, plugin, stored)))) return;
 
   const taskId = taskIdFor(projectId, plugin.id, action.id);
@@ -94,6 +111,44 @@ export async function runPluginAction(projectId: string, pluginId: string, actio
   startRun(projectId, plugin, action, runValues(plugin, stored));
 }
 
+/** The user's confirm of a shown preview: checked again by the backend, then run in
+ *  the action's task panel. A preview the state moved on from is swapped for a
+ *  fresh one, to confirm again. */
+export async function confirmPreview(previewId: string): Promise<void> {
+  const entry = getPreviewEntry(previewId);
+  if (!entry || entry.busy) return;
+  const { projectId, pluginId, actionId } = entry.preview;
+  await loadPlugins(projectId);
+  const found = lookup(projectId, pluginId, actionId);
+  if (!found) {
+    patchShown(previewId, { error: `the plugin file has no action ${pluginId}: ${actionId} any more` });
+    return;
+  }
+  if (isLive(getTask(taskIdFor(projectId, pluginId, actionId)))) {
+    patchShown(previewId, { error: `${actionTitle(found.plugin, found.action)} is still running; wait for it to end` });
+    return;
+  }
+  patchShown(previewId, { busy: true, error: null });
+  try {
+    const res = await cardConfirm(previewId);
+    if (!res.ok && res.preview) {
+      replacePreview(previewId, res.preview, `Not run: ${res.reason ?? "it changed"}. Here it is as it is now.`);
+      return;
+    }
+    patchShown(previewId, null);
+    // The task panel is drawn for the shown project only.
+    setActiveProject(projectId);
+    startRun(projectId, found.plugin, found.action, {}, undefined, previewId);
+  } catch (e) {
+    patchShown(previewId, { busy: false, error: String(e) });
+  }
+}
+
+export function cancelPreview(previewId: string): void {
+  patchShown(previewId, null);
+  void cardCancel(previewId);
+}
+
 /** Start a run in the action's task panel (made if needed, brought to front). */
 function startRun(
   projectId: string,
@@ -101,6 +156,7 @@ function startRun(
   action: PluginAction,
   values: Record<string, string>,
   revision?: string,
+  previewId?: string,
 ): string {
   const taskId = taskIdFor(projectId, plugin.id, action.id);
   // The previous run's terminal goes (and with it any PTY still running); the new
@@ -108,7 +164,7 @@ function startRun(
   release(taskId);
   startTask(
     { taskId, projectId, pluginId: plugin.id, actionId: action.id, label: actionTitle(plugin, action), long: action.long },
-    { projectId, pluginId: plugin.id, actionId: action.id, values, ...(revision && { revision }) },
+    { projectId, pluginId: plugin.id, actionId: action.id, values, ...(revision && { revision }), ...(previewId && { previewId }) },
   );
   return taskId;
 }
@@ -128,6 +184,8 @@ export async function startPluginRunFor(
   const found = lookup(projectId, pluginId, actionId);
   if (!found) throw new Error(`the plugin file has no action ${pluginId}: ${actionId} any more`);
   const { plugin, action } = found;
+  if (action.preview)
+    throw new Error(`${actionTitle(plugin, action)} shows a before/after first; the user runs it from the toolbar.`);
   const taskId = taskIdFor(projectId, plugin.id, action.id);
   if (isLive(getTask(taskId)))
     throw new Error(`${actionTitle(plugin, action)} is still running. Ask the user to stop it first, or wait for it to end.`);

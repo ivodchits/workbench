@@ -675,7 +675,7 @@ pub fn pty_spawn(
     let task = match kind {
         SpawnKind::Task => {
             let req = task.ok_or("a task spawn needs the action to run")?;
-            Some(crate::plugins::prepare_task(&app, &req)?)
+            Some(crate::plugins::prepare_task(&app, &req, true)?)
         }
         _ => None,
     };

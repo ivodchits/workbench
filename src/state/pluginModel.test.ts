@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Plugin } from "../ipc/plugins";
 import { blockingFields, fieldValue, fillForDisplay, itemsOf, patternOk, runValues, taskIdFor } from "./pluginModel";
 
-const action = (id: string) => ({ id, label: id, run: ["git"], cwd: null, env: {}, confirm: null, long: false });
+const action = (id: string) => ({ id, label: id, run: ["git"], cwd: null, env: {}, confirm: null, long: false, preview: null });
 
 const deploy: Plugin = {
   id: "deploy",
@@ -15,6 +15,7 @@ const deploy: Plugin = {
     { type: "checkbox", id: "dry", label: "dry run", default: true, on: "--dry-run", off: "" },
   ],
   actions: [action("lint"), action("go")],
+  card: null,
 };
 
 describe("plugin model", () => {

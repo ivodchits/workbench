@@ -21,6 +21,7 @@ import { initAutoMode, showingControlRoom, useAutoModes } from "./state/autoMode
 import PresetsBar from "./panels/PresetsBar";
 import ProjectToolbar from "./panels/ProjectToolbar";
 import { initPlugins } from "./state/plugins";
+import { initCards } from "./state/cards";
 import { initTasks } from "./state/tasks";
 import TemplateLibraryHost from "./panels/TemplateLibrary";
 import QueuePromptHost from "./panels/QueuePromptDialog";
@@ -163,6 +164,7 @@ function App() {
     // The project toolbar (step K1): follow plugin files changing, and task runs
     // ending.
     initPlugins();
+    initCards();
     initTasks();
     // Notes sync across machines (step N3): its status, notices, and pulling when
     // the window comes back.

@@ -38,7 +38,9 @@
 
 - `id`, `label` (optional; the id is shown otherwise).
 - `controls` (optional): the fields, in order.
-- `actions`: at least one.
+- `actions`: at least one (none needed with a `card`).
+- `card` (optional): draws the plugin as a card of status rows instead of buttons; see
+  "Cards". A card plugin has no `controls`.
 
 ## Controls
 
@@ -65,10 +67,26 @@
 - `confirm`?: a question the user answers before it runs. Use it for anything that
   deploys, publishes, deletes or pushes.
 - `long`?: `true` for something that runs until stopped (a dev server, a watcher).
+- `preview`?: an argv run first, whose before/after the user confirms before `run` goes
+  (not with `long`). It gets `WB_PREVIEW_ID` and prints `{ "changes": [{ "label",
+  "before", "after" }], "note"?, "refuse"?, "state"? }`; `refuse` says why it can't go
+  ahead. The run gets the same field values, `WB_PREVIEW_ID` and `WB_PREVIEW_STATE` (the
+  preview's `state`, such as an ETag to write against). Use it for writes whose effect
+  can be listed.
+
+## Cards
+
+- `card`: `{ "status": [argv], "refresh": 60, "timeout": 30 }`. `refresh` is seconds
+  between checks (0 = only when asked, else at least 5); `timeout` 1–600 seconds.
+- The status argv takes only `{root}`, `{data}` and `{branch}`. It prints `{ "rows":
+  [{ "label", "value", "state": "ok" | "warn" | "bad" | "unknown" | "info", "hint"? }],
+  "offer"?: [action ids], "note"? }`: at most 64 KB, shown as text. Actions not in
+  `offer` are greyed out; without `offer` all are offered. Unknown is "unknown", never
+  "ok".
 
 ## Placeholders
 
-In `run`, `cwd`, `env` values and `confirm`:
+In `run`, `preview`, `cwd`, `env` values and `confirm`:
 
 - `{id}`: a field's value (a checkbox's `on` or `off` text).
 - `{root}`: the project folder. `{data}`: the folder of the live plugins.json, where

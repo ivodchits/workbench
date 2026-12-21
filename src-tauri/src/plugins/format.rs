@@ -11,6 +11,9 @@
 //!   code (`cmd /c …`, `pwsh -Command …`, `bash -c …`, `node -e …`, …).
 //! - A batch file (`npm.cmd`) is run through `cmd.exe`, which re-reads its arguments
 //!   as a command line; a value holding a character `cmd.exe` acts on is refused.
+//!
+//! The same rules hold for an action's `preview` and a card's `status` (step T2); a
+//! card's status takes no control at all, since it runs on its own.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -39,7 +42,28 @@ pub struct Plugin {
     pub label: Option<String>,
     pub controls: Vec<Control>,
     pub actions: Vec<Action>,
+    /// Drawn as a card (step T2) instead of a group of buttons.
+    pub card: Option<Card>,
 }
+
+/// A plugin's card (step T2): rows its `status` command prints, refreshed on its own,
+/// and the plugin's actions as the card's buttons.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Card {
+    pub status: Vec<String>,
+    /// Seconds between refreshes; 0 refreshes only when asked.
+    pub refresh: u64,
+    /// Seconds a status or preview may take before it's stopped and shown as slow.
+    pub timeout: u64,
+}
+
+/// A card's refresh when the file names none, and the shortest it may name.
+pub const REFRESH_DEFAULT: u64 = 60;
+pub const REFRESH_MIN: u64 = 5;
+/// A status or preview's time limit when the file names none, and the longest.
+pub const TIMEOUT_DEFAULT: u64 = 30;
+pub const TIMEOUT_MAX: u64 = 600;
 
 /// A field in a plugin's group. A `button` places one of the plugin's actions among
 /// the fields; actions no button places are drawn after them.
@@ -97,6 +121,16 @@ pub struct Action {
     pub env: BTreeMap<String, String>,
     pub confirm: Option<String>,
     pub long: bool,
+    /// A command whose output (a before/after list, step T2) is shown with confirm
+    /// and cancel before `run` may go.
+    pub preview: Option<Vec<String>>,
+}
+
+impl Action {
+    /// The same action with `argv` as what it runs: its preview, or a card's status.
+    pub fn with_run(&self, argv: &[String]) -> Action {
+        Action { run: argv.to_vec(), preview: None, confirm: None, ..self.clone() }
+    }
 }
 
 /// One thing wrong with the file, at its JSON path (`plugins[1].controls[0].pattern`;
@@ -247,9 +281,10 @@ impl Parser {
     }
 
     fn plugin(&mut self, v: &Value, path: &str) -> Option<Plugin> {
-        let map = self.object(v, path, &["id", "label", "controls", "actions"])?;
+        let map = self.object(v, path, &["id", "label", "controls", "actions", "card"])?;
         let id = self.id(map, path);
         let label = self.opt_string(map, "label", path);
+        let card = map.get("card").and_then(|c| self.card(c, &field(path, "card")));
 
         let mut controls = Vec::new();
         match map.get("controls") {
@@ -265,9 +300,11 @@ impl Parser {
         }
         let mut actions = Vec::new();
         match map.get("actions") {
+            // A card shows rows even with nothing to run.
+            None if card.is_some() => {}
             None => self.err(field(path, "actions"), "missing; a plugin needs at least one action"),
             Some(Value::Array(items)) => {
-                if items.is_empty() {
+                if items.is_empty() && card.is_none() {
                     self.err(field(path, "actions"), "a plugin needs at least one action");
                 }
                 for (i, item) in items.iter().enumerate() {
@@ -312,13 +349,49 @@ impl Parser {
         for (i, a) in &actions {
             self.check_action(a, &values, &format!("{path}.actions[{i}]"));
         }
+        if let Some(card) = &card {
+            if !controls.is_empty() {
+                self.err(field(path, "controls"), "a card has no fields; its scripts work out what they need");
+            }
+            // No control: the status runs on its own, with nothing filled in.
+            self.check_argv(&card.status, &HashMap::new(), &format!("{path}.card.status"));
+        }
 
         Some(Plugin {
             id,
             label,
             controls: controls.into_iter().map(|(_, c)| c).collect(),
             actions: actions.into_iter().map(|(_, a)| a).collect(),
+            card,
         })
+    }
+
+    fn card(&mut self, v: &Value, path: &str) -> Option<Card> {
+        let map = self.object(v, path, &["status", "refresh", "timeout"])?;
+        let status = self.strings(map, "status", path);
+        let mut seconds = |key: &str, default: u64, ok: &dyn Fn(u64) -> bool, rule: &str| match map.get(key) {
+            None => default,
+            Some(n) => match n.as_u64() {
+                Some(n) if ok(n) => n,
+                _ => {
+                    self.err(field(path, key), rule.to_string());
+                    default
+                }
+            },
+        };
+        let refresh = seconds(
+            "refresh",
+            REFRESH_DEFAULT,
+            &|n| n == 0 || n >= REFRESH_MIN,
+            &format!("seconds between refreshes: 0 (only when asked) or at least {REFRESH_MIN}"),
+        );
+        let timeout = seconds(
+            "timeout",
+            TIMEOUT_DEFAULT,
+            &|n| (1..=TIMEOUT_MAX).contains(&n),
+            &format!("seconds, from 1 to {TIMEOUT_MAX}"),
+        );
+        Some(Card { status, refresh, timeout })
     }
 
     fn control(&mut self, v: &Value, path: &str) -> Option<Control> {
@@ -405,13 +478,14 @@ impl Parser {
     }
 
     fn action(&mut self, v: &Value, path: &str) -> Option<Action> {
-        let map = self.object(v, path, &["id", "label", "run", "cwd", "env", "confirm", "long"])?;
+        let map = self.object(v, path, &["id", "label", "run", "cwd", "env", "confirm", "long", "preview"])?;
         let id = self.id(map, path);
         let label = self.opt_string(map, "label", path).unwrap_or_else(|| id.clone());
         let run = self.strings(map, "run", path);
         let cwd = self.opt_string(map, "cwd", path);
         let confirm = self.opt_string(map, "confirm", path);
         let long = self.opt_bool(map, "long", path).unwrap_or(false);
+        let preview = map.contains_key("preview").then(|| self.strings(map, "preview", path));
         let mut env = BTreeMap::new();
         match map.get("env") {
             None => {}
@@ -431,16 +505,38 @@ impl Parser {
             }
             Some(_) => self.err(field(path, "env"), "expected an object of strings"),
         }
-        Some(Action { id, label, run, cwd, env, confirm, long })
+        if preview.is_some() && long {
+            self.err(field(path, "long"), "an action with a preview runs once to its end; it can't be long");
+        }
+        Some(Action { id, label, run, cwd, env, confirm, long, preview })
     }
 
     /// Every placeholder names something, and no control's value lands where it
     /// could become the program or code.
     fn check_action(&mut self, a: &Action, values: &HashMap<String, bool>, path: &str) {
         let known = |name: &str| BUILTINS.contains(&name) || values.contains_key(name);
-        let code = code_args(&a.run);
-        for (i, arg) in a.run.iter().enumerate() {
-            let at = format!("{path}.run[{i}]");
+        self.check_argv(&a.run, values, &format!("{path}.run"));
+        if let Some(preview) = &a.preview {
+            self.check_argv(preview, values, &format!("{path}.preview"));
+        }
+        if let Some(cwd) = &a.cwd {
+            self.placeholders(cwd, &field(path, "cwd"), &known);
+        }
+        if let Some(confirm) = &a.confirm {
+            self.placeholders(confirm, &field(path, "confirm"), &known);
+        }
+        for (k, v) in &a.env {
+            self.placeholders(v, &format!("{path}.env.{k}"), &known);
+        }
+    }
+
+    /// An argv's placeholders all name something, and no control's value lands where
+    /// it could become the program or code. `at` is its path (`plugins[0].actions[1].run`).
+    fn check_argv(&mut self, argv: &[String], values: &HashMap<String, bool>, at: &str) {
+        let known = |name: &str| BUILTINS.contains(&name) || values.contains_key(name);
+        let code = code_args(argv);
+        for (i, arg) in argv.iter().enumerate() {
+            let at = format!("{at}[{i}]");
             for name in self.placeholders(arg, &at, &known) {
                 if !values.contains_key(&name) {
                     continue;
@@ -453,19 +549,10 @@ impl Parser {
                 } else if code.contains(&i) {
                     self.err(
                         at.clone(),
-                        format!("{{{name}}} would be read as code by {}; pass it to a script as its own argument instead", program_name(&a.run[0])),
+                        format!("{{{name}}} would be read as code by {}; pass it to a script as its own argument instead", program_name(&argv[0])),
                     );
                 }
             }
-        }
-        if let Some(cwd) = &a.cwd {
-            self.placeholders(cwd, &field(path, "cwd"), &known);
-        }
-        if let Some(confirm) = &a.confirm {
-            self.placeholders(confirm, &field(path, "confirm"), &known);
-        }
-        for (k, v) in &a.env {
-            self.placeholders(v, &format!("{path}.env.{k}"), &known);
         }
     }
 
@@ -531,7 +618,7 @@ pub fn segments(s: &str) -> Vec<Seg> {
 /// Whether any template of `action` uses `{name}`.
 pub fn uses(action: &Action, name: &str) -> bool {
     let has = |s: &str| segments(s).iter().any(|seg| matches!(seg, Seg::Var(n) if n == name));
-    action.run.iter().any(|a| has(a))
+    action.run.iter().chain(action.preview.iter().flatten()).any(|a| has(a))
         || action.cwd.as_deref().is_some_and(has)
         || action.env.values().any(|v| has(v))
 }
@@ -1018,5 +1105,55 @@ mod tests {
             spawn_argv(&r, Path::new("/d/x.ps1"), "powershell.exe").unwrap(),
             ["powershell.exe", "-NoLogo", "-NoProfile", "-File", "/d/x.ps1", "-Tag", "v1"]
         );
+    }
+
+    #[test]
+    fn a_card_reads_with_defaults_and_needs_no_actions() {
+        let text = r#"{ "version": 1, "plugins": [
+            { "id": "tw", "card": { "status": ["python", "{data}/scripts/card.py"] } },
+            { "id": "tw2", "card": { "status": ["python", "x.py"], "refresh": 0, "timeout": 90 },
+              "actions": [ { "id": "map", "run": ["python", "x.py", "map"], "preview": ["python", "x.py", "map", "--preview"] } ] } ] }"#;
+        let file = parse(text).unwrap();
+        let c = file.plugins[0].card.as_ref().unwrap();
+        assert_eq!((c.refresh, c.timeout), (REFRESH_DEFAULT, TIMEOUT_DEFAULT));
+        assert!(file.plugins[0].actions.is_empty());
+        assert_eq!(file.plugins[1].card.as_ref().unwrap().refresh, 0);
+        assert_eq!(file.plugins[1].actions[0].preview.as_ref().unwrap()[3], "--preview");
+    }
+
+    #[test]
+    fn a_card_and_a_preview_keep_the_argument_rules() {
+        let text = r#"{ "version": 1, "plugins": [
+            { "id": "a", "card": { "status": ["x", "{branch}"], "refresh": 2, "timeout": 0, "every": 1 },
+              "controls": [ { "type": "text", "id": "t" } ],
+              "actions": [ { "id": "go", "run": ["x"], "preview": ["{t}"] } ] },
+            { "id": "b", "card": { "status": ["x", "{t}"] }, "actions": [] },
+            { "id": "c", "controls": [ { "type": "text", "id": "t" } ],
+              "actions": [ { "id": "go", "run": ["x"], "preview": ["bash", "-c", "echo {t}"], "long": true } ] } ] }"#;
+        let got = paths(text);
+        for want in [
+            "plugins[0].card.every",
+            "plugins[0].card.refresh",
+            "plugins[0].card.timeout",
+            "plugins[0].controls",
+            "plugins[0].actions[0].preview[0]",
+            "plugins[1].card.status[1]",
+            "plugins[2].actions[0].preview[2]",
+            "plugins[2].actions[0].long",
+        ] {
+            assert!(got.contains(&want.to_string()), "missing {want} in {got:?}");
+        }
+        // A plain plugin still needs an action.
+        assert_eq!(paths(r#"{ "version": 1, "plugins": [ { "id": "a", "actions": [] } ] }"#), ["plugins[0].actions"]);
+    }
+
+    #[test]
+    fn a_preview_uses_the_branch_too() {
+        let text = r#"{ "version": 1, "plugins": [ { "id": "a",
+            "actions": [ { "id": "go", "run": ["x"], "preview": ["x", "{branch}"] } ] } ] }"#;
+        let file = parse(text).unwrap();
+        assert!(uses(&file.plugins[0].actions[0], "branch"));
+        let run_only = file.plugins[0].actions[0].with_run(&["x".to_string()]);
+        assert!(!uses(&run_only, "branch") && run_only.preview.is_none());
     }
 }

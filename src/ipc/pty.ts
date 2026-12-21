@@ -35,6 +35,8 @@ export interface TaskSpawn {
   /** The file's revision when the run was shown (Duck's card): refused if the file
    *  changed since. */
   revision?: string;
+  /** The confirmed preview an action with a `preview` runs under (step T2). */
+  previewId?: string;
 }
 
 /**

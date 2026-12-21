@@ -44,6 +44,10 @@ pub const MCP_PREFIX: &str = "/mcp/";
 pub const SERVER_NAME: &str = "workbench";
 /// The tool as Claude Code names it.
 pub const TOOL_NAME: &str = "mcp__workbench__show_media";
+/// The project card tool (step T2), served alongside.
+pub const CARD_TOOL_NAME: &str = "mcp__workbench__plugin_card";
+/// Told to a session whose project has a card.
+const CARD_PROMPT_LINE: &str = "This project has a card in Workbench: call plugin_card to read its status, or to ask for one of its actions (the user confirms it in Workbench).";
 /// Told to every session Workbench starts, after Claude Code's own prompt.
 pub const PROMPT_LINE: &str = "To show the user a picture, video or sound file (a chart, a screenshot, a render, a recording), call the show_media tool: it shows the file in this session. To offer variants to choose between, show them in one call with a short name for each in `variants`. Don't open media files in other apps (start, Invoke-Item, explorer, open).";
 /// The event the webview hears when a session showed something.
@@ -430,16 +434,34 @@ pub fn launch_args(app: &AppHandle, instance_id: &str) -> Vec<String> {
     if std::fs::write(&file, mcp_config(port, instance_id, &state.token(instance_id))).is_err() {
         return Vec::new();
     }
+    let prompt = if has_card(app, instance_id) { format!("{PROMPT_LINE} {CARD_PROMPT_LINE}") } else { PROMPT_LINE.into() };
     // Allowed up front: showing a file the session can already read needs no
-    // prompt. Both list flags take several values, so each is followed by a flag.
+    // prompt, and a card's actions wait for the user's click in Workbench anyway.
+    // Both list flags take several values, so each is followed by a flag.
     vec![
         "--mcp-config".into(),
         file.to_string_lossy().into_owned(),
         "--allowedTools".into(),
         TOOL_NAME.into(),
+        CARD_TOOL_NAME.into(),
         "--append-system-prompt".into(),
-        PROMPT_LINE.into(),
+        prompt,
     ]
+}
+
+/// Whether the session's project has a card (step T2).
+fn has_card(app: &AppHandle, instance_id: &str) -> bool {
+    let project: Option<String> = app.try_state::<Db>().and_then(|db| {
+        let conn = db.conn.lock().ok()?;
+        conn.query_row("SELECT project_id FROM instances WHERE id = ?1", [instance_id], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten()
+    });
+    let Some(project) = project else { return false };
+    crate::notes::notes_root(app)
+        .and_then(|root| crate::plugins::read(&root, &project))
+        .is_ok_and(|v| v.file.is_some_and(|f| f.plugins.iter().any(|p| p.card.is_some())))
 }
 
 fn safe_name(id: &str) -> String {
@@ -535,9 +557,16 @@ async fn handle(
     let answer = if method == "tools/call" {
         let app = app.clone();
         let instance = instance_id.clone();
-        let result = tauri::async_runtime::spawn_blocking(move || call(&app, &instance, &params))
-            .await
-            .unwrap_or_else(|e| tool_result(format!("show_media failed: {e}"), true));
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            if params.get("name").and_then(Value::as_str) == Some("plugin_card") {
+                let (text, is_error) = crate::plugins::card::mcp_call(&app, &instance, &params["arguments"]);
+                tool_result(text, is_error)
+            } else {
+                call(&app, &instance, &params)
+            }
+        })
+        .await
+        .unwrap_or_else(|e| tool_result(format!("the tool failed: {e}"), true));
         Ok(result)
     } else {
         answer(method, &params)
@@ -561,7 +590,7 @@ fn answer(method: &str, params: &Value) -> Result<Value, (i64, String)> {
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": [tool()] })),
+        "tools/list" => Ok(json!({ "tools": [tool(), crate::plugins::card::tool()] })),
         m => Err((-32601, format!("method not found: {m}"))),
     }
 }
@@ -586,7 +615,7 @@ fn strings(v: &Value) -> Vec<String> {
 
 fn arguments(params: &Value) -> Result<Asked, String> {
     if params.get("name").and_then(Value::as_str) != Some("show_media") {
-        return Err("The only tool here is show_media.".into());
+        return Err("The tools here are show_media and plugin_card.".into());
     }
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
     Ok(Asked {
